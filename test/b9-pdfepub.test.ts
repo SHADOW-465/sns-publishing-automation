@@ -286,3 +286,29 @@ test('3: a caption set beside a picture is one figcaption even when only its las
   assert.match(html, /<figcaption[^>]*>Ultraviolet therapy was used to prevent rickets in a hospital\. \(Courtesy of the Museum\)<\/figcaption>/)
   assert.doesNotMatch(html, /<p[^>]*>[^<]*Ultraviolet/)
 })
+
+test('soft hyphens and line-end hyphen splits are repaired in PDF route while preserving suspended compounds', async () => {
+  const doc = await PDFDocument.create()
+  const serif = await doc.embedFont(StandardFonts.TimesRoman)
+  const pg = doc.addPage([W, H])
+  pg.drawText('Hyphens', { x: 160, y: H - 90, size: 22, font: serif })
+  const lines = [
+    'The writer took posses-',
+    'sion of sales- people and hap- piness in the story.',
+    'She kept umwelt- und Klimaschutz, eleven- to twelve,',
+    'left- or right-hand, and five- or ten-cent coins intact.',
+  ]
+  lines.forEach((t, i) => pg.drawText(t, { x: 60, y: H - 150 - i * 15, size: 11, font: serif }))
+  for (let i = 0; i < 3; i++) flow(doc.addPage([W, H]), serif, 90, 90, { seed: i + 1 })
+  const b = await analyzePdf(pdfjs, new Uint8Array(await doc.save()), nodeRaster)
+  const r = await buildPdfEpub(b, input(b, { title: 'Hyphens', authors: 'Ada Lovelace-Stone' }), nodeRaster)
+  const html = xhtml(r.files)
+  assert.ok(!html.includes('\u00AD'), '0 soft hyphens in PDF EPUB output')
+  assert.match(html, /possession/)
+  assert.match(html, /salespeople/)
+  assert.match(html, /happiness/)
+  assert.match(html, /umwelt- und/)
+  assert.match(html, /eleven- to/)
+  assert.match(html, /left- or right-hand/)
+  assert.match(html, /five- or ten-cent/)
+})

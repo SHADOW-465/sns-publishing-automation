@@ -151,3 +151,23 @@ span.b { font-weight: bold; }
   assert.match(t, /id="[^"]*-n1"/)
   assert.match(t, /id="page-4"/, 'the page marker at the start of note 2 is kept')
 })
+
+test('InDesign inlineHtml strips soft hyphens (U+00AD) and repairs broken line-end splits while keeping suspended compounds', () => {
+  const css = 'p.text { font-size: 1em; }\nh1.h1 { font-size: 2em; }\np.tt { font-size: 2em; }\np.impressum { font-size: 0.8em; }'
+  const body = [
+    '<p class="tt">Hyphen Book</p><p class="tt">Anna Writer</p>',
+    '<p class="impressum">© 2026 Example Press</p><p class="impressum">ISBN 978-3-16-148410-0</p>',
+    '<h1 class="h1">Chapter 1</h1>',
+    '<p class="text">A soft\u00ADhyphenated word, posses- sion and char- acters, plus umwelt- und Klimaschutz, eleven- to twelve-year-olds, left- or right-hand.</p>',
+  ].join('\n')
+  const a = analyze(synthExport(body, css, 'de-DE'))
+  const r = build(a, { styles: a.styles, images: a.images, meta: { ...a.meta, title: 'Hyphen Book', authors: 'Anna Writer', publisher: 'Example Press', eisbn: '9780306406157', language: 'de-DE' }, cover: { name: 'c.png', data: PNG } })
+  const ch1 = text(r.files.get('OEBPS/chapter01.xhtml')!)
+  assert.ok(!ch1.includes('\u00AD'), '0 soft hyphens in rendered XHTML')
+  assert.match(ch1, /softhyphenated/)
+  assert.match(ch1, /possession/)
+  assert.match(ch1, /characters/)
+  assert.match(ch1, /umwelt- und/)
+  assert.match(ch1, /eleven- to/)
+  assert.match(ch1, /left- or right-hand/)
+})

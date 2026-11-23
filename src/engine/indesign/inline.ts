@@ -103,8 +103,14 @@ export function inlineHtml(p: Element, ctx: InlineCtx, opts: InlineOpts = {}): s
   if (opts.stripBullet) stripLeading(segs, /^[\s•●◦▪■·–—-]*\t\s*|^\s*[•●◦▪■·]\s*/)
   if (opts.stripPageNumber) stripTrailing(segs, /\s*\t[\s\t]*(\d+|[ivxlcdm]+)\s*$/i)
 
-  // normalise whitespace: tabs → space, collapse runs, trim the paragraph ends
-  for (const s of segs) if (s.k === 't') s.text = s.text.replace(/[\t ]+/g, ' ')
+  // normalise whitespace: strip soft hyphens, collapse tabs/spaces, repair broken mid-paragraph line-end splits (preserving suspended compounds)
+  const SUSPENDED_WORD = /^(?:and|or|to|nor|und|oder|bzw|sowie|bis|y|o|u|ni|et|ou|e|en|of|mit|ohne|wie|als|de|con|sin|para|por)$/i
+  for (const s of segs)
+    if (s.k === 't')
+      s.text = s.text
+        .replace(/\u00AD/g, '')
+        .replace(/[\t ]+/g, ' ')
+        .replace(/(\p{L}{2,})[-\u2010\u2011]\s+(\p{Ll}{2,})/gu, (m, a: string, b: string) => (SUSPENDED_WORD.test(b) ? m : a + b))
   stripLeading(segs, /^\s+/)
   stripTrailing(segs, /\s+$/)
 

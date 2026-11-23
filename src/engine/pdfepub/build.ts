@@ -92,6 +92,10 @@ interface Float {
   pic?: { box: ImgBox; parts: ImgBox[] }
 }
 
+const SUSPENDED_WORD = /^(?:and|or|to|nor|und|oder|bzw|sowie|bis|y|o|u|ni|et|ou|e|en|of|mit|ohne|wie|als|de|con|sin|para|por)$/i
+const cleanHyphens = (s: string) =>
+  s.replace(/\u00AD/g, '').replace(/(\p{L}{2,})[-\u2010\u2011]\s+(\p{Ll}{2,})/gu, (m, a: string, b: string) => (SUSPENDED_WORD.test(b) ? m : a + b))
+
 const segHtml = (segs: Seg[]) => {
   // merge neighbours with the same face, then escape and wrap
   const out: Seg[] = []
@@ -104,7 +108,7 @@ const segHtml = (segs: Seg[]) => {
   return out
     .map((s) => {
       if (s.raw) return s.t
-      let h = autolink(esc(s.t))
+      let h = autolink(esc(cleanHyphens(s.t)))
       if (s.i && s.t.trim()) h = `<em>${h}</em>`
       if (s.b && s.t.trim()) h = `<strong>${h}</strong>`
       return h
@@ -352,14 +356,14 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     if (l.dropcap && !into.segs.length) into.dropcap = l.dropcap
     const prevText = plain(into.segs)
     if (into.segs.length) {
-      const m = prevText.match(/(\p{L}+)-$/u)
+      const m = prevText.match(/(\p{L}+)[-\u2010\u2011\u00AD]$/u)
       const next = segs.find((s) => s.t.trim())
       const nextWord = next?.t.trim().match(/^\p{L}+/u)?.[0]
       if (m && nextWord && /^\p{Ll}/u.test(nextWord)) {
         // line-end hyphen: keep it only for words the book writes hyphenated
         if (!keepHyphen(m[1], nextWord)) {
           const last = [...into.segs].reverse().find((s) => !s.raw && s.t.trim())!
-          last.t = last.t.replace(/-\s*$/, '')
+          last.t = last.t.replace(/[-\u2010\u2011\u00AD]\s*$/, '')
         }
       } else if (!/\s$/.test(into.segs[into.segs.length - 1].t)) into.segs.push({ t: ' ' })
     }
@@ -594,13 +598,13 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       const capSegs: Seg[] = []
       for (const l of g?.lines ?? []) {
         const segs = segsOf(l)
-        const tail = plain(capSegs).match(/(\p{L}+)-$/u)?.[1]
+        const tail = plain(capSegs).match(/(\p{L}+)[-\u2010\u2011\u00AD]$/u)?.[1]
         const head = segs.find((s) => s.t.trim())?.t.trim().match(/^\p{Ll}+/u)?.[0]
         if (tail && head) {
           // line-end hyphen in a caption: "smoke-|fired" stays hyphenated, "recon-|figura" is joined
           if (!keepHyphen(tail, head)) {
             const last = [...capSegs].reverse().find((s) => !s.raw && s.t.trim())!
-            last.t = last.t.replace(/-\s*$/, '')
+            last.t = last.t.replace(/[-\u2010\u2011\u00AD]\s*$/, '')
           }
         } else if (capSegs.length) capSegs.push({ t: ' ' })
         capSegs.push(...segs)
@@ -1168,11 +1172,11 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       const segs: Seg[] = []
       for (const l of ls) {
         const now = segsOf(l)
-        const tail = plain(segs).match(/(\p{L}+)-$/u)?.[1]
+        const tail = plain(segs).match(/(\p{L}+)[-\u2010\u2011\u00AD]$/u)?.[1]
         const head = now.find((x) => x.t.trim())?.t.trim().match(/^\p{Ll}+/u)?.[0]
         if (tail && head && !keepHyphen(tail, head)) {
           const last = [...segs].reverse().find((x) => !x.raw && x.t.trim())!
-          last.t = last.t.replace(/-\s*$/, '')
+          last.t = last.t.replace(/[-\u2010\u2011\u00AD]\s*$/, '')
         } else if (segs.length) segs.push({ t: ' ' })
         segs.push(...now)
       }
