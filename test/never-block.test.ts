@@ -319,6 +319,10 @@ test('the flows carry the notes with the file and show them on the last step', (
   for (const dir of ['epub', 'indesign', 'pdfepub', 'wordepub', 'pdfua']) for (const f of readdirSync(join(import.meta.dirname, '..', 'src', 'engine', dir))) assert.doesNotMatch(readFileSync(join(import.meta.dirname, '..', 'src', 'engine', dir, f), 'utf8'), /REVIEW_NOTES/, `${dir}/${f}`)
 })
 
+test('Accessible PDF workflow renders the 7-heading ReviewBoard', () => {
+  assert.match(src('PdfUaFlow.tsx'), /<ReviewBoard\b/, 'PdfUaFlow.tsx must render <ReviewBoard')
+})
+
 test('a gate collected from a clean book still passes with nothing to override', () => {
   const g = collectGate({ report: { groups: [], stats: { documents: 0, words: 0, pages: 0, images: 0, notes: 0 } } as never, review: [] })
   assert.equal(g.blocked, false)

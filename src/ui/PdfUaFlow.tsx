@@ -6,6 +6,7 @@ import { collectPdfGate, type ExportGate } from '../engine/check/exportgate.ts'
 import { Help, Status, StepNav } from './wizard.tsx'
 import { targetId, type Need } from './needs.ts'
 import { useReviewNotes, ReviewSummary } from './ReviewNotes.tsx'
+import { ReviewBoard } from './ReviewBoard.tsx'
 import { leftNote, reviewNotes, withLeft, type DecisionNote } from '../engine/review/decisions.ts'
 import type { GateOverride } from '../engine/check/exportgate.ts'
 import { browserRaster } from './raster-browser.ts'
@@ -375,7 +376,7 @@ export function PdfUaFlow() {
         </>
       )}
 
-      {result && <UaResult result={result} notes={notesText} onFix={fixAll} busy={!!busy} summary={<ReviewSummary notes={withLeft(rn.notes, leftNow())} build={{ file: result.fileName, kind: 'PDF' }} />} />}
+      {result && <UaResult result={result} left={leftNow()} notes={notesText} onFix={fixAll} busy={!!busy} summary={<ReviewSummary notes={withLeft(rn.notes, leftNow())} build={{ file: result.fileName, kind: 'PDF' }} />} />}
     </div>
   )
 }
@@ -472,28 +473,11 @@ function Figures({ a, alt, setAlt, decorative, setDecorative, ai, busy, visionOn
   )
 }
 
-function UaResult({ result, notes, onFix, busy, summary }: { result: Built; notes: (o?: GateOverride) => string; onFix: () => Promise<void>; busy: boolean; summary: ReactNode }) {
-  const by = (l: ReviewItem['level']) => result.review.filter((r) => r.level === l)
-  const errors = by('error')
-  const s = result.stats
+function UaResult({ result, left, notes, onFix, busy, summary }: { result: Built; left: DecisionNote[]; notes: (o?: GateOverride) => string; onFix: () => Promise<void>; busy: boolean; summary: ReactNode }) {
   return (
     <section className="card">
       <h2>Review and download</h2>
-      <div className={`summary ${errors.length ? 'has-err' : 'ok'}`}>
-        {errors.length ? `${errors.length} problem(s) to fix before delivery` : 'No blocking problems found'} · {by('warn').length} to check · {by('info').length} automatic changes
-      </div>
-      <p className="muted small">
-        {s.headings} headings · {s.figures} pictures · {s.links} links · {s.taggedOps} content pieces tagged · {s.artifactOps} marked as decoration
-      </p>
-      <ul className="review">
-        {(['error', 'warn', 'info'] as const).flatMap((l) =>
-          by(l).map((r, i) => (
-            <li key={l + i} className={l}>
-              <span className="lvl">{l === 'error' ? 'Fix' : l === 'warn' ? 'Check' : 'Done'}</span> {r.msg} {r.where && <code>{r.where}</code>}
-            </li>
-          )),
-        )}
-      </ul>
+      <ReviewBoard pdf={{ stats: result.stats, review: result.review, left }} />
       {summary}
       <div className="row">
         <GatedDownload gate={result.gate} data={result.pdf} name={result.fileName} type="application/pdf" label={`Download ${result.fileName}`} notes={notes} onFix={onFix} busy={busy} ctx={{ client: result.client, book: result.fileName }} />

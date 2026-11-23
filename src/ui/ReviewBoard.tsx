@@ -4,7 +4,7 @@ import type { CheckReport } from '../engine/check/epub.ts'
 import type { ReviewItem } from '../engine/epub/package.ts'
 import type { ValidatorResult } from '../engine/check/gate.ts'
 import type { DecisionNote } from '../engine/review/decisions.ts'
-import { buildQc, stateOf, type QcItem, type QcSection } from '../engine/review/qc.ts'
+import { buildQc, buildPdfQc, stateOf, type QcItem, type QcSection } from '../engine/review/qc.ts'
 import { Icon } from './icons.tsx'
 import { Preview } from './Preview.tsx'
 
@@ -13,21 +13,31 @@ import { Preview } from './Preview.tsx'
 
 const SHOWN = 25 // per sub-group; a book with 1,500 index links does not paint them all at once
 
-export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, left }: {
-  files: Files
+export interface PdfQcProps {
+  stats: Record<string, number>
+  review: ReviewItem[]
+  left?: DecisionNote[]
+}
+
+export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, left, pdf }: {
+  files?: Files
   base?: string
-  report: CheckReport
+  report?: CheckReport
   review?: ReviewItem[]
   ec?: ValidatorResult | null
   a11y?: (ValidatorResult & { by: string }) | null
   left?: DecisionNote[]
+  pdf?: PdfQcProps
 }) {
-  const sections = useMemo(() => buildQc({ files, base, report, review, ec, a11y, left }), [files, base, report, review, ec, a11y, left])
+  const sections = useMemo(
+    () => (pdf ? buildPdfQc({ review: pdf.review, left: pdf.left ?? left }) : buildQc({ files: files!, base, report: report!, review, ec, a11y, left })),
+    [files, base, report, review, ec, a11y, left, pdf],
+  )
   const [at, setAt] = useState<QcItem>()
   const pane = useRef<HTMLElement>(null)
   const open = sections.reduce((n, s) => n + s.items.length + s.notRun.length, 0)
   const errors = sections.reduce((n, s) => n + s.errors, 0)
-  const done = (review ?? []).filter((r) => r.level === 'info')
+  const done = (pdf?.review ?? review ?? []).filter((r) => r.level === 'info')
   const jump = (key: string) => {
     const h = document.getElementById(`qc-${key}`)
     h?.scrollIntoView({ block: 'start', behavior: 'smooth' })
@@ -38,14 +48,35 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
     const r = pane.current?.getBoundingClientRect()
     if (r && (r.top < 0 || r.top > window.innerHeight * 0.6)) pane.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })
   }
+  const doneBlock = done.length > 0 && (
+    <details className="group">
+      <summary>
+        <span className="badge info">{done.length}</span>
+        <strong>Changes made automatically</strong> <span className="muted small">— what the tool fixed or removed, for your records</span>
+      </summary>
+      <ul className="findings">
+        {done.map((r, i) => (
+          <li key={i} className="pass">
+            <span className="ic"><Icon name="check" size={15} /></span> {r.msg} {r.where && <code>{r.where}</code>}
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
   return (
     <div className="qc">
       <div className={`verdict ${errors ? 'bad' : open ? 'meh' : 'good'}`} role="status">
         <strong>{errors ? `${errors} problem${errors > 1 ? 's' : ''} to fix before delivery` : open ? `Ready — ${open} thing${open > 1 ? 's' : ''} to look at` : 'Ready to deliver'}</strong>
-        <span>
-          {report.stats.documents} files · {report.stats.words.toLocaleString()} words · {report.stats.pages} page markers · {report.stats.images} pictures
-          {report.stats.notes ? ` · ${report.stats.notes} note links` : ''}
-        </span>
+        {pdf ? (
+          <span>
+            {pdf.stats.headings ?? 0} headings · {pdf.stats.figures ?? 0} pictures · {pdf.stats.links ?? 0} links · {pdf.stats.taggedOps ?? 0} content pieces tagged · {pdf.stats.artifactOps ?? 0} marked as decoration
+          </span>
+        ) : report && (
+          <span>
+            {report.stats.documents} files · {report.stats.words.toLocaleString()} words · {report.stats.pages} page markers · {report.stats.images} pictures
+            {report.stats.notes ? ` · ${report.stats.notes} note links` : ''}
+          </span>
+        )}
       </div>
       <nav aria-label="Review checks" className="qc-tabs">
         <ol>
@@ -62,32 +93,25 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
           })}
         </ol>
       </nav>
-      <div className="qc-grid">
+      {pdf ? (
         <div className="qc-sections">
           {sections.map((s) => <Heading key={s.key} s={s} at={at} onShow={show} />)}
-          {done.length > 0 && (
-            <details className="group">
-              <summary>
-                <span className="badge info">{done.length}</span>
-                <strong>Changes made automatically</strong> <span className="muted small">— what the tool fixed or removed, for your records</span>
-              </summary>
-              <ul className="findings">
-                {done.map((r, i) => (
-                  <li key={i} className="pass">
-                    <span className="ic"><Icon name="check" size={15} /></span> {r.msg} {r.where && <code>{r.where}</code>}
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
+          {doneBlock}
         </div>
-        <aside className="qc-pane" ref={pane} aria-label="Preview of the spot">
-          <p className="small" role="status">
-            {at?.file ? <>Showing <code>{at.file}</code>{at.page ? `, page ${at.page}` : ''}</> : <span className="muted">Choose “Show in preview” on an item to see its spot in the book.</span>}
-          </p>
-          {at?.file && <Preview files={files} base={base} file={at.file} anchor={at.anchor} />}
-        </aside>
-      </div>
+      ) : (
+        <div className="qc-grid">
+          <div className="qc-sections">
+            {sections.map((s) => <Heading key={s.key} s={s} at={at} onShow={show} />)}
+            {doneBlock}
+          </div>
+          <aside className="qc-pane" ref={pane} aria-label="Preview of the spot">
+            <p className="small" role="status">
+              {at?.file ? <>Showing <code>{at.file}</code>{at.page ? `, page ${at.page}` : ''}</> : <span className="muted">Choose “Show in preview” on an item to see its spot in the book.</span>}
+            </p>
+            {at?.file && files && <Preview files={files} base={base} file={at.file} anchor={at.anchor} />}
+          </aside>
+        </div>
+      )}
     </div>
   )
 }

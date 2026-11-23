@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildQc, stateOf, QC_HEADINGS } from '../src/engine/review/qc.ts'
+import { buildQc, buildPdfQc, stateOf, QC_HEADINGS } from '../src/engine/review/qc.ts'
 import { detectQc } from '../src/engine/review/qc-detect.ts'
 import type { CheckReport } from '../src/engine/check/epub.ts'
 import type { Files } from '../src/engine/zip.ts'
@@ -83,4 +83,23 @@ test('existing findings are sorted under the headings, with file and page; unlin
   assert.equal(stateOf(s.text).label, 'Passed')
   assert.equal(s.metadata.notRun.length, 2)
   assert.equal(stateOf(s.metadata).tone, 'meh')
+})
+
+test('buildPdfQc returns all 7 QC headings in order and routes PDF/UA findings', () => {
+  const review = [
+    { level: 'error' as const, msg: 'PFG-001: Figure on page 5 has missing alt text.', where: 'page 5' },
+    { level: 'warn' as const, msg: 'PHD-002: Heading level skipped from H1 to H3.', where: 'page 12' },
+    { level: 'error' as const, msg: 'PDF/UA Matterhorn 11-001: /Lang missing in document catalog.' },
+    { level: 'warn' as const, msg: 'PRO-004: 3 unmatched text pieces could not be placed in reading order.', where: 'page 8' },
+    { level: 'info' as const, msg: 'Added 20 bookmarks.' },
+  ]
+  const sections = buildPdfQc({ review, left: [{ step: 'Pictures', item: 'page 5 chart', where: 'page 5' }] })
+  assert.deepEqual(sections.map((s) => s.key), QC_HEADINGS.map((h) => h.key))
+  const byKey = Object.fromEntries(sections.map((s) => [s.key, s]))
+  assert.ok(byKey.images.items.some((i) => /missing alt/i.test(i.msg)), 'missing alt routes to images')
+  assert.ok(byKey.images.items.some((i) => i.kind === 'Left unsure'), 'Pictures left decision routes to images')
+  assert.ok(byKey.structure.items.some((i) => /Heading level skipped/i.test(i.msg)), 'heading level skipped routes to structure')
+  assert.ok(byKey.metadata.items.some((i) => /\/Lang missing/i.test(i.msg)), '/Lang missing routes to metadata')
+  assert.ok(byKey.order.items.some((i) => /unmatched text/i.test(i.msg)), 'unmatched text routes to order')
+  assert.ok(sections.every((s) => !s.items.some((i) => /Added 20 bookmarks/.test(i.msg))), 'info items are omitted from open QC items')
 })

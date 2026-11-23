@@ -50,6 +50,14 @@ const ROUTES: { re: RegExp; heading: QcHeadingKey; kind: string; rule?: string }
 
 const GROUP_HEADING: Record<string, QcHeadingKey> = { valid: 'metadata', a11y: 'structure', content: 'text', look: 'formatting', details: 'metadata' }
 
+const PDF_ROUTES: { re: RegExp; heading: QcHeadingKey; kind: string; rule?: string }[] = [
+  { re: /\bPFG-\d+|missing alt|alt text|alt\b|\bfigure\b|picture|image|decorative|caption/i, heading: 'images', kind: 'Pictures' },
+  { re: /\bPRO-\d+|reading order|unmatched text|untagged/i, heading: 'order', kind: 'Reading order' },
+  { re: /\bPHD-\d+|\bPLS-\d+|\bPAR-\d+|heading|\blist\b|\btable\b|section|structure|tag tree/i, heading: 'structure', kind: 'Headings and structure' },
+  { re: /\bPLK-\d+|\bPTC-\d+|\bPNT-\d+|bookmark|\blink\b|footnote|endnote|index|contents|page number|page label/i, heading: 'navigation', kind: 'Bookmarks, links and pages' },
+  { re: /PDF\/UA|Matterhorn|\/Lang\b|language|metadata|catalog|XMP|ISBN|title|author|identifier/i, heading: 'metadata', kind: 'PDF/UA metadata and validation' },
+]
+
 const ruleOf = (msg: string) => msg.match(/\b([A-Z]{2,4}-\d{3})\b/)?.[1]
 
 export interface QcInput {
@@ -147,6 +155,44 @@ export function buildQc(input: QcInput): QcSection[] {
   return QC_HEADINGS.map((h) => {
     const mine = items.filter((i) => i.heading === h.key).sort((a, b) => rank(a) - rank(b))
     return { ...h, items: mine, errors: mine.filter((i) => i.level === 'error').length, warnings: mine.filter((i) => i.level === 'warn').length, notRun: notRun[h.key] ?? [] }
+  })
+}
+
+/** Accessible PDF (PDF/UA) findings sorted under the same seven QC headings. */
+export function buildPdfQc(input: { review: ReviewItem[]; left?: DecisionNote[] }): QcSection[] {
+  const items: QcItem[] = []
+  const seen = new Set<string>()
+  let n = 0
+  for (const r of input.review) {
+    if (r.level === 'info') continue
+    const clean = r.msg.replace(/\s+/g, ' ').trim()
+    if (!clean || seen.has(clean)) continue
+    seen.add(clean)
+    const route = PDF_ROUTES.find((x) => x.re.test(clean)) ?? ROUTES.find((x) => x.re.test(clean))
+    const page = r.where?.match(/\bpage\s+([\dIVXLCivxlc]+)\b/i)?.[1] ?? clean.match(/\bpage\s+([\dIVXLCivxlc]+)\b/i)?.[1]
+    items.push({
+      id: `f${n++}`,
+      level: r.level === 'error' ? 'error' : 'warn',
+      heading: route?.heading ?? 'metadata',
+      kind: route?.kind ?? 'PDF/UA',
+      rule: ruleOf(clean) ?? route?.rule,
+      msg: clean,
+      source: r.where ? `PDF/UA · ${r.where}` : 'PDF/UA',
+      page,
+    })
+  }
+  for (const d of input.left ?? []) {
+    const heading: QcHeadingKey = /^Pictures/.test(d.step) ? 'images' : /^Book details/.test(d.step) ? 'metadata' : /^Structure|^Text styles/.test(d.step) ? 'structure' : 'text'
+    const msg = `${d.item}${d.where ? ` (${d.where})` : ''}: still unsure, kept as the tool guessed.`
+    if (!seen.has(msg)) {
+      seen.add(msg)
+      items.push({ id: `f${n++}`, level: 'warn', heading, kind: 'Left unsure', msg, source: d.step })
+    }
+  }
+  const rank = (i: QcItem) => (i.level === 'error' ? 0 : 1)
+  return QC_HEADINGS.map((h) => {
+    const mine = items.filter((i) => i.heading === h.key).sort((a, b) => rank(a) - rank(b))
+    return { ...h, items: mine, errors: mine.filter((i) => i.level === 'error').length, warnings: mine.filter((i) => i.level === 'warn').length, notRun: [] }
   })
 }
 
