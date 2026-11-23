@@ -452,7 +452,7 @@ export function IndesignFlow() {
             onMeta={() => setStep(1)}
             spec={spec}
             onRule={onRule}
-            standard={(meta?.profile ?? 'accessible') === 'standard'}
+            standard={(meta?.profile ?? settings().defaultProfile) === 'standard'}
             acked={acked}
             onAck={(id) => setAcked((s) => new Set([...s, id]))}
           />

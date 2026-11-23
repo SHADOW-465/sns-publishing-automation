@@ -3,6 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { unzip, text } from '../src/engine/zip.ts'
 import { analyze, build } from '../src/engine/indesign/build.ts'
 import { checkEpub } from '../src/engine/check/epub.ts'
@@ -59,4 +60,10 @@ test('accessible and standard EPUB from one export', { skip: !has(input) && 'sam
     const ec = epubcheck(r.epub)
     if (ec) assert.deepEqual(ec.errors, [], `${name}: EPUBCheck reports no errors`)
   }
+})
+
+test('IndesignFlow uses settings().defaultProfile instead of hardcoded accessible fallback', () => {
+  const code = readFileSync(resolve(import.meta.dirname, '..', 'src', 'ui', 'IndesignFlow.tsx'), 'utf8')
+  assert.doesNotMatch(code, /meta\?\.profile\s*\?\?\s*['"]accessible['"]/)
+  assert.match(code, /meta\?\.profile\s*\?\?\s*settings\(\)\.defaultProfile/)
 })
