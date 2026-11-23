@@ -376,12 +376,16 @@ export function inferProfile(ex: Export, saved: Profile = {}): StyleInfo[] {
     const fromTag = bl.every((b) => tag(b.el) === tg) ? headingRoleOfTag(tg) : undefined
     if (fromTag && avgLen(k) < 180) mark(k, fromTag, `paragraphs are <${tg}> elements`, false)
     const cl = classifyStyleName(k)
-    if (cl && k !== bodyKey && (cl.role === 'drop' || cl.role === 'p' || avgLen(k) < 180)) mark(k, cl.role, cl.reason, false)
-    const named = NAMED_HEAD.find(([, re]) => re.test(k))
-    if (named && avgLen(k) < 180) mark(k, named[0], `style name “${k}” is a heading`, false)
-    const dn = nameRole(k)
-    if (dn && k !== bodyKey) mark(k, dn[0], `style name “${k}” is a ${dn[2]}`, false)
+    const mostlyToc = bl.length >= 3 && bl.filter((b) => isTocLine(b) || (/[\p{L})]\s*\d{1,4}\s*$/u.test(b.text) && !/^(chapter|cap[ií]tulo|kapitel|chapitre|capitolo|part|parte|teil|section)\s+\d+$/i.test(b.text.trim()))).length / bl.length >= 0.6
     if (TOC_NAME.test(k)) mark(k, 'toc', `style name “${k}” is a contents entry`, false)
+    if (cl && k !== bodyKey && (cl.role === 'drop' || cl.role === 'p' || avgLen(k) < 180)) {
+      if (cl.role === 'chapter-title' && mostlyToc) mark(k, 'toc', `entries end in page numbers`, false)
+      else mark(k, cl.role, cl.reason, false)
+    }
+    const named = NAMED_HEAD.find(([, re]) => re.test(k))
+    if (named && avgLen(k) < 180 && !(named[0] === 'chapter-title' && mostlyToc)) mark(k, named[0], `style name “${k}” is a heading`, false)
+    const dn = nameRole(k)
+    if (dn && k !== bodyKey && !(dn[0] === 'chapter-title' && mostlyToc)) mark(k, dn[0], `style name “${k}” is a ${dn[2]}`, false)
     if (IMPRINT_NAME.test(k)) mark(k, 'imprint', `style name “${k}” is the imprint`, false)
   }
   // pass 1: label/title pairs

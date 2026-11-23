@@ -160,3 +160,12 @@ test('PDF footnotes: a raised number that pdf.js read as a line of its own still
   assert.deepEqual(page.lines, [host], 'the lone number and the foot line are gone')
   assert.equal(host.runs.at(-1)?.noteId, 1, 'the number is now part of its line')
 })
+
+test('TOC group prefix (Indice_Capitolo, TOC_Chapter, Inhalt_Kapitel) classifies as toc, never chapter-title', async () => {
+  const { classifyStyleName, nameVote } = await import('../src/engine/structure/dict.ts')
+  for (const k of ['Indice_Capitolo', 'TOC_Chapter', 'Inhalt_Kapitel', 'Sommario_Capitolo']) {
+    assert.notEqual(classifyStyleName(k)?.role, 'chapter-title', `${k} must not classify as chapter-title`)
+    assert.equal(nameVote(k, 30)?.[0], 'toc', `${k} must vote as toc`)
+  }
+  assert.equal(classifyStyleName('Titoli_Titolo-capitolo')?.role, 'chapter-title', 'real chapter title style still classifies as chapter-title')
+})

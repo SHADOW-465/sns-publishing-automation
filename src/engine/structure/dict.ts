@@ -172,8 +172,12 @@ function matchClassifier(key: string): { role: Role; reason: string } | undefine
   return undefined
 }
 
+/** Group prefix in an InDesign style name that unambiguously denotes a table-of-contents style ("Indice_Capitolo", "TOC_Chapter", "Inhalt_Kapitel"). */
+const TOC_GROUP_PREFIX = /^(toc|ihv|inhalt|contents|indice|sumario|sommario)[_:/-]/i
+
 /** Classify style name across multilingual conventions (de, fr, es, pt, it, nl, pl, ru, tr, vi, zh, ko). */
 export function classifyStyleName(key: string): { role: Role; reason: string } | undefined {
+  if (TOC_GROUP_PREFIX.test(key)) return undefined
   const own = ownName(key)
   const m = matchClassifier(key) ?? (own !== key ? matchClassifier(own) : undefined)
   if (m) return m
@@ -181,7 +185,8 @@ export function classifyStyleName(key: string): { role: Role; reason: string } |
   if (dn) return { role: dn[0], reason: `style name “${key}” is a ${dn[2]}` }
 }
 
-export const nameRole = (key: string) => STYLE_NAMES.find(([, re]) => re.test(key)) ?? (ownName(key) !== key ? STYLE_NAMES.find(([, re]) => re.test(ownName(key))) : undefined)
+export const nameRole = (key: string) =>
+  TOC_GROUP_PREFIX.test(key) ? undefined : (STYLE_NAMES.find(([, re]) => re.test(key)) ?? (ownName(key) !== key ? STYLE_NAMES.find(([, re]) => re.test(ownName(key))) : undefined))
 
 /** Named paragraph styles that mean a heading level. h1 opens a chapter; h2–h6 stay inside it. */
 export const NAMED_HEAD: [Role, RegExp][] = [
@@ -192,7 +197,7 @@ export const NAMED_HEAD: [Role, RegExp][] = [
   ['h5', /^(h5|h6|heading[-_ ]?[56])$/i],
 ]
 /** Style names InDesign and other exporters use for structure, in any language. Not a book list. */
-export const TOC_NAME = /^(toc|ihv|inhalt|contents|indice|sumario|sommario|table[-_ ]?of[-_ ]?contents)([-_ ]?[0-9ivx]+|[a-z])?$/i
+export const TOC_NAME = /^(toc|ihv|inhalt|contents|indice|sumario|sommario|table[-_ ]?of[-_ ]?contents)([-_ ]?[0-9ivx]+|[a-z]|[_:/-].+)?$/i
 export const IMPRINT_NAME = /impressum|imprint|colophon|copyright|copy-?right|legal/i
 
 /** The role a style's name alone points to, with the reason. */
