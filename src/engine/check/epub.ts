@@ -478,17 +478,15 @@ export function checkEpub(files: Files, src: CheckSource = {}): CheckReport {
     let cmp: ReturnType<typeof compareLook> = { checked: 0, findings: [], indents: [] } as unknown as ReturnType<typeof compareLook>
     try { cmp = compareLook(files, src.printLayout) } catch (e) { look.push({ level: 'warn', msg: `The print-layout comparison could not run: ${(e as Error).message}`  }) }
     const { checked, findings, indents } = cmp
-    // a real fault repeats (a whole style set wrong); a lone difference may be a quirk of the print layout
-    const level = findings.length >= 3 ? 'error' : 'warn'
+    // advisory check: print alignment and indent differences are warnings (never export-gate blockers)
+    const level = 'warn'
     for (const f of findings) look.push({ level, msg: `Page ${f.page}: “${f.text}” is ${name[f.ebook]} in the e-book but ${name[f.print]} in print.`, where: f.file })
     if (!findings.length) look.push({ level: 'pass', msg: `${checked.toLocaleString()} paragraphs are aligned as in the print book.` })
     const how: Record<string, string> = {
       indent: 'has a first-line indent', block: 'is indented as a block', hang: 'has a hanging indent', flush: 'starts at the margin', in: 'starts indented',
     }
-    const perClass = new Map<string, number>()
-    for (const f of indents) perClass.set(f.cls, (perClass.get(f.cls) ?? 0) + 1)
     for (const f of indents)
-      look.push({ level: (perClass.get(f.cls) ?? 0) >= 3 ? 'error' : 'warn', msg: `Page ${f.page}: “${f.text}” ${how[f.ebook]} in the e-book (class ${f.cls || 'none'}) but ${how[f.print]} in print.`, where: f.file })
+      look.push({ level: 'warn', msg: `Page ${f.page}: “${f.text}” ${how[f.ebook]} in the e-book (class ${f.cls || 'none'}) but ${how[f.print]} in print.`, where: f.file })
     if (!indents.length) look.push({ level: 'pass', msg: 'Paragraph indents match the print book.' })
     groups.push(group('look', look))
   }

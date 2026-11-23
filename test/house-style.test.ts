@@ -7,6 +7,7 @@ import { text, bytes, type Files } from '../src/engine/zip.ts'
 import { analyze, build, columnWidths } from '../src/engine/indesign/build.ts'
 import { formatCss } from '../src/engine/epub/css.ts'
 import { checkEpub } from '../src/engine/check/epub.ts'
+import { collectGate } from '../src/engine/check/exportgate.ts'
 import { compareLook, printIndent } from '../src/engine/check/look.ts'
 import { setSettings, settings, DEFAULT_SETTINGS, type HouseSettings } from '../src/engine/settings.ts'
 import type { PrintPage } from '../src/engine/pdf/pages.ts'
@@ -198,4 +199,37 @@ test('looks like print: indents compared with the printed lines (V3 rows 12–14
   const ok = body.replace('class="hang"', 'class="extract1"').replace('class="Texto_BLANCA"', 'class="Texto"')
   assert.deepEqual(compareLook(epubWith(ok, css + '\np.extract1 { margin: 0 0 0 1.5em; text-indent: 0; }'), pages).indents, [])
   assert.equal(printIndent([{ text: 'a', x0: 50, x1: 300 }, { text: 'b', x0: 68, x1: 300 }], { L: 50, R: 350 }), 'hang')
+})
+
+test('print alignment and indent differences are warnings (never export-gate blockers) even when 3+ repeat', () => {
+  const full = (t: string) => ({ text: t, x0: 50, x1: 350 })
+  const filler = Array.from({ length: 12 }, (_, i) => full(`relleno de la columna número ${i} con palabras`))
+  const page = (n: string, lines: PrintPage['lines'], pdfPage: number): PrintPage => ({ n, text: '', blank: false, lines: [...lines, ...filler], pdfPage })
+  const pages = [
+    page('13', [], 1),
+    page('14', [
+      // 3 centred short lines in print, but flush left in CSS -> 3 alignment diffs
+      { text: 'Primer verso centrado en el libro impreso', x0: 120, x1: 280 },
+      { text: 'Segundo verso centrado en el libro impreso', x0: 120, x1: 280 },
+      { text: 'Tercer verso centrado en el libro impreso', x0: 120, x1: 280 },
+      // 3 indented 2-line paragraphs on one class, but flush in CSS -> 3 indent diffs on class Texto_BLANCA
+      { text: 'Primer párrafo largo con sangría en la primera línea', x0: 68, x1: 350 },
+      { text: 'que continúa hasta el margen izquierdo sin sangría.', x0: 50, x1: 280 },
+      { text: 'Segundo párrafo largo con sangría en la primera línea', x0: 68, x1: 350 },
+      { text: 'que también continúa hasta el margen izquierdo.', x0: 50, x1: 280 },
+      { text: 'Tercer párrafo largo con sangría en la primera línea', x0: 68, x1: 350 },
+      { text: 'y termina del mismo modo en el margen.', x0: 50, x1: 280 },
+    ], 2),
+  ]
+  const css = 'p.lefty { text-align: left; margin-left: 0em; text-indent: 0; }\np.Texto_BLANCA { text-align: justify; margin-left: 0em; text-indent: 0; }'
+  const body = `<section epub:type="chapter"><h2>Uno</h2>${pbSpan(14)}<p class="lefty">Primer verso centrado en el libro impreso</p><p class="lefty">Segundo verso centrado en el libro impreso</p><p class="lefty">Tercer verso centrado en el libro impreso</p><p class="Texto_BLANCA">Primer párrafo largo con sangría en la primera línea que continúa hasta el margen izquierdo sin sangría.</p><p class="Texto_BLANCA">Segundo párrafo largo con sangría en la primera línea que también continúa hasta el margen izquierdo.</p><p class="Texto_BLANCA">Tercer párrafo largo con sangría en la primera línea y termina del mismo modo en el margen.</p></section>`
+  const files = epubWith(body, css)
+  const cmp = compareLook(files, pages)
+  assert.ok(cmp.findings.length >= 3, `expected >=3 alignment diffs, got ${cmp.findings.length}`)
+  assert.ok(cmp.indents.length >= 3, `expected >=3 indent diffs, got ${cmp.indents.length}`)
+  const report = checkEpub(files, { printLayout: pages })
+  const look = report.groups.find((g) => g.id === 'look')!
+  assert.ok(look.findings.length >= 6)
+  assert.ok(look.findings.every((f) => f.level === 'warn'), `expected all warn, got: ${look.findings.map((f) => f.level).join(',')}`)
+  assert.equal(collectGate({ report, review: [] }).blocked, false)
 })
