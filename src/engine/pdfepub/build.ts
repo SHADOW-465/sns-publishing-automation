@@ -1080,7 +1080,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     }
     // omit a standalone page marker directly preceding a chapter/front-body first heading
     const dropLead = !!heading && !!s.lead && skipLeadHeading(s.type)
-    if (dropLead) for (const m of s.lead.matchAll(/id="page-([^"]+)"/g)) omittedPages.add(m[1])
+    if (dropLead && s.lead) for (const m of s.lead.matchAll(/id="page-([^"]+)"/g)) omittedPages.add(m[1])
     let body = (!dropLead && s.lead ? `${s.lead}\n` : '') + (heading ? `${heading}\n` : '')
     if (s.type === 'toc' || s.type === 'list') body += renderToc(s)
     else if (s.type === 'index') body += renderIndex(s)

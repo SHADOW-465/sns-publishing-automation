@@ -93,7 +93,7 @@ test('buildPdfQc returns all 7 QC headings in order and routes PDF/UA findings',
     { level: 'warn' as const, msg: 'PRO-004: 3 unmatched text pieces could not be placed in reading order.', where: 'page 8' },
     { level: 'info' as const, msg: 'Added 20 bookmarks.' },
   ]
-  const sections = buildPdfQc({ review, left: [{ step: 'Pictures', item: 'page 5 chart', where: 'page 5' }] })
+  const sections = buildPdfQc({ review, left: [{ step: 'Pictures', item: 'page 5 chart', chosen: 'left as guessed', how: 'left', where: 'page 5' }] })
   assert.deepEqual(sections.map((s) => s.key), QC_HEADINGS.map((h) => h.key))
   const byKey = Object.fromEntries(sections.map((s) => [s.key, s]))
   assert.ok(byKey.images.items.some((i) => /missing alt/i.test(i.msg)), 'missing alt routes to images')

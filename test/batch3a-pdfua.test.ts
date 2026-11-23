@@ -78,8 +78,12 @@ test('PFG-001: an image mask, a picture inside a form and a vector ornament are 
   assert.equal(audit.figureElements, 4)
   assert.equal(a.figures.length, 4)
   assert.deepEqual(r.review.filter((x) => /^(PFG-001|PAR-001)/.test(x.msg)), [])
-  // an ornament is a figure like any other: it needs a description from the alt layers, and the build says so while it has none (PFG-002)
-  assert.match(r.review.find((x) => x.level === 'error' && /alternative text/.test(x.msg))?.msg ?? '', /^2 figure\(s\) have no alternative text/) // the mask and the picture in the form; the vector mark is a logo and was described
+  // kept ornaments receive a localised default alt ("Ornament") so PFG-002 stays clean while real figures without alt still fail
+  assert.equal(r.review.find((x) => x.level === 'error' && /alternative text/.test(x.msg)), undefined)
+  const treeAlts = [...readTree(doc).byMcid.values()].map((e) => e.alt).filter(Boolean)
+  assert.ok(treeAlts.some((x) => /Ornament/i.test(x ?? '')), `expected Ornament default alt in ${JSON.stringify(treeAlts)}`)
+  const noAlt = await buildUa(a, { styles: a.styles, meta: { ...a.meta, isbn: '' }, alt: {}, cropToTrim: false, sourceName: 'probe.pdf', options: { ornaments: 'figure' } })
+  assert.match(noAlt.review.find((x) => x.level === 'error' && /alternative text/.test(x.msg))?.msg ?? '', /^2 figure\(s\) have no alternative text/) // the real picture and the vector logo still require alt text
 })
 
 test('PFG-001: with ornaments as decoration they are artifacts on purpose, and the guard flags a picture lost by accident', async () => {

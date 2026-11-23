@@ -568,8 +568,9 @@ export function buildStructure(book: PdfBook, roles: Map<string, UaRole>, figure
     // Exceptions: a publisher logo in the lower half of the title page, or a square QR code adjacent to QR/scan text.
     const QR_TEXT = /\bqr\b|c[óo]digo\s*qr|qr[- ]?code|\b(?:scan|escanee?|escanea|scannen)\b/i
     const isTitleLogo = (f: Figure) => {
-      const sparseFront = (front.has(page.index) || page.index < 6) && page.lines.length <= 12 && page.lines.reduce((n, l) => n + l.text.length, 0) < 350
-      if (page.index !== titlePage && !sparseFront) return false
+      const hasDisplayTitle = page.lines.some((l) => l.size >= book.bodySize * 1.35)
+      const sparseTitle = book.pages.length >= 2 && (front.has(page.index) || page.index < 6) && hasDisplayTitle && !figs.some((x) => x.caption) && page.lines.length >= 1 && page.lines.length <= 12 && page.lines.reduce((n, l) => n + l.text.length, 0) < 350
+      if (page.index !== titlePage && !sparseTitle) return false
       const fb = box(f)
       const w = fb.x1 - fb.x0
       const h = fb.bottom - fb.top
