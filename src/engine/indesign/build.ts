@@ -306,7 +306,7 @@ function pictureHtml(c: ImageChoice, name: string, longId: string, lang: string,
 }
 
 export const norm = (s: string) =>
-  s.toLocaleLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]+/gu, '')
+  s.replace(/\u00AD/g, '').toLocaleLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]+/gu, '')
 
 // ---------------------------------------------------------------------------------------------
 // Step 2: build
@@ -1708,7 +1708,20 @@ function renderFront(
   }
   const hasSmallCapsIsbn = copyParas.some((b) => ISBN_LINE.test(b.text) && (/\bisbn\b/.test(b.text) || /small-caps/i.test(html(b))))
   const eisbnHtml = hasSmallCapsIsbn ? `<span class="small-caps">ISBN</span> ${esc(eisbnShown)}` : `${esc(L.eisbn)}: ${esc(eisbnShown)}`
-  const lines = s.type === 'copyright' ? items : s.type === 'title' && settings().titleOrder === 'print' ? inPrintOrder(s.items, printPage) : s.items
+  const titleLines = (): Block[] => {
+    if (s.type !== 'title' || settings().titleOrder !== 'print') return s.items
+    const ordered = inPrintOrder(s.items, printPage)
+    if (ordered !== s.items) return ordered
+    // No print PDF or could not match all lines: if InDesign dumped the author after the publisher (or at the bottom), fall back to house order (author, title, subtitle, other, publisher)
+    const ps = s.items.filter((b): b is PBlock => b.t === 'p' && !!b.text)
+    const autIdx = ps.findIndex((b) => isAuthor(b.text))
+    const pubIdx = ps.findIndex((b) => meta.publisher && eq(b.text, meta.publisher))
+    if (autIdx < 0 || (pubIdx >= 0 ? autIdx < pubIdx : autIdx < ps.length - 1)) return s.items
+    const sorted = [...ps].sort((a, b) => rank(a.text) - rank(b.text))
+    let k = 0
+    return s.items.map((b) => (b.t === 'p' && b.text ? sorted[k++] : b))
+  }
+  const lines = s.type === 'copyright' ? items : titleLines()
   for (const b of lines) {
     if (b.t === 'pb') {
       out.push(ctx.pageMarker(b.n))
@@ -1791,7 +1804,9 @@ export function inPrintOrder(items: Block[], page?: PrintPage): Block[] {
   const ps = items.filter((b): b is PBlock => b.t === 'p' && !!b.text)
   const at = ps.map((b) => {
     const t = norm(b.text)
-    return lines.findIndex((l) => l.length >= 2 && (t.startsWith(l) || l.startsWith(t)))
+    const direct = lines.findIndex((l) => l.length >= 2 && (t.startsWith(l) || l.startsWith(t)))
+    if (direct >= 0) return direct
+    return lines.findIndex((l, i) => i + 1 < lines.length && l.length >= 2 && (t.startsWith(l + lines[i + 1]) || (l + lines[i + 1]).startsWith(t)))
   })
   if (ps.length < 2 || at.some((i) => i < 0) || new Set(at).size !== at.length) return items
   const sorted = ps.map((b, i) => ({ b, i: at[i] })).sort((x, y) => x.i - y.i).map((x) => x.b)

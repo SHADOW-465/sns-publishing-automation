@@ -282,8 +282,10 @@ test('2: the title page follows the printed page: author on top, lines flush rig
   assert.match(t, /<p aria-label="Autor" class="title-3-rs">/)
   assert.match(t, /<h1 aria-label="Titel" class="title_1-rs">/)
   assert.match(css, /p\.title-3-rs\n\{\nfont-size:150%;\ntext-align:right;[\s\S]*?font-family:sans-serif;/)
-  // without the print PDF the export's order stays
-  const unordered = [...book().f('title.xhtml').matchAll(/<(?:h1|p) [^>]*>([^<]+)</g)].map((m) => m[1])
+  // without the print PDF, a misplaced author after the publisher falls back to house order; titleOrder='source' keeps export order
+  const fallback = [...book().f('title.xhtml').matchAll(/<(?:h1|p) [^>]*>([^<]+)</g)].map((m) => m[1])
+  assert.deepEqual(fallback, ['ANNA WRITER', 'Sample Book', 'EXAMPLE PRESS'])
+  const unordered = [...book({ titleOrder: 'source' }).f('title.xhtml').matchAll(/<(?:h1|p) [^>]*>([^<]+)</g)].map((m) => m[1])
   assert.deepEqual(unordered, ['Sample Book', 'EXAMPLE PRESS', 'ANNA WRITER'])
 })
 

@@ -171,3 +171,52 @@ test('InDesign inlineHtml strips soft hyphens (U+00AD) and repairs broken line-e
   assert.match(ch1, /eleven- to/)
   assert.match(ch1, /left- or right-hand/)
 })
+
+test('Tempelhofer title page order: author dumped after publisher reorders to author, title, subtitle, publisher with and without print PDF', () => {
+  const css = [
+    'p.tt { font-size: 2em; text-align: right; font-family: "Helvetica", sans-serif; }',
+    'p.sub { font-size: 1.2em; text-align: right; font-family: "Helvetica", sans-serif; }',
+    'p.pub { font-size: 1em; text-align: right; font-family: "Helvetica", sans-serif; }',
+    'p.aut { font-size: 1.4em; text-align: right; font-family: "Helvetica", sans-serif; }',
+    'p.impressum { font-size: 0.8em; }',
+    'h1.h1 { font-size: 2em; }',
+    'p.text { font-size: 1em; }',
+  ].join('\n')
+  const pb = (n: number) => `<span epub:type="pagebreak" id="page${n}" role="doc-pagebreak" aria-label="${n}" title="${n}"/>`
+  // InDesign exported frames out of visual order: [title, subtitle, publisher, author]
+  const body = [
+    pb(3),
+    '<p class="tt">Das Tempelhofer Feld</p>',
+    '<p class="sub">350 HEKTAR DEUTSCHE \u00ADGESCHICHTE</p>',
+    '<p class="pub">BeBra Verlag</p>',
+    '<p class="aut">BJOERN WEIGEL</p>',
+    pb(4),
+    '<p class="impressum">© 2024 BeBra Verlag</p>',
+    '<p class="impressum">ISBN 978-3-8148-0356-2</p>',
+    pb(5),
+    '<h1 class="h1">Kapitel 1</h1>',
+    '<p class="text">Ein langer Absatz mit Text über das Tempelhofer Feld in Berlin.</p>',
+  ].join('\n')
+  const a = analyze(synthExport(body, css, 'de-DE'))
+  const baseMeta = { ...a.meta, title: 'Das Tempelhofer Feld', subtitle: '350 Hektar deutsche Geschichte', authors: 'Bjoern Weigel', publisher: 'BeBra Verlag', eisbn: '9780306406157', language: 'de-DE' }
+
+  // (a) without print PDF
+  const rNoPdf = build(a, { styles: a.styles, images: a.images, meta: baseMeta, cover: { name: 'c.png', data: PNG } })
+  const tNoPdf = [...text(rNoPdf.files.get('OEBPS/title.xhtml')!).matchAll(/<(?:h1|p) [^>]*>([^<]+)</g)].map((m) => m[1].toUpperCase().replace(/\s+/g, ' ').trim())
+  assert.deepEqual(tNoPdf, ['BJOERN WEIGEL', 'DAS TEMPELHOFER FELD', '350 HEKTAR DEUTSCHE GESCHICHTE', 'BEBRA VERLAG'], 'without printPage: house order')
+
+  // (b) with print PDF whose subtitle wraps across two lines
+  const printPages = [{
+    n: '3', pdfPage: 3, blank: false, text: 'BJOERN WEIGEL Das Tempelhofer Feld 350 HEKTAR DEUTSCHE GESCHICHTE BeBra Verlag',
+    lines: [
+      { text: 'BJOERN WEIGEL', x0: 100, x1: 300 },
+      { text: 'Das Tempelhofer Feld', x0: 100, x1: 300 },
+      { text: '350 HEKTAR DEUTSCHE', x0: 100, x1: 300 },
+      { text: 'GESCHICHTE', x0: 100, x1: 300 },
+      { text: 'BeBra Verlag', x0: 100, x1: 300 },
+    ],
+  }]
+  const rPdf = build(a, { styles: a.styles, images: a.images, printPages, meta: baseMeta, cover: { name: 'c.png', data: PNG } })
+  const tPdf = [...text(rPdf.files.get('OEBPS/title.xhtml')!).matchAll(/<(?:h1|p) [^>]*>([^<]+)</g)].map((m) => m[1].toUpperCase().replace(/\s+/g, ' ').trim())
+  assert.deepEqual(tPdf, ['BJOERN WEIGEL', 'DAS TEMPELHOFER FELD', '350 HEKTAR DEUTSCHE GESCHICHTE', 'BEBRA VERLAG'], 'with printPage: print order')
+})
