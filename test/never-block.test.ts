@@ -98,26 +98,25 @@ const blocked: ExportGate = {
   at: '2026-10-26T10:00:00.000Z',
 }
 
-test('Download is never refused: Continue anyway needs no name and no reason, and logs the override', async () => {
-  const o = await continueAnyway(blocked, { client: 'Crowood', book: 'Das Feld' })
-  assert.equal(o.actor, 'reviewer')
-  assert.equal(o.reason, DEFAULT_REASON)
-  assert.ok(DEFAULT_REASON.length >= MIN_REASON)
-  assert.equal(o.fixes, 2)
-  assert.equal(mayExport(blocked, o), true)
+test('Download stays enabled: Continue anyway requires a typed name and reason, and logs the override', async () => {
+  await assert.rejects(continueAnyway(blocked, { client: 'Crowood', book: 'Das Feld' }), /name/)
+  await assert.rejects(continueAnyway(blocked, { actor: 'Ana', reason: 'short', client: 'Crowood', book: 'Das Feld' }), /at least 12 characters/)
+  assert.equal((await store().listDecisions({ client: 'Crowood', book: 'Das Feld' })).length, 0)
+  const typed = await continueAnyway(blocked, { actor: 'Ana', reason: 'The client approved this file on the phone', client: 'Crowood', book: 'Das Feld' })
+  assert.deepEqual([typed.actor, typed.reason], ['Ana', 'The client approved this file on the phone'])
+  assert.equal(typed.fixes, 2)
+  assert.equal(mayExport(blocked, typed), true)
   const log = await store().listDecisions({ client: 'Crowood', book: 'Das Feld' })
   assert.equal(log.length, 1)
   assert.equal(log[0].action, 'override')
   assert.match(log[0].detail, /2 fix-severity problems still open/)
-  // a typed reason still wins, and the strict override keeps refusing a one-word reason (nothing weakened)
-  const typed = await continueAnyway(blocked, { actor: 'Ana', reason: 'The client approved this file on the phone', client: 'Crowood', book: 'Das Feld' })
-  assert.deepEqual([typed.actor, typed.reason], ['Ana', 'The client approved this file on the phone'])
   await assert.rejects(overrideGate(blocked, { actor: 'Ana', reason: 'ok', client: 'c', book: 'b' }), /at least 12 characters/)
+  assert.ok(DEFAULT_REASON.length >= MIN_REASON)
 })
 
 test('Download is not held back when the decision log cannot be written', async () => {
   setStore({ ...new MemoryStore(), addDecision: async () => { throw new Error('storage is full') } } as unknown as MemoryStore)
-  const o = await continueAnyway(blocked, { actor: 'Ana', client: 'c', book: 'b' })
+  const o = await continueAnyway(blocked, { actor: 'Ana', reason: 'The client approved this file on the phone', client: 'c', book: 'b' })
   assert.equal(mayExport(blocked, o), true)
   assert.equal(o.fixes, 2)
 })
@@ -130,7 +129,7 @@ test('the review notes name the item, the choice and the place; they go beside t
     ...d.notes.filter((n) => n.item === 'Publisher not found' || n.item.startsWith('Style')),
     { step: 'Pictures', item: 'Picture 1006.jpg: no description yet', chosen: 'The picture AI wrote “A river at dawn”; accepted without a person reading it.', how: 'ai', where: 'picture file 1006.jpg' },
   ]
-  const o = await continueAnyway(blocked, { client: 'c', book: 'b' })
+  const o = await continueAnyway(blocked, { actor: 'Ana', reason: 'Client requested a review copy today', client: 'c', book: 'b' })
   const txt = reviewNotes({ file: 'Das Feld.epub', kind: 'Accessible EPUB', notes: picked, missing: missingDetails({ title: 'Das Feld', authors: 'Ana', publisher: '', language: 'de', eisbn: '' }), gate: blocked, override: o, at: new Date('2026-10-26T10:00:00Z') })
   assert.match(txt, /^REVIEW NOTES for Das Feld\.epub/)
   assert.match(txt, /Decided by the picture AI \(1\)/)
@@ -142,7 +141,7 @@ test('the review notes name the item, the choice and the place; they go beside t
   assert.match(txt, /Publisher: not given\./)
   assert.match(txt, /Problems still open in the file \(2\)/)
   assert.match(txt, /- EPUBCheck: ERROR\(RSC-005\)/)
-  assert.match(txt, /Exported anyway by reviewer on /)
+  assert.match(txt, /Exported anyway by Ana on /)
   assert.equal(reviewNotesName('9781234567897.epub'), '9781234567897_REVIEW_NOTES.txt')
   assert.equal(reviewNotesName('My Book.report.pdf'), 'My Book.report_REVIEW_NOTES.txt')
   // an EPUB built by the packager holds no notes file (an unmanifested file would fail EPUBCheck)

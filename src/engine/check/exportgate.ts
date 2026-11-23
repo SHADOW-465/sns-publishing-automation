@@ -126,14 +126,15 @@ export async function overrideGate(g: ExportGate, p: { actor: string; reason: st
 export const DEFAULT_REASON = 'Exported without fixing the open problems. Chosen on screen with “Continue anyway”; no reason was typed.'
 
 /**
- * "Continue anyway": the export is never blocked. Same record as overrideGate (decision log, report), but a name and a reason are
- * optional: with none, the name is “reviewer” and the reason is DEFAULT_REASON. If the log cannot be written the file is still released;
- * the returned record goes into the report and the review notes.
+ * "Continue anyway": requires a typed name and reason (at least MIN_REASON characters), then records the override in the decision log,
+ * report and review notes. If the decision log cannot be written after validation passes, the file is still released.
  */
 export async function continueAnyway(g: ExportGate, p: { actor?: string; reason?: string; client: string; book: string; specHash?: string }): Promise<GateOverride> {
-  const actor = (p.actor ?? '').trim() || 'reviewer'
-  const typed = (p.reason ?? '').trim().replace(/\s+/g, ' ')
-  const reason = typed.length >= MIN_REASON ? typed : DEFAULT_REASON
+  const actor = (p.actor ?? '').trim()
+  const reason = (p.reason ?? '').trim().replace(/\s+/g, ' ')
+  if (!g.blocked) throw new Error('Nothing is blocking the export, so there is nothing to override.')
+  if (!actor) throw new Error('Type your name first: an override is recorded with who made it.')
+  if (reason.length < MIN_REASON) throw new Error(`Type the reason for exporting with ${g.fixes.length} problem${g.fixes.length === 1 ? '' : 's'} still open (at least ${MIN_REASON} characters). It is kept in the record and in the report.`)
   try {
     return await overrideGate(g, { actor, reason, client: p.client, book: p.book, specHash: p.specHash })
   } catch {

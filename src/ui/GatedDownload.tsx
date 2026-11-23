@@ -30,11 +30,14 @@ export function GatedDownload({ gate, data, name, type, label, ctx, notes, onFix
 }) {
   const [actor, setActor] = useState(actorName())
   const [reason, setReason] = useState('')
+  const [err, setErr] = useState('')
   const [override, setOverride] = useState<GateOverride>()
   const [asking, setAsking] = useState(false)
   const [afterFix, setAfterFix] = useState(false)
+  const actorRef = useRef<HTMLInputElement>(null)
+  const reasonRef = useRef<HTMLTextAreaElement>(null)
   const fixPending = useRef(false) // one Fix with AI gives one download, even when the gate changes twice while it settles
-  useEffect(() => { setOverride(undefined); setAsking(false) }, [gate]) // a new check starts again: an old override does not carry over
+  useEffect(() => { setOverride(undefined); setAsking(false); setErr('') }, [gate]) // a new check starts again: an old override does not carry over
   // Fix with AI ends in a download: once the fixed file is built and checked again, it goes out, and whatever is still open
   // is written to the review notes as left unsure (Fix with AI never sends the person round in a loop)
   useEffect(() => {
@@ -42,7 +45,7 @@ export function GatedDownload({ gate, data, name, type, label, ctx, notes, onFix
     fixPending.current = false
     setAfterFix(false)
     void (async () => {
-      const o = gate.blocked ? await continueAnyway(gate, { actor, reason: reason.trim().length >= MIN_REASON ? reason : 'Fix with AI: the tool fixed what it could; the problems still open are listed in the review notes.', client: ctx.client, book: ctx.book, specHash: ctx.specHash }) : undefined
+      const o = gate.blocked ? await continueAnyway(gate, { actor: actor.trim() || 'Fix with AI', reason: reason.trim().replace(/\s+/g, ' ').length >= MIN_REASON ? reason : 'Fix with AI: the tool fixed what it could; the problems still open are listed in the review notes.', client: ctx.client, book: ctx.book, specHash: ctx.specHash }) : undefined
       if (o) setOverride(o)
       out(o)
     })()
@@ -59,6 +62,19 @@ export function GatedDownload({ gate, data, name, type, label, ctx, notes, onFix
   }
   const proceed = async () => {
     setAsking(false)
+    if (gate.blocked && !override) {
+      if (!actor.trim()) {
+        setErr('Type your name first: an override is recorded with who made it.')
+        setTimeout(() => actorRef.current?.focus(), 0)
+        return
+      }
+      if (reason.trim().replace(/\s+/g, ' ').length < MIN_REASON) {
+        setErr(`Type a reason (at least ${MIN_REASON} characters) before continuing anyway.`)
+        setTimeout(() => reasonRef.current?.focus(), 0)
+        return
+      }
+    }
+    setErr('')
     const o = gate.blocked ? override ?? (await continueAnyway(gate, { actor, reason, client: ctx.client, book: ctx.book, specHash: ctx.specHash })) : undefined
     if (o) setOverride(o)
     out(o)
@@ -94,14 +110,12 @@ export function GatedDownload({ gate, data, name, type, label, ctx, notes, onFix
         {!gate.blocked && <span className="muted small">{gate.checks.length ? `${gate.checks.length} to check, none blocking.` : 'Nothing to fix or check.'}</span>}
       </span>
       {open && (
-        <details className="advanced">
-          <summary>Add your name and a reason (optional)</summary>
-          <p className="muted small">Not needed to download. If you add them, they are written to the decision log, the report and the review notes with “Continue anyway”.</p>
-          <div className="form">
-            <label><span>Your name</span><input value={actor} onChange={(e) => setActor(e.target.value)} /></label>
-            <label><span>Reason (at least {MIN_REASON} characters, or leave empty)</span><textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} /></label>
-          </div>
-        </details>
+        <div className="form">
+          <p className="muted small">Required for “Continue anyway”: your name and reason are written to the decision log, the report and the review notes.</p>
+          <label><span>Your name (required)</span><input ref={actorRef} value={actor} onChange={(e) => (setActor(e.target.value), setErr(''))} /></label>
+          <label><span>Reason (required, at least {MIN_REASON} characters)</span><textarea ref={reasonRef} rows={3} value={reason} onChange={(e) => (setReason(e.target.value), setErr(''))} /></label>
+          {err && <p className="err small" role="alert">{err}</p>}
+        </div>
       )}
       {asking && open && (
         <NeedsDialog

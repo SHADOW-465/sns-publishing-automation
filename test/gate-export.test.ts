@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { packageEpub, type ReviewItem, type Section } from '../src/engine/epub/package.ts'
-import { collectGate, collectPdfGate, gateGuards, gateReport, mayExport, MIN_REASON, overrideGate, runEpubGate } from '../src/engine/check/exportgate.ts'
+import { collectGate, collectPdfGate, continueAnyway, gateGuards, gateReport, mayExport, MIN_REASON, overrideGate, runEpubGate } from '../src/engine/check/exportgate.ts'
 import type { EpubValidator } from '../src/engine/check/gate.ts'
 import { DEFAULT_SETTINGS, setSettings, settings } from '../src/engine/settings.ts'
 import { MemoryStore, setStore, store } from '../src/engine/spec/store.ts'
@@ -164,4 +164,15 @@ test('headless runners: gatedWrite writes a clean file, refuses a blocked one (e
   assert.match(readFileSync(join(dir, 'override.report.md'), 'utf8'), /Reason: Die Bilder werden im nächsten Durchgang nachgeliefert\./)
   assert.equal((await store().listDecisions({ book: 'b' }))[0].action, 'override')
   assert.equal(r4.guards[0].msg.slice(0, 8), 'VAL-004:')
+})
+
+test('continueAnyway rejects blank name or short reason and falls back only on storage error', async () => {
+  const b = book(BROKEN)
+  const g = await runEpubGate(b.epub, b.review, settings(), { validator: bad })
+  await assert.rejects(continueAnyway(g, { client: 'c', book: 'b' }), /name/)
+  await assert.rejects(continueAnyway(g, { actor: 'Ana', reason: 'short', client: 'c', book: 'b' }), /at least 12 characters/)
+  setStore({ ...new MemoryStore(), addDecision: async () => { throw new Error('disk full') } } as unknown as MemoryStore)
+  const ok = await continueAnyway(g, { actor: 'Ana', reason: 'Approved by client for review delivery', client: 'c', book: 'b' })
+  assert.equal(ok.actor, 'Ana')
+  assert.equal(ok.fixes, g.fixes.length)
 })
