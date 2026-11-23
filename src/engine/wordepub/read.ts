@@ -4,6 +4,7 @@
 // is a heading in any manuscript.
 import { unzip, text } from '../zip.ts'
 import { languageFromBook } from '../lang.ts'
+import { sectionTypeOf } from '../epub/locale.ts'
 import { safeUrl } from '../indesign/inline.ts'
 import { settings } from '../settings.ts'
 
@@ -25,6 +26,8 @@ export interface WordInline {
   id?: string
   /** on a page marker: counted from a section break, not a page break in the text. A page number matched in the print PDF replaces it. */
   sectionBreak?: boolean
+  /** wide horizontal gap (<w:spacing w:val >= 30>) inside a converted-PDF paragraph, used to split dual index entries */
+  wideGap?: boolean
 }
 
 export interface WordPara {
@@ -34,6 +37,8 @@ export interface WordPara {
   ordered: boolean
   /** join this paragraph onto the previous line instead of starting a new one */
   runOn: boolean
+  /** left indent in twips from <w:ind w:left> or style (used to distinguish index sub-entries) */
+  indentTwips?: number
   inlines: WordInline[]
   text: string
 }
@@ -137,6 +142,16 @@ interface StyleInfo {
   name: string
   basedOn: string
   outline: string
+  indent?: number
+}
+
+function indLeftTwips(pPr: Element | undefined): number | undefined {
+  const ind = pPr && child(pPr, 'ind')
+  if (!ind) return undefined
+  const raw = attr(ind, 'left') || attr(ind, 'start')
+  if (!raw) return undefined
+  const n = Number(raw)
+  return Number.isFinite(n) ? n : undefined
 }
 
 function stylesOf(xml: string): Map<string, StyleInfo> {
@@ -150,14 +165,16 @@ function stylesOf(xml: string): Map<string, StyleInfo> {
       name: attr(child(el, 'name'), 'val'),
       basedOn: attr(child(el, 'basedOn'), 'val'),
       outline: pPr ? attr(child(pPr, 'outlineLvl'), 'val') : '',
+      indent: indLeftTwips(pPr),
     })
   }
   return out
 }
 
-function styleFacts(styles: Map<string, StyleInfo>, styleId: string): { heading: number; toc: number; runOn: boolean; outline: string } {
+function styleFacts(styles: Map<string, StyleInfo>, styleId: string): { heading: number; toc: number; runOn: boolean; outline: string; indent?: number } {
   const names: string[] = []
   let outline = ''
+  let indent: number | undefined
   let id = styleId
   for (let guard = 0; id && guard < 6; guard++) {
     const s = styles.get(id)
@@ -165,12 +182,13 @@ function styleFacts(styles: Map<string, StyleInfo>, styleId: string): { heading:
     if (!s) break
     if (s.name) names.push(s.name)
     if (outline === '' && s.outline !== '') outline = s.outline
+    if (indent === undefined && s.indent !== undefined) indent = s.indent
     id = s.basedOn
   }
   const blob = names.join(' ').toLocaleLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
   const toc = Number(TOC.exec(blob)?.[1] ?? 0)
   const fromName = Number(HEADING.exec(blob)?.[1] ?? 0)
-  return { heading: toc ? 0 : fromName, toc, runOn: RUN_ON.test(blob), outline }
+  return { heading: toc ? 0 : fromName, toc, runOn: RUN_ON.test(blob), outline, indent }
 }
 
 interface NumInfo {
@@ -313,7 +331,7 @@ function inlinesOf(p: Element, nos: PageNos, rels: Map<string, string>, sectionB
     if (!s) return
     if (pagePending) flushPage()
     const prev = out[out.length - 1]
-    const same = prev?.t === 'text' && !prev.id && !!prev.bold === face.bold && !!prev.italic === face.italic
+    const same = prev?.t === 'text' && !prev.id && !prev.wideGap && !!prev.bold === face.bold && !!prev.italic === face.italic
       && !!prev.smallCaps === face.smallCaps && !!prev.caps === face.caps && !!prev.sup === face.sup && !!prev.sub === face.sub
       && (prev.href ?? '') === face.href
     if (same) {
@@ -400,6 +418,12 @@ function inlinesOf(p: Element, nos: PageNos, rels: Map<string, string>, sectionB
     if (name === 'r') {
       const rPr = child(el, 'rPr')
       const align = attr(rPr && child(rPr, 'vertAlign'), 'val')
+      const spacing = Number(attr(rPr && child(rPr, 'spacing'), 'val'))
+      const runText = kids(el).filter((c) => local(c) === 't').map((c) => c.textContent ?? '').join('')
+      if (Number.isFinite(spacing) && spacing >= 30 && /^\s+$/.test(runText)) {
+        out.push({ t: 'text', text: ' ', wideGap: true })
+        return
+      }
       const next: Face = {
         bold: on(rPr && (child(rPr, 'b') ?? child(rPr, 'bCs')), face.bold),
         italic: on(rPr && (child(rPr, 'i') ?? child(rPr, 'iCs')), face.italic),
@@ -410,6 +434,7 @@ function inlinesOf(p: Element, nos: PageNos, rels: Map<string, string>, sectionB
         href: face.href,
       }
       for (const c of kids(el)) walk(c, next)
+      if (Number.isFinite(spacing) && spacing >= 30 && /\s$/.test(runText)) out.push({ t: 'text', text: '', wideGap: true })
       return
     }
     if (name === 't') {
@@ -867,6 +892,8 @@ export function readWordBook(data: Uint8Array): WordBook {
   const tocRaw: { level: number; text: string }[] = []
   let tocMarked = false
   let prevBody = ''
+  let prevIndent: number | undefined
+  let inIndex = false
 
   const pushPara = (p: Element, sectionBreak?: SectionBreak) => {
     for (const id of blipIds(p)) {
@@ -880,6 +907,7 @@ export function readWordBook(data: Uint8Array): WordBook {
     const pPr = child(p, 'pPr')
     const styleId = attr(pPr && child(pPr, 'pStyle'), 'val')
     const facts = styleFacts(styles, styleId)
+    const indentTwips = indLeftTwips(pPr) ?? facts.indent
     const paraOutline = attr(pPr && child(pPr, 'outlineLvl'), 'val')
     const numPr = pPr ? child(pPr, 'numPr') : undefined
     const ilvl = attr(numPr && child(numPr, 'ilvl'), 'val') || '0'
@@ -915,17 +943,40 @@ export function readWordBook(data: Uint8Array): WordBook {
           const t = plainOf(seg)
           if (BULLET_GLYPH.test(t)) {
             const item = withoutGlyph(seg)
-            blocks.push({ role: 'list', level: 0, ordered: false, runOn: false, inlines: item, text: plainOf(item) })
-          } else if (t || seg.some((i) => i.t === 'page')) blocks.push({ role: 'body', level: 0, ordered: false, runOn: false, inlines: seg, text: t })
+            blocks.push({ role: 'list', level: 0, ordered: false, runOn: false, indentTwips, inlines: item, text: plainOf(item) })
+          } else if (t || seg.some((i) => i.t === 'page')) blocks.push({ role: 'body', level: 0, ordered: false, runOn: false, indentTwips, inlines: seg, text: t })
         }
         prevBody = ''
+        prevIndent = undefined
+        return
+      }
+    }
+    // In an index, a wide positive <w:spacing> gap after a page number splits two entries placed on one line
+    if (role === 'body' && inIndex && inlines.some((i) => i.wideGap)) {
+      const parts: WordInline[][] = [[]]
+      for (const item of inlines) {
+        if (item.wideGap && /\d[–—-]?\d*\.?$/.test(plainOf(parts[parts.length - 1]))) {
+          parts.push([])
+          if (item.text.trim()) parts[parts.length - 1].push({ ...item, wideGap: undefined })
+          continue
+        }
+        parts[parts.length - 1].push(item)
+      }
+      const nonEmpty = parts.filter((seg) => plainOf(seg) || seg.some((i) => i.t === 'page'))
+      if (nonEmpty.length > 1) {
+        for (const seg of nonEmpty) {
+          const t = plainOf(seg)
+          blocks.push({ role: 'body', level: 0, ordered: false, runOn: false, indentTwips, inlines: seg, text: t })
+          if (t) (prevBody = t), (prevIndent = indentTwips)
+        }
         return
       }
     }
     const styleRun = facts.runOn
     const startsLower = /^\p{Ll}/u.test(plain)
     const prevOpen = !!prevBody && !/[.!?…:;]$/.test(prevBody)
-    const runOn = role === 'body' && (styleRun || (startsLower && prevOpen) || (!plain && hasPage))
+    const indexBreak = inIndex && (/\d[–—-]?\d*\.?$/.test(prevBody) || (indentTwips !== undefined && prevIndent !== undefined && indentTwips !== prevIndent))
+    const runOn = role === 'body' && !indexBreak && (styleRun || (startsLower && prevOpen) || (!plain && hasPage))
     if (runOn) {
       const before = blocks[blocks.length - 1]
       if (before?.role === 'body' && carryUrlOver(before.inlines, inlines)) {
@@ -934,9 +985,13 @@ export function readWordBook(data: Uint8Array): WordBook {
         if (!inlines.length) return
       }
     }
-    blocks.push({ role, level, ordered, runOn, inlines, text: plain })
-    if (role === 'body' && plain) prevBody = plain
-    if (role === 'heading') prevBody = ''
+    blocks.push({ role, level, ordered, runOn, indentTwips, inlines, text: plain })
+    if (role === 'body' && plain) (prevBody = plain), (prevIndent = indentTwips)
+    if (role === 'heading') {
+      prevBody = ''
+      prevIndent = undefined
+      inIndex = sectionTypeOf(plain) === 'index'
+    }
   }
 
   const breaks = sectionBreaks(body)

@@ -35,3 +35,18 @@ test('part subtitle, label to the chapter, split title joined, part-numbered cha
   ])
   assert.equal(out[5].numberAsTitle, 'THE POWER:')
 })
+
+test('empty numbered chapter with colon title merges with immediately following unnumbered other section (WritersBlock ch. 9)', () => {
+  const secs: S[] = [
+    { type: 'chapter', number: 'CHAPTER 9', title: ['YOUR MOONSHOT:'], blocks: [pb(250)] },
+    { type: 'other', title: ['TOWARD MOVES PART II'], blocks: [pb(266), body(200), pb(269)] },
+    { type: 'index', title: ['INDEX'], blocks: [{ kind: 'p', html: 'Moonshot, 266–69' }] },
+  ]
+  const out = mergeOpeners(secs, tt)
+  assert.deepEqual(out.map((s) => [s.type, s.number ?? '', tt(s)]), [
+    ['chapter', 'CHAPTER 9', 'YOUR MOONSHOT: TOWARD MOVES PART II'],
+    ['index', '', 'INDEX'],
+  ])
+  assert.ok(out[0].blocks.some((b) => b.html.includes('page-266')))
+  assert.ok(out[0].blocks.some((b) => b.html.includes('page-269')))
+})

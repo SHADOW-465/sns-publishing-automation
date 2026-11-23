@@ -264,3 +264,27 @@ test('Word split-protocol URL ("ht-" + "tps" + hyperlink "://...") joins cleanly
   assert.match(ch1, /<a href="https:\/\/example\.com\/a\/file\.pdf">https:\/\/example\.com\/a\/file\.pdf<\/a>/)
   assert.equal((ch1.match(/https:\/\/example\.com\/a\/file\.pdf/g) ?? []).length, 2, 'URL appears once in href and once as visible link text')
 })
+
+test('Word index: indented lowercase sub-entries stay separate Index2 lines and wide-spacing dual entries split', () => {
+  const docIdx = `<?xml version="1.0"?>
+<w:document xmlns:w="${W}" xmlns:r="${R}"><w:body>
+  ${p(run('Chapter 1'), style('Heading1'))}
+  ${p(`${run('Text on page 41.')}${pageBreak}${run('More text on page 68.')}`)}
+  ${p(run('Index'), style('Heading1'))}
+  ${p(run('Australian Army 41, 68'), '<w:ind w:left="283"/>')}
+  ${p(run('armoured personnel carrier (APC) 41'), '<w:ind w:left="737"/>')}
+  ${p(run('artillery 68'), '<w:ind w:left="737"/>')}
+  ${p(`${run('1st APC Squadron 41')}<w:r><w:rPr><w:spacing w:val="40"/></w:rPr><w:t xml:space="preserve"> </w:t></w:r>${run('United States Army 147')}`, '<w:ind w:left="283"/>')}
+</w:body></w:document>`
+  const book = readWordBook(docx({ 'word/document.xml': docIdx, 'word/styles.xml': styles, 'docProps/core.xml': core }))
+  const built = buildWordEpub(book, { meta: { ...meta, language: 'en-GB', certifiedBy: '', conformsTo: '' }, cover: { name: 'cover.png', data: png } })
+  const idx = text(built.files.get('OEBPS/index.xhtml')!)
+  const css = text(built.files.get('OEBPS/css/style.css')!)
+  assert.match(css, /p\.Index1/)
+  assert.match(css, /p\.Index2/)
+  assert.match(idx, /<p class="Index1">Australian Army/)
+  assert.match(idx, /<p class="Index2">armoured personnel carrier \(APC\)/)
+  assert.match(idx, /<p class="Index2">artillery/)
+  assert.doesNotMatch(idx, /Australian Army[^<]*armoured personnel carrier/, 'lowercase sub-entry must not merge onto parent line')
+  assert.match(idx, /<p class="Index1">1st APC Squadron[^<]*<\/p>\s*<p class="Index1">United States Army/, 'wide-spacing dual index entry splits onto its own line')
+})

@@ -101,6 +101,11 @@ export function mergeOpeners<S extends MergeSec>(secs: S[], titleText: (s: S) =>
       i++
       continue
     }
+    if (nx && s.type === 'chapter' && onlyMarkers(s) && s.number && titleText(s).trim() && nx.type === 'other' && !nx.number) {
+      fixed.push({ ...nx, type: 'chapter', number: s.number, title: [...s.title, ...nx.title], blocks: [...s.blocks, ...nx.blocks], lead: (s.lead ?? '') + (nx.lead ?? '') } as S)
+      i++
+      continue
+    }
     fixed.push(s)
   }
   // between the first part or chapter and the back matter, a long titled section with no label is a chapter whose label was art

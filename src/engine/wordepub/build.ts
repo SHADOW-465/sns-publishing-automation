@@ -55,9 +55,11 @@ sup { font-size: 70%; vertical-align: super; line-height: 0; }
 sub { font-size: 70%; vertical-align: sub; line-height: 0; }
 span.small-caps { font-size: 75%; }
 a { text-decoration: underline; }
+p.Index1 { margin: 0 0 0.2em 1.5em; text-indent: -1.5em; text-align: left; }
+p.Index2 { margin: 0 0 0.2em 2.8em; text-indent: -1.5em; text-align: left; }
 `
 
-type Chunk = { kind: 'p' | 'h' | 'raw'; html: string }
+type Chunk = { kind: 'p' | 'h' | 'raw'; html: string; indent?: number }
 
 const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>"“”]*[^\s<>"“”.,;:)\]]|[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}/gi
 function autolink(escaped: string) {
@@ -187,7 +189,7 @@ export function buildWordEpub(book0: WordBook, input: WordBuildInput): WordBuild
     const box = ensure()
     const last = box.chunks[box.chunks.length - 1]
     if (para.runOn && last?.kind === 'p') last.html = joinHtml(last.html, html)
-    else box.chunks.push({ kind: 'p', html })
+    else box.chunks.push({ kind: 'p', html, indent: para.indentTwips })
   }
 
   for (let i = 0; i < book.blocks.length; i++) {
@@ -280,7 +282,16 @@ export function buildWordEpub(book0: WordBook, input: WordBuildInput): WordBuild
     const stem = n > 1 || d.type === 'chapter' ? `${meta0.file}${d.type === 'chapter' ? String(n).padStart(2, '0') : n}` : meta0.file
     const id = d.type === 'chapter' ? `chap${String(n).padStart(2, '0')}` : stem
     const head = d.head.replace(/id="[^"]+"/, `id="${id}"`)
-    const bodyInner = [head, ...d.chunks.map((c) => (c.kind === 'p' ? `<p>${c.html}</p>` : c.html))].filter(Boolean).join('\n')
+    const idxBase =
+      d.type === 'index'
+        ? Math.min(...d.chunks.filter((c) => c.kind === 'p').map((c) => c.indent ?? 0))
+        : 0
+    const renderChunk = (c: Chunk) => {
+      if (c.kind !== 'p') return c.html
+      if (d.type === 'index') return `<p class="${(c.indent ?? 0) >= idxBase + 120 ? 'Index2' : 'Index1'}">${c.html}</p>`
+      return `<p>${c.html}</p>`
+    }
+    const bodyInner = [head, ...d.chunks.map(renderChunk)].filter(Boolean).join('\n')
     const labelled = head ? ` aria-labelledby="${id}"` : ` aria-label="${esc(d.nav || L.front)}"`
     const role = meta0.role ? ` role="${meta0.role}"` : ''
     return {
@@ -299,7 +310,7 @@ export function buildWordEpub(book0: WordBook, input: WordBuildInput): WordBuild
   if (pageFile.size)
     for (const s of sections.filter((x) => x.type === 'index'))
       // a number with no marker (a year, a regiment) is left as text rather than linked to an earlier page
-      s.body = resolvePageLinks(s.body.replace(/<p>([\s\S]*?)<\/p>/g, (_m, inner: string) => `<p>${linkIndexLocators(inner).replace(/<a href="#pg:(\d+)">(\d+)<\/a>/g, (a, n: string, t: string, offset: number, whole: string) => (pageFile.has(n) || rangeEndAnchor(whole, offset) ? a : t))}</p>`), pageFile, review as { level: 'error'; msg: string }[])
+      s.body = resolvePageLinks(s.body.replace(/<p(\s+class="[^"]*")?>([\s\S]*?)<\/p>/g, (_m, attrs = '', inner: string) => `<p${attrs}>${linkIndexLocators(inner).replace(/<a href="#pg:(\d+)">(\d+)<\/a>/g, (a, n: string, t: string, offset: number, whole: string) => (pageFile.has(n) || rangeEndAnchor(whole, offset) ? a : t))}</p>`), pageFile, review as { level: 'error'; msg: string }[])
 
   // the printed contents page: every entry links to the section it names
   const tocSection = sections.find((s) => s.type === 'toc')
