@@ -232,9 +232,9 @@ const SCHEMA = {
   /** space around indented blocks (<div class="top">); collapses with the paragraphs' own */
   blockSpaceEm: { def: 1, min: 0, max: 5 },
   /** least space above a part/chapter/section title (h1/h2) — print opens them low on the page */
-  headingSpaceAboveEm: { def: 2, min: 0, max: 10 },
+  headingSpaceAboveEm: { def: 3, min: 0, max: 10 },
   /** least space between that title and the text */
-  headingSpaceBelowEm: { def: 3, min: 0, max: 10 },
+  headingSpaceBelowEm: { def: 2, min: 0, max: 10 },
   /** scales every heading size taken from InDesign (100 = as in print) */
   headingScalePct: { def: 100, min: 50, max: 200 },
   /** first-line indent of footnotes */

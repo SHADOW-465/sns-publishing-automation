@@ -238,8 +238,8 @@ test('V3 rows 16–20: heading space and size, contents indent, footnote indent 
   // row 17: headings always state their size (else readers use their own 2em h1), the title span relative to its label
   assert.match(css, /h2\.Antetitulo_SUPER\n\{\nfont-size:110%;/)
   assert.match(css, /span\.Titulo_SUPER\n\{\nfont-size:165%;/)
-  // row 16: space above and below part/chapter/section titles
-  assert.match(css, /h2\.Antetitulo_SUPER\n\{\nfont-size:110%;\ntext-align:center;\nmargin-top:2em;\nmargin-bottom:3em;/)
+  // row 16: space above and below part/chapter/section titles (3em above, 2em below)
+  assert.match(css, /h2\.Antetitulo_SUPER\n\{\nfont-size:110%;\ntext-align:center;\nmargin-top:3em;\nmargin-bottom:2em;/)
   // rows 18–19: contents entries flush with wrapped lines hanging in, as in print; back matter entries are toc_1, not chapter entries
   assert.match(css, /p\.toc_1a\n\{\nmargin-left:1\.5em;\ntext-indent:-1\.5em;\n\}/)
   assert.match(f('toc.xhtml'), /<p class="toc_1"><a href="list.xhtml">/)
