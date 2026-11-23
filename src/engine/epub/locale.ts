@@ -27,6 +27,8 @@ export interface Labels {
   publisherWord: string
   imageAlt: string
   decorativeAlt: string
+  /** short description for a small ornament kept as a figure in an accessible PDF */
+  ornamentAlt: string
   /** the summary line of an extended picture description (FIG-02 "details") */
   longDesc: string
   /** heading of the notes page, for books whose end notes are collected there */
@@ -54,7 +56,7 @@ const es: Base = {
   dedication: 'Dedicatoria',
   epigraph: 'Epígrafe',
   front: 'Preliminares',
-  chapter: 'Capítulo', titleWord: 'Título', authorWord: 'Autor', publisherWord: 'Editorial', longDesc: 'Descripción de la imagen', imageAlt: 'imagen', decorativeAlt: 'decorativa', notes: 'Notas',
+  chapter: 'Capítulo', titleWord: 'Título', authorWord: 'Autor', publisherWord: 'Editorial', longDesc: 'Descripción de la imagen', imageAlt: 'imagen', decorativeAlt: 'decorativa', ornamentAlt: 'Ornamento', notes: 'Notas',
 }
 
 const en: Base = {
@@ -74,7 +76,7 @@ const en: Base = {
   dedication: 'Dedication',
   epigraph: 'Epigraph',
   front: 'Front matter',
-  chapter: 'Chapter', titleWord: 'Title', authorWord: 'Author', publisherWord: 'Publisher', longDesc: 'Picture description', imageAlt: 'image', decorativeAlt: 'decorative', notes: 'Notes',
+  chapter: 'Chapter', titleWord: 'Title', authorWord: 'Author', publisherWord: 'Publisher', longDesc: 'Picture description', imageAlt: 'image', decorativeAlt: 'decorative', ornamentAlt: 'Ornament', notes: 'Notes',
 }
 
 const de: Base = {
@@ -96,7 +98,7 @@ const fr: Base = {
   coverAlt: ({ title, authors, publisher }) => `Titre : ${title}.` + (authors ? ` Auteur : ${authors}.` : '') + (publisher ? ` Logo de l'éditeur : ${publisher}` : ''),
   a11ySummary: 'L’accessibilité de cette publication n’a pas été certifiée.',
   dedication: 'Dédicace', epigraph: 'Épigraphe', front: 'Pages liminaires',
-  chapter: 'Chapitre', titleWord: 'Titre', authorWord: 'Auteur', publisherWord: 'Éditeur', longDesc: 'Description de l’image', imageAlt: 'image', decorativeAlt: 'décorative',
+  chapter: 'Chapitre', titleWord: 'Titre', authorWord: 'Auteur', publisherWord: 'Éditeur', longDesc: 'Description de l’image', imageAlt: 'image', decorativeAlt: 'décorative', ornamentAlt: 'Ornement',
 }
 
 const it: Base = {
@@ -108,7 +110,7 @@ const it: Base = {
   coverAlt: ({ title, authors, publisher }) => `Titolo: ${title}.` + (authors ? ` Autore: ${authors}.` : '') + (publisher ? ` Logo dell'editore: ${publisher}` : ''),
   a11ySummary: 'L’accessibilità di questa pubblicazione non è stata certificata.',
   dedication: 'Dedica', epigraph: 'Epigrafe', front: 'Pagine iniziali',
-  chapter: 'Capitolo', titleWord: 'Titolo', authorWord: 'Autore', publisherWord: 'Editore', longDesc: 'Descrizione dell’immagine', imageAlt: 'immagine', decorativeAlt: 'decorativa',
+  chapter: 'Capitolo', titleWord: 'Titolo', authorWord: 'Autore', publisherWord: 'Editore', longDesc: 'Descrizione dell’immagine', imageAlt: 'immagine', decorativeAlt: 'decorativa', ornamentAlt: 'Ornamento',
 }
 
 const pt: Base = {

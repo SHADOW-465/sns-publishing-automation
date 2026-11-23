@@ -322,7 +322,7 @@ export async function buildUa(
       hide(f)
       continue
     }
-    f.node.alt = choice.alt
+    f.node.alt = choice.alt || (f.ornament ? labelsFor(input.meta.lang).ornamentAlt : '')
     if (choice.pendingAi) pendingAi++
   }
   if (decorativeN) extra.push({ level: 'info', msg: `Marked ${decorativeN} decorative picture(s) as artifacts, so a screen reader skips them.` })
