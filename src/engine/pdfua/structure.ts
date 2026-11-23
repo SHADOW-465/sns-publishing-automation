@@ -565,8 +565,25 @@ export function buildStructure(book: PdfBook, roles: Map<string, UaRole>, figure
       figNodes.push({ f, nodes })
     }
     // a picture with no caption and nothing written in it is an ornament (a chapter break, a divider, a dingbat): the rule the EPUB uses too
+    // Exceptions: a publisher logo in the lower half of the title page, or a square QR code adjacent to QR/scan text.
+    const QR_TEXT = /\bqr\b|c[óo]digo\s*qr|qr[- ]?code|\b(?:scan|escanee?|escanea|scannen)\b/i
+    const isTitleLogo = (f: Figure) => {
+      const sparseFront = (front.has(page.index) || page.index < 6) && page.lines.length <= 12 && page.lines.reduce((n, l) => n + l.text.length, 0) < 350
+      if (page.index !== titlePage && !sparseFront) return false
+      const fb = box(f)
+      const w = fb.x1 - fb.x0
+      const h = fb.bottom - fb.top
+      return fb.top >= page.height * 0.5 && w >= 24 && h >= 24 && w < h * 6 && h < w * 6
+    }
+    const isQrFigure = (f: Figure) => {
+      const w = f.box.x1 - f.box.x0
+      const h = f.box.y1 - f.box.y0
+      if (w < 28 || h < 28 || w > 140 || h > 140 || w / h < 0.75 || w / h > 1.35) return false
+      const fb = box(f)
+      return page.lines.some((l) => QR_TEXT.test(l.text) && l.y <= fb.bottom + 80 && l.y + l.size >= fb.top - 80)
+    }
     const onPage = figs.map((f) => ({ width: f.box.x1 - f.box.x0, height: f.box.y1 - f.box.y0, caption: f.caption, text: f.lines.length > 0, logo: f.logo }))
-    figs.forEach((f, i) => (f.ornament = !!isDecorative(onPage[i], { width: page.width, figures: onPage })))
+    figs.forEach((f, i) => (f.ornament = !isTitleLogo(f) && !isQrFigure(f) && !!isDecorative(onPage[i], { width: page.width, figures: onPage })))
     // reading order of the pairs: XY-cut, columns before rows (a grid of plates is read down its left column first, as the production team does)
     type Cell = { item: (typeof figNodes)[number]; x0: number; x1: number; top: number; bottom: number }
     const cells: Cell[] = figNodes.map((item) => {
