@@ -446,6 +446,13 @@ export const RULES: Rule[] = [
     keywords: ['missing words', 'palabras faltantes', 'missing text'],
     origin: 'Settings',
   },
+  {
+    id: 'QA-03', group: 'Quality check', title: 'Optional online fix', kind: 'free', type: 'bool', key: 'cloudFix',
+    help: 'Off by default so files stay on this computer. When turned on, “Fix with AI” sends page text and pictures to an online service.',
+    choices: onOff,
+    keywords: ['online fix', 'cloud fix', 'fix with ai', 'privacy'],
+    origin: 'Settings',
+  },
   // ---- title pages, alt policy, anchors (standard EPUB) ----
   {
     id: 'FM-03', group: 'Copyright page', title: 'Title and half-title pages of a print PDF', kind: 'advisory', type: 'choice', key: 'titlePageAs', safe: 'text',

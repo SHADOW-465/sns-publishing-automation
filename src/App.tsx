@@ -99,7 +99,7 @@ export function App() {
           </div>
         )}
         <p className="side-foot">
-          <Icon name="lock" size={15} /> Files never leave this computer
+          <Icon name="lock" size={15} /> Files stay on this computer. The optional online fix (off by default, see Settings) sends page text and pictures to an online service.
         </p>
       </aside>
       <main className="main">

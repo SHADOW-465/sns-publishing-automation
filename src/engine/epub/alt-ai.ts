@@ -1,5 +1,5 @@
 // Optional picture descriptions from a vision model, through any OpenAI-compatible chat API.
-// Off unless a key is typed in Settings. The key stays in this browser (localStorage) and is never
+// Off unless a key is typed in Settings or the optional online fix is switched on in Settings. The key stays in this browser (localStorage) and is never
 // written into a book, a spec, or the repository. Groq is the default; OpenRouter or any other
 // base URL works the same way.
 
@@ -187,6 +187,7 @@ export interface AltDraftResult {
 }
 
 const NO_SERVER = 'The picture AI did not answer (the app’s own AI route is not reachable or is not set up).'
+const CLOUD_OFF = 'Online fix is off (enable it in Settings, or add an API key).'
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 type Fetch = typeof fetch
@@ -241,8 +242,14 @@ export async function draftPictureAlts(
   onProgress?: (done: number, total: number) => void,
   doFetch: Fetch = fetch,
 ): Promise<AltDraftResult[]> {
-  // no key typed in Settings: the app's own server route asks the vision model (the key lives there, never in the browser)
-  if (!cfg.apiKey.trim()) return draftViaServer(items, lang, onProgress, doFetch)
+  // no key typed in Settings: only use the app's own server route when the optional online fix is enabled
+  if (!cfg.apiKey.trim()) {
+    if (!settings().cloudFix) {
+      onProgress?.(items.length, items.length)
+      return items.map((item) => ({ id: item.id, alt: '', longDesc: '', decorative: false, kind: '', error: CLOUD_OFF }))
+    }
+    return draftViaServer(items, lang, onProgress, doFetch)
+  }
   const out: AltDraftResult[] = []
   for (let i = 0; i < items.length; i++) {
     onProgress?.(i, items.length)
@@ -272,6 +279,10 @@ export async function draftPictureAlts(
 
 /** The server route /api/ai-fix (task "vision"): a picture shrunk to about 800 px goes up, a short description (150 characters at most) comes back. Any failure leaves that picture without a draft; nothing throws. */
 export async function draftViaServer(items: AltDraftRequest[], lang: string, onProgress?: (done: number, total: number) => void, doFetch: Fetch = fetch): Promise<AltDraftResult[]> {
+  if (!settings().cloudFix) {
+    onProgress?.(items.length, items.length)
+    return items.map((item) => ({ id: item.id, alt: '', longDesc: '', decorative: false, kind: '', error: CLOUD_OFF }))
+  }
   const out: AltDraftResult[] = []
   for (let i = 0; i < items.length; i++) {
     onProgress?.(i, items.length)

@@ -1,8 +1,9 @@
 # Publishing Automation
 
 Turns production source files into delivery files, following the house style shown by the
-hand-finished samples in `../Automation/`. Everything runs in the browser, so files never
-leave the machine: the same build works as a Vercel site now and as an offline desktop app later.
+hand-finished samples in `../Automation/`. Files stay on this computer. The optional online
+fix (off by default, see Settings) sends page text and pictures to an online service. The
+same build works as a Vercel site now and as an offline desktop app later.
 
 | Workflow | Status |
 |---|---|

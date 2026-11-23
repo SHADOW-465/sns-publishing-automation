@@ -63,6 +63,13 @@ export function SettingsFlow() {
       setSaved('Could not save in this browser: settings apply until the page is closed. Use “Save to a file”.')
     }
   }
+  const toggleCloudFix = (want: boolean) => {
+    if (want && !s.cloudFix) {
+      const ok = typeof window === 'undefined' || window.confirm('Turn on the optional online fix?\n\nWhen you use it, page text and pictures from the book are sent to an online service. You can turn it off again at any time in Settings.')
+      if (!ok) return
+    }
+    update({ cloudFix: want })
+  }
   const setLabel = (k: string, v: string) => {
     const mine = { ...(s.labels[lang] ?? {}) }
     if (v.trim() && v !== (builtInLabels(lang) as unknown as Record<string, string>)[k]) mine[k] = v
@@ -112,7 +119,11 @@ export function SettingsFlow() {
         <RuleList
           resolved={resolved}
           filter={filter}
-          onSet={(r, v) => r.key && update({ [r.key]: v ?? DEFAULT_SETTINGS[r.key] } as Partial<HouseSettings>)}
+          onSet={(r, v) => {
+            if (!r.key) return
+            if (r.key === 'cloudFix') { toggleCloudFix(Boolean(v ?? DEFAULT_SETTINGS.cloudFix)); return }
+            update({ [r.key]: v ?? DEFAULT_SETTINGS[r.key] } as Partial<HouseSettings>)
+          }}
         />
         {!s.houseCss && (
           <div className="row">
@@ -181,6 +192,17 @@ export function SettingsFlow() {
       </section>
 
       <section className="card">
+        <h2>Online fix</h2>
+        <p className="muted">
+          Files stay on this computer. The optional online fix (off by default) sends page text and pictures to an online service when you choose “Fix with AI” or draft picture descriptions without your own API key.
+        </p>
+        <label className="row small">
+          <input type="checkbox" checked={s.cloudFix} onChange={(e) => toggleCloudFix(e.target.checked)} />
+          <span>Allow the optional online fix (sends page text and pictures to an online service)</span>
+        </label>
+      </section>
+
+      <section className="card">
         <h2>Picture descriptions</h2>
         <p className="muted">
           Optional. A vision model drafts a short description of each picture that does not have one yet. The picture and its caption are sent to the address below.
@@ -215,7 +237,13 @@ export function SettingsFlow() {
             <input type="password" autoComplete="off" value={vision.apiKey} placeholder="Stored in this browser only" onChange={(e) => (setVision({ ...vision, apiKey: e.target.value }), saveVisionConfig({ ...vision, apiKey: e.target.value }))} />
           </label>
         </div>
-        {!vision.apiKey.trim() && <p className="muted">With no key here, picture descriptions are drafted by the app’s own server (Fix with AI). A key here is used instead, straight from this browser.</p>}
+        {!vision.apiKey.trim() && (
+          <p className="muted">
+            {s.cloudFix
+              ? 'With no key here, picture descriptions use the optional online fix enabled above. Add a key here to call your own provider straight from this browser.'
+              : 'With no key here and the optional online fix off, no pictures are sent online. Enable Online fix above or add an API key here to draft descriptions.'}
+          </p>
+        )}
       </section>
 
       <section className="card">

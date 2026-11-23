@@ -261,6 +261,8 @@ const SCHEMA = {
   minCoverPx: { def: 1400, min: 0, max: 10000 },
   /** % of source words missing that counts as an error (below: a warning) */
   lostWordsErrorPct: { def: 1, min: 0, max: 100 },
+  /** optional online fix (sends page text and pictures to an online service; off by default) */
+  cloudFix: { def: false, bool: true },
 } as const satisfies Record<string, Field>
 
 /** A schema row's value type: yes/no, one of its choices, or a number. */

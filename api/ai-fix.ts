@@ -113,6 +113,7 @@ export async function handle(body: Body, key: string, f: typeof fetch = fetch): 
 }
 
 export async function handleRequest(req: Request): Promise<Response> {
+  if (req.headers.get('x-cloud-fix') !== '1') return json(403, { fallback: true, error: 'Online fix is disabled' })
   const key = process.env.GROQ_API_KEY
   if (!key) return json(503, { fallback: true, error: 'AI is not configured' })
   const raw = await req.text()

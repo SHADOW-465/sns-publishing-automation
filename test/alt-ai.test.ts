@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { bytes } from '../src/engine/zip.ts'
 import { checkEpub } from '../src/engine/check/epub.ts'
 import { draftPictureAlts, visionPrompt, saveVisionConfig, visionConfig, GROQ_VISION_BASE, GROQ_VISION_MODEL, type VisionConfig } from '../src/engine/epub/alt-ai.ts'
+import { DEFAULT_SETTINGS, setSettings } from '../src/engine/settings.ts'
 
 const cfg: VisionConfig = { apiKey: 'test-key', baseUrl: GROQ_VISION_BASE, model: GROQ_VISION_MODEL }
 const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 8, 0, 0, 0, 8])
@@ -22,24 +23,40 @@ test('a German book asks for a classified description that does not repeat the c
   assert.match(visionPrompt('en-GB', '', ''), /Write alt and longdesc in English/)
 })
 
-test('without a key nothing goes to Groq from the browser: the picture goes to the app’s own route, and any failure leaves it without a draft', async () => {
-  const urls: string[] = []
-  const bodies: { task?: string; image?: string; caption?: string }[] = []
-  const ok = async (url: string | URL | Request, init?: RequestInit) => {
-    urls.push(String(url))
-    bodies.push(JSON.parse(String(init?.body)))
-    return Response.json({ model: 'm', alt: 'Ein alter Saal mit Holzbänken.' })
+test('without a key and with online fix off (default), nothing is fetched', async () => {
+  setSettings(DEFAULT_SETTINGS)
+  let calls = 0
+  const spy = (async () => { calls++; return Response.json({ alt: 'should not happen' }) }) as typeof fetch
+  const out = await draftPictureAlts([item], 'de', { ...cfg, apiKey: '' }, undefined, spy)
+  assert.equal(calls, 0)
+  assert.equal(out.length, 1)
+  assert.equal(out[0].alt, '')
+  assert.match(out[0].error ?? '', /Online fix is off/i)
+})
+
+test('without a key and with online fix enabled, the picture goes to the app’s own route, and any failure leaves it without a draft', async () => {
+  setSettings({ cloudFix: true })
+  try {
+    const urls: string[] = []
+    const bodies: { task?: string; image?: string; caption?: string }[] = []
+    const ok = async (url: string | URL | Request, init?: RequestInit) => {
+      urls.push(String(url))
+      bodies.push(JSON.parse(String(init?.body)))
+      return Response.json({ model: 'm', alt: 'Ein alter Saal mit Holzbänken.' })
+    }
+    const out = await draftPictureAlts([item], 'de', { ...cfg, apiKey: '  ' }, undefined, ok as typeof fetch)
+    assert.deepEqual(urls, ['/api/ai-fix'])
+    assert.equal(bodies[0].task, 'vision')
+    assert.match(bodies[0].image ?? '', /^data:image\/[a-z]+;base64,/)
+    assert.equal(out[0].alt, 'Ein alter Saal mit Holzbänken.')
+    assert.ok(!out[0].error)
+    // the route is down or has no key: no throw, the picture is just left without a draft
+    const down = await draftPictureAlts([item, { ...item, id: 'b' }], 'de', { ...cfg, apiKey: '' }, undefined, (async () => new Response('{"fallback":true}', { status: 503 })) as typeof fetch)
+    assert.equal(down.length, 2)
+    assert.ok(down.every((d) => !d.alt && d.error))
+  } finally {
+    setSettings(DEFAULT_SETTINGS)
   }
-  const out = await draftPictureAlts([item], 'de', { ...cfg, apiKey: '  ' }, undefined, ok as typeof fetch)
-  assert.deepEqual(urls, ['/api/ai-fix'])
-  assert.equal(bodies[0].task, 'vision')
-  assert.match(bodies[0].image ?? '', /^data:image\/[a-z]+;base64,/)
-  assert.equal(out[0].alt, 'Ein alter Saal mit Holzbänken.')
-  assert.ok(!out[0].error)
-  // the route is down or has no key: no throw, the picture is just left without a draft
-  const down = await draftPictureAlts([item, { ...item, id: 'b' }], 'de', { ...cfg, apiKey: '' }, undefined, (async () => new Response('{"fallback":true}', { status: 503 })) as typeof fetch)
-  assert.equal(down.length, 2)
-  assert.ok(down.every((d) => !d.alt && d.error))
 })
 
 test('the request uses the configured model and retries after a rate limit', async () => {

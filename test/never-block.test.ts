@@ -11,6 +11,7 @@ import { acceptable, blockingItems, type CheckItem } from '../src/engine/review/
 import { decideDetails, decideStructure, leftNote, mergeNotes, missingDetails, reviewNotes, reviewNotesName, tally, whereOfItem, withLeft, type DecisionNote } from '../src/engine/review/decisions.ts'
 import { collectGate, continueAnyway, DEFAULT_REASON, mayExport, MIN_REASON, overrideGate, type ExportGate } from '../src/engine/check/exportgate.ts'
 import { MemoryStore, setStore, store } from '../src/engine/spec/store.ts'
+import { DEFAULT_SETTINGS, setSettings } from '../src/engine/settings.ts'
 import { placeholderCover } from '../src/engine/epub/placeholder-cover.ts'
 import { unzip } from '../src/engine/zip.ts'
 import { packageEpub, type Section } from '../src/engine/epub/package.ts'
@@ -183,29 +184,45 @@ async function render(el: unknown) {
 const buttons = (host: Element) => [...host.querySelectorAll('button')]
 const named = (host: Element, label: string) => buttons(host).find((b) => b.textContent === label)
 
-test('the dialog offers Fix with AI, I’ll fix it myself and Continue anyway, all on, each doing its own thing', async () => {
+test('the dialog hides Fix with AI when online fix is off (default), and offers it when enabled', async () => {
   const needs = structureNeeds(blockingItems(items, new Set()), acceptable)
   const calls: string[] = []
   const target = document.createElement('li')
   target.id = needs[0].target!
   document.body.append(target)
-  const { host, root } = await render(h(NeedsDialog, { needs, onClose: () => calls.push('close'), onFix: () => calls.push('fix'), onContinueAnyway: () => calls.push('anyway') }))
-  for (const label of ['Fix with AI', 'I’ll fix it myself', 'Continue anyway']) {
-    const b = named(host, label)
-    assert.ok(b, `${label} is offered`)
-    assert.equal((b as HTMLButtonElement).disabled, false, `${label} is never disabled`)
+
+  // Default: cloudFix is false -> Fix with AI is hidden
+  setSettings(DEFAULT_SETTINGS)
+  const off = await render(h(NeedsDialog, { needs, onClose: () => calls.push('close'), onFix: () => calls.push('fix'), onContinueAnyway: () => calls.push('anyway') }))
+  assert.equal(named(off.host, 'Fix with AI')?.textContent, undefined, 'Fix with AI hidden when online fix is off')
+  assert.ok(named(off.host, 'I’ll fix it myself'))
+  assert.ok(named(off.host, 'Continue anyway'))
+  await act(async () => off.root.unmount())
+  off.host.remove()
+
+  // Enabled: cloudFix is true -> Fix with AI is shown
+  setSettings({ cloudFix: true })
+  try {
+    const { host, root } = await render(h(NeedsDialog, { needs, onClose: () => calls.push('close'), onFix: () => calls.push('fix'), onContinueAnyway: () => calls.push('anyway') }))
+    for (const label of ['Fix with AI', 'I’ll fix it myself', 'Continue anyway']) {
+      const b = named(host, label)
+      assert.ok(b, `${label} is offered`)
+      assert.equal((b as HTMLButtonElement).disabled, false, `${label} is never disabled`)
+    }
+    assert.equal(document.activeElement?.textContent, 'Fix with AI', 'focus starts on the first way on')
+    await act(async () => void named(host, 'Fix with AI')!.click())
+    await act(async () => void named(host, 'Continue anyway')!.click())
+    assert.deepEqual(calls, ['close', 'fix', 'close', 'anyway'])
+    // I'll fix it myself stays on the step and highlights the unsure items
+    await act(async () => void named(host, 'I’ll fix it myself')!.click())
+    await act(async () => void (await new Promise((r) => setTimeout(r, 5))))
+    assert.ok(target.classList.contains('need-highlight'))
+    await act(async () => root.unmount())
+    host.remove()
+  } finally {
+    setSettings(DEFAULT_SETTINGS)
+    target.remove()
   }
-  assert.equal(document.activeElement?.textContent, 'Fix with AI', 'focus starts on the first way on')
-  await act(async () => void named(host, 'Fix with AI')!.click())
-  await act(async () => void named(host, 'Continue anyway')!.click())
-  assert.deepEqual(calls, ['close', 'fix', 'close', 'anyway'])
-  // I'll fix it myself stays on the step and highlights the unsure items
-  await act(async () => void named(host, 'I’ll fix it myself')!.click())
-  await act(async () => void (await new Promise((r) => setTimeout(r, 5))))
-  assert.ok(target.classList.contains('need-highlight'))
-  await act(async () => root.unmount())
-  host.remove()
-  target.remove()
 })
 
 test('the dialog for a missing file offers no guess, only the way to add it', async () => {

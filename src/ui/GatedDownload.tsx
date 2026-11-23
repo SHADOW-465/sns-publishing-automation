@@ -5,6 +5,7 @@ import { actorName } from './SpecStep.tsx'
 import { NeedsDialog, highlightNeeds } from './NeedsDialog.ts'
 import { reviewNotesName } from '../engine/review/decisions.ts'
 import { continueAnyway, gateReport, mayExport, MIN_REASON, type ExportGate, type GateOverride } from '../engine/check/exportgate.ts'
+import { settings } from '../engine/settings.ts'
 import type { Need } from './needs.ts'
 
 // The only way a finished file leaves the screen (VAL-001, VAL-004). The checks have already run. The download is never off:
@@ -63,7 +64,7 @@ export function GatedDownload({ gate, data, name, type, label, ctx, notes, onFix
     out(o)
   }
   const report = () => download(gateReport(gate, override, name), reportName, 'text/markdown')
-  const fix = onFix ? () => { setAsking(false); fixPending.current = true; void Promise.resolve(onFix()).finally(() => setAfterFix(true)) } : undefined
+  const fix = onFix && settings().cloudFix ? () => { setAsking(false); fixPending.current = true; void Promise.resolve(onFix()).finally(() => setAfterFix(true)) } : undefined
   const myself = () => highlightNeeds([{ id: 'gate', label: '', group: 'problem', kind: 'choice', target: GATE_TARGET }])
   return (
     <div className="stack">
@@ -79,7 +80,7 @@ export function GatedDownload({ gate, data, name, type, label, ctx, notes, onFix
             <button onClick={myself}>I’ll fix it myself</button>
             <button onClick={proceed}>Continue anyway</button>
           </div>
-          <p className="muted small">Fix with AI decides what can be decided (picture descriptions, the tool’s best guesses) and checks the file again. Continue anyway downloads the file as it is and lists the open problems in the review notes.</p>
+          <p className="muted small">{fix ? 'Fix with AI decides what can be decided (picture descriptions, the tool’s best guesses) and checks the file again. ' : ''}Continue anyway downloads the file as it is and lists the open problems in the review notes.</p>
         </div>
       )}
       {gate.skipped.length > 0 && <p className="note warnbox small">{gate.skipped.join(' ')}</p>}

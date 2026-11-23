@@ -2,6 +2,7 @@
 // Node tests can render it in jsdom without a build step.
 import { createElement as h, useEffect, useRef, type ReactNode } from 'react'
 import { acceptableNeeds, choiceNeeds, isInput, needsHeadline, needsSummary, type Need } from './needs.ts'
+import { settings } from '../engine/settings.ts'
 
 /** Scrolls to an item and flashes it, so "Go to it" lands where the eye can see. */
 export function goToNeed(target?: string) {
@@ -91,8 +92,8 @@ export function NeedsDialog({ needs, onClose, onAcceptAll, onFix, onContinueAnyw
         choose.length > 8 && h('p', { className: 'muted small' }, `…and ${choose.length - 8} more in the list on the page.`),
       ),
       !input && h('div', { className: 'needs-choices', role: 'group', 'aria-label': 'How do you want to go on?' },
-        onFix && choice('Fix with AI', 'The tool decides each of these with its best guess (and the picture AI where a key is set), then goes on. Every choice is written in the review notes.', () => (onClose(), onFix()), { primary: true, first: !onAcceptAll }),
-        choice('I’ll fix it myself', 'Stay on this step. The unsure items are highlighted so you can decide them.', () => (onClose(), onMyself ? onMyself() : setTimeout(() => highlightNeeds(needs), 0))),
+        onFix && settings().cloudFix && choice('Fix with AI', 'The tool decides each of these with its best guess (and the picture AI where a key is set), then goes on. Every choice is written in the review notes.', () => (onClose(), onFix()), { primary: true, first: !onAcceptAll }),
+        choice('I’ll fix it myself', 'Stay on this step. The unsure items are highlighted so you can decide them.', () => (onClose(), onMyself ? onMyself() : setTimeout(() => highlightNeeds(needs), 0)), { first: !onAcceptAll && !(onFix && settings().cloudFix) }),
         choice('Continue anyway', 'Keep the tool’s guesses and go on. They are listed in the review notes.', () => (onClose(), onContinueAnyway?.())),
       ),
       h('div', { className: 'needs-actions' },

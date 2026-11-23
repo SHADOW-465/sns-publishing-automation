@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { handle, groq, POST, handleRequest, MODELS, VISION_MODELS } from '../api/ai-fix.ts'
 import { aiDetails, callAiFix, frontMatterText } from '../src/engine/review/ai-fix.ts'
 import { setTokenGetter } from '../src/auth/token.ts'
+import { DEFAULT_SETTINGS, setSettings } from '../src/engine/settings.ts'
 
 const reply = (content: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) } }] }), { status, headers })
 
@@ -33,24 +34,66 @@ test('ai-fix route: a failing model call throws (the route answers fallback)', a
   await assert.rejects(groq('k', [], f))
 })
 
+test('ai-fix route: disabled by default without x-cloud-fix header (403 fallback)', async () => {
+  const old = process.env.GROQ_API_KEY
+  process.env.GROQ_API_KEY = 'gsk_test'
+  try {
+    const r = await handleRequest(new Request('http://x/api/ai-fix', { method: 'POST', body: '{}' }))
+    assert.equal(r.status, 403)
+    const body = (await r.json()) as { fallback?: boolean; error?: string }
+    assert.equal(body.fallback, true)
+    assert.match(body.error ?? '', /disabled/i)
+  } finally {
+    if (old === undefined) delete process.env.GROQ_API_KEY
+    else process.env.GROQ_API_KEY = old
+  }
+})
+
 test('ai-fix route: no key -> 503 fallback, key never echoed', async () => {
   const old = process.env.GROQ_API_KEY
   delete process.env.GROQ_API_KEY
-  const r = await handleRequest(new Request('http://x/api/ai-fix', { method: 'POST', body: '{}' }))
+  const r = await handleRequest(new Request('http://x/api/ai-fix', { method: 'POST', headers: { 'x-cloud-fix': '1' }, body: '{}' }))
   assert.equal(r.status, 503)
   assert.equal((await r.json()).fallback, true)
   if (old !== undefined) process.env.GROQ_API_KEY = old
 })
 
+test('client: online fix is off by default and makes 0 fetch calls until enabled', async () => {
+  setSettings(DEFAULT_SETTINGS)
+  let calls = 0
+  const spy = (async () => { calls++; return new Response(JSON.stringify({ ok: 1 }), { status: 200 }) }) as unknown as typeof fetch
+  assert.equal(await callAiFix({ task: 'details', text: 'abc', missing: ['title'] }, { fetchImpl: spy }), undefined)
+  assert.equal(calls, 0)
+  const seenHeaders: Record<string, string>[] = []
+  const ok = (async (_u: string, init: RequestInit) => {
+    calls++
+    seenHeaders.push(init.headers as Record<string, string>)
+    return new Response(JSON.stringify({ ok: 1 }), { status: 200 })
+  }) as unknown as typeof fetch
+  setSettings({ cloudFix: true })
+  try {
+    assert.deepEqual(await callAiFix({ task: 'details' }, { fetchImpl: ok }), { ok: 1 })
+    assert.equal(calls, 1)
+    assert.equal(seenHeaders[0]['x-cloud-fix'], '1')
+  } finally {
+    setSettings(DEFAULT_SETTINGS)
+  }
+})
+
 test('client: any failure falls back (undefined) and Book details stay as they were', async () => {
-  const down = (async () => { throw new Error('offline') }) as unknown as typeof fetch
-  assert.equal(await callAiFix({}, { fetchImpl: down }), undefined)
-  const slow = ((_u: string, i: RequestInit) => new Promise((_, rej) => i.signal?.addEventListener('abort', () => rej(new Error('abort'))))) as unknown as typeof fetch
-  assert.equal(await callAiFix({}, { fetchImpl: slow, timeoutMs: 50 }), undefined)
-  const meta = { title: 'T', authors: '', publisher: '', eisbn: '' }
-  const r = await aiDetails(meta, 'some text', { fetchImpl: down })
-  assert.equal(r.meta, meta)
-  assert.equal(r.notes.length, 0)
+  setSettings({ cloudFix: true })
+  try {
+    const down = (async () => { throw new Error('offline') }) as unknown as typeof fetch
+    assert.equal(await callAiFix({}, { fetchImpl: down }), undefined)
+    const slow = ((_u: string, i: RequestInit) => new Promise((_, rej) => i.signal?.addEventListener('abort', () => rej(new Error('abort'))))) as unknown as typeof fetch
+    assert.equal(await callAiFix({}, { fetchImpl: slow, timeoutMs: 50 }), undefined)
+    const meta = { title: 'T', authors: '', publisher: '', eisbn: '' }
+    const r = await aiDetails(meta, 'some text', { fetchImpl: down })
+    assert.equal(r.meta, meta)
+    assert.equal(r.notes.length, 0)
+  } finally {
+    setSettings(DEFAULT_SETTINGS)
+  }
 })
 
 test('client: callAiFix sends the authorization header when a token getter is set', async () => {
@@ -59,20 +102,27 @@ test('client: callAiFix sends the authorization header when a token getter is se
     seen.push((init.headers as Record<string, string>).authorization ?? '')
     return new Response(JSON.stringify({ ok: 1 }), { status: 200 })
   }) as unknown as typeof fetch
+  setSettings({ cloudFix: true })
   setTokenGetter(async () => 'session-token')
   try {
     assert.deepEqual(await callAiFix({ n: 1 }, { fetchImpl: f }), { ok: 1 })
     assert.equal(seen[0], 'Bearer session-token')
   } finally {
     setTokenGetter(null)
+    setSettings(DEFAULT_SETTINGS)
   }
 })
 
 test('client: AI values are applied and written as AI decisions', async () => {
   const ok = (async () => new Response(JSON.stringify({ found: { publisher: 'Cybirdy Publishing' } }), { status: 200 })) as unknown as typeof fetch
-  const r = await aiDetails({ title: 'T', authors: 'A', publisher: '', eisbn: '' }, frontMatterText(['First published by Cybirdy Publishing']), { fetchImpl: ok })
-  assert.equal(r.meta.publisher, 'Cybirdy Publishing')
-  assert.equal(r.notes[0].how, 'ai')
+  setSettings({ cloudFix: true })
+  try {
+    const r = await aiDetails({ title: 'T', authors: 'A', publisher: '', eisbn: '' }, frontMatterText(['First published by Cybirdy Publishing']), { fetchImpl: ok })
+    assert.equal(r.meta.publisher, 'Cybirdy Publishing')
+    assert.equal(r.notes[0].how, 'ai')
+  } finally {
+    setSettings(DEFAULT_SETTINGS)
+  }
 })
 
 test('no browser source mentions GROQ_API_KEY', () => {
@@ -134,15 +184,15 @@ test('vision: the route answers 200 with the description, 413 for a huge body, 5
   process.env.GROQ_API_KEY = 'gsk_secret_for_test'
   try {
     globalThis.fetch = (async () => new Response(JSON.stringify({ choices: [{ message: { content: 'A brick mill by a canal.' } }] }), { status: 200 })) as typeof fetch
-    const ok = await handleRequest(new Request('http://x/api/ai-fix', { method: 'POST', body: JSON.stringify({ task: 'vision', image: JPEG }) }))
+    const ok = await handleRequest(new Request('http://x/api/ai-fix', { method: 'POST', headers: { 'x-cloud-fix': '1' }, body: JSON.stringify({ task: 'vision', image: JPEG }) }))
     const text = await ok.text()
     assert.equal(ok.status, 200)
     assert.equal(JSON.parse(text).alt, 'A brick mill by a canal.')
     assert.ok(!text.includes('gsk_secret_for_test'))
-    const big = await handleRequest(new Request('http://x/api/ai-fix', { method: 'POST', body: JSON.stringify({ task: 'vision', image: 'data:image/jpeg;base64,' + 'A'.repeat(700_000) }) }))
+    const big = await handleRequest(new Request('http://x/api/ai-fix', { method: 'POST', headers: { 'x-cloud-fix': '1' }, body: JSON.stringify({ task: 'vision', image: 'data:image/jpeg;base64,' + 'A'.repeat(700_000) }) }))
     assert.equal(big.status, 413)
     globalThis.fetch = (async () => new Response('boom gsk_secret_for_test', { status: 500 })) as typeof fetch
-    const bad = await handleRequest(new Request('http://x/api/ai-fix', { method: 'POST', body: JSON.stringify({ task: 'vision', image: JPEG }) }))
+    const bad = await handleRequest(new Request('http://x/api/ai-fix', { method: 'POST', headers: { 'x-cloud-fix': '1' }, body: JSON.stringify({ task: 'vision', image: JPEG }) }))
     assert.equal(bad.status, 502)
     const badText = await bad.text()
     assert.equal(JSON.parse(badText).fallback, true)
