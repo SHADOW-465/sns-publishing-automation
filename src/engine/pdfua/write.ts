@@ -567,10 +567,16 @@ export function writeUa(
 
   // ---- 4. structure tree ----
   const hasContent = (n: SNode): boolean => (mcrs.get(n)?.length ?? 0) > 0 || annotKids.has(n) || n.kids.some(hasContent)
+  const hasLBodyContent = (n: SNode): boolean =>
+    annotKids.has(n) ||
+    n.kids.some(hasContent) ||
+    ((mcrs.get(n)?.length ?? 0) > 0 && (n.lines.length === 0 || n.lines.some((l) => l.text.trim().length > 0)))
   let dropped = 0
   const prune = (n: SNode) => {
     n.kids.forEach(prune)
     n.kids = n.kids.filter((k) => {
+      if (k.tag === 'LI') return k.kids.some((c) => c.tag === 'LBody' && hasLBodyContent(c))
+      if (k.tag === 'L') return k.kids.some((c) => c.tag === 'LI')
       // an empty header or cell stays, so a table keeps its columns
       const structural = (k.tag === 'TR' || k.tag === 'TD' || k.tag === 'TH') && hasContent(n)
       const keep = hasContent(k) || structural

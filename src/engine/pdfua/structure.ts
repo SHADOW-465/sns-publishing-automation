@@ -245,8 +245,13 @@ export function buildStructure(book: PdfBook, roles: Map<string, UaRole>, figure
   for (const p of book.pages)
     for (const l of [...p.lines]) {
       if (!l.lead) continue
+      const rest = l.text.replace(/^\s*\S+\s*/, '')
+      if (!rest.trim()) {
+        l.lead = undefined
+        continue
+      }
       const m = { ...l, text: l.lead.text, x1: l.lead.x1, runs: [{ ...l.runs[0], text: l.lead.text, x0: l.x0, x1: l.lead.x1 }], lead: undefined }
-      l.text = l.text.replace(/^\s*\S+\s*/, '')
+      l.text = rest
       l.runs = [{ ...l.runs[0], text: l.runs[0].text.replace(/^\s*\S+\s*/, ''), x0: l.lead.next }, ...l.runs.slice(1)].filter((r) => r.text)
       l.x0 = l.lead.next
       l.lead = undefined
@@ -256,7 +261,7 @@ export function buildStructure(book: PdfBook, roles: Map<string, UaRole>, figure
   for (const p of book.pages)
     for (const m of p.lines) {
       if (!LIST_MARK.test(m.text.trim())) continue
-      const body = p.lines.filter((b) => b !== m && Math.abs(b.base - m.base) < 2 && b.x0 >= m.x1 - 1 && b.x0 - m.x1 < m.size * 5 && !LIST_MARK.test(b.text.trim())).sort((a, b) => a.x0 - b.x0)[0]
+      const body = p.lines.filter((b) => b !== m && b.text.trim().length > 0 && Math.abs(b.base - m.base) < 2 && b.x0 >= m.x1 - 1 && b.x0 - m.x1 < m.size * 5 && !LIST_MARK.test(b.text.trim())).sort((a, b) => a.x0 - b.x0)[0]
       if (body && !labelOf.has(body)) labelOf.set(body, m)
     }
   const labels = new Set(labelOf.values())
@@ -894,7 +899,8 @@ export function buildStructure(book: PdfBook, roles: Map<string, UaRole>, figure
       const sameFlow = prev && prev.page === l.page && prev.col === l.col
       const gap = sameFlow && l.y - prev!.y > lead * 1.45
       // a dash that wraps to the start of a line (or page) is prose: the line before is full and mid-sentence
-      const bullet = (labelOf.has(l) || BULLET.test(text)) && !(prev && para?.kind === 'P' && full(prev) && !/[.:;!?]$/.test(prev.text.trim()))
+      const hasBodyText = labelOf.has(l) ? text.length > 0 : text.replace(BULLET, '').trim().length > 0
+      const bullet = (labelOf.has(l) || BULLET.test(text)) && hasBodyText && !(prev && para?.kind === 'P' && full(prev) && !/[.:;!?]$/.test(prev.text.trim()))
       const indented = off > step * 0.5
       const prevShort = prev && /[.!?:)’”]$/.test(prev.text.trim()) && prev.x1 - prev.col < (Math.max(...ordered.filter((x) => x.col === prev.col).map((x) => x.x1)) - prev.col) * 0.72
       // centred text (title pages, imprints): only vertical space separates paragraphs
@@ -928,12 +934,13 @@ export function buildStructure(book: PdfBook, roles: Map<string, UaRole>, figure
       }
       if (goesOn) dec.refused.push(`page ${l.page + 1}: continues: the block it goes on from is not a paragraph`)
       if (dec.start.has(l)) start = true
-      else if (dec.join.has(l) && para && para.kind !== 'Note') start = false
+      else if (dec.join.has(l) && para && para.kind !== 'Note' && !bullet) start = false
       if (!start) {
         own(l, para!.node)
         para!.last = l
         continue
       }
+      if (!text || (LIST_MARK.test(text) && !labelOf.has(l))) continue
       const wasList = para?.kind === 'LI'
       const itemFirst = para?.kind === 'LI' ? (para.first ?? itemStart) : undefined
       closePara()
