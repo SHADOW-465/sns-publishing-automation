@@ -562,7 +562,7 @@ export function writeUa(
     }
     n.kids.forEach(linkIndex)
   }
-  if (opts.indexLinks) linkIndex(st.root)
+  if (opts.indexLinks !== false) linkIndex(st.root)
   if (indexLinks) review.push({ level: 'info', msg: `Linked ${indexLinks} index page number(s) to their pages${indexNoteLinks ? `, ${indexNoteLinks} of them to a note` : ''}.` })
 
   // ---- 4. structure tree ----

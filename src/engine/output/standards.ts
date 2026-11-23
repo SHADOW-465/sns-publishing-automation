@@ -95,7 +95,7 @@ put(P, 'UA-02', T('A mark drawn from many shapes is one figure with a descriptio
 put(P, 'UA-03', T('Every heading level has a bookmark, so the outline shows the whole structure.', 'PDF/UA-1 7.1', 6))
 put(P, 'UA-04', T('A section appended after the book (plates) has its own bookmark.', 'PDF/UA-1 7.1; Gladiators reference', true))
 put(P, 'UA-05', T('The bookmark is called “Plate”, as in the finished Gladiators file.', 'Gladiators reference', 'Plate'))
-put(P, 'UA-06', T('Index page numbers are not links, as in the finished Gladiators file. The 23 October note asked for links; switch this on when the client confirms.', 'Gladiators reference; correction U2', false))
+put(P, 'UA-06', T('Each page number in an index links to that page (and note references link to their note). Clients that prefer plain index numbers can switch this off.', 'PDF/UA-1; correction U2', true))
 put(P, 'UA-07', T('A note number links to its note and back.', 'PDF/UA-1 7.11 (Note, Reference); Matterhorn 28', true))
 put(P, 'UA-08', T('A small picture with no caption is decoration, marked as an artifact so a screen reader skips it. A client that wants every ornament and mark as a figure sets this to “figure” (SacGeo and Pen & Sword do).', 'PDF/UA-1 7.3; Matterhorn 13-004; rulebook PAR-004', 'artifact'))
 put(P, 'UA-09', T('The caption follows its figure as its own Caption element. Nesting it inside the figure is a switch, because the client has not said which they want.', 'PDF/UA-1; PDF Association Well-Tagged PDF; rulebook PFG-003', 'after'))

@@ -210,7 +210,7 @@ const SCHEMA = {
   uaPlateBookmark: { def: true, bool: true },
   uaPlateLabel: { def: 'Plate', text: LABEL_TEXT },
   /** make the page numbers of an index links to those pages */
-  uaIndexLinks: { def: false, bool: true },
+  uaIndexLinks: { def: true, bool: true },
   /** link each note number to its note and back */
   uaNoteLinks: { def: true, bool: true },
   /** a small picture with no caption (a chapter ornament, a divider): decoration a screen reader skips, or a figure with a description */

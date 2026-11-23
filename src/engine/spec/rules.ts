@@ -549,7 +549,7 @@ export const RULES: Rule[] = [
   },
   {
     id: 'UA-06', group: 'Accessible PDF', title: 'Page numbers in an index are links', kind: 'free', type: 'bool', key: 'uaIndexLinks',
-    help: 'Each page number in the index jumps to that page. The client’s finished Gladiators file does not do this; the 23 October correction asked for it. Off until the client confirms.',
+    help: 'Each page number in the index jumps to that page (and note references jump to their note). On by default; switch off for clients who prefer plain index numbers.',
     choices: onOff, example: (v) => (v ? 'Abdera, <Link>55</Link>' : 'Abdera, 55'), keywords: ['index link', 'index page number link', 'index link to page number'], origin: 'Correction U2; Gladiators reference has no index links',
   },
   {
