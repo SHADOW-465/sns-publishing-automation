@@ -159,6 +159,7 @@ export interface FrontMeta {
   publisher: string
   rights: string
   printIsbn: string
+  eisbn: string
   /** where each value came from, shown to the reviewer */
   source: Record<'title' | 'subtitle' | 'author' | 'publisher', string>
 }
@@ -277,8 +278,12 @@ export function detectMeta(ex: Export, roleOf: (b: PBlock) => Role): FrontMeta {
   if (!publisher) for (const l of copyLines) if (!publisher && l.length < 120 && !/apoya|supports|estimula|www\.|https?:/i.test(l)) publisher = companyOf(l)
   if (publisher) source.publisher = 'copyright page'
 
-  const printIsbn = normaliseIsbnChars(imprintLines.join('\n')).match(/i\.?\s?s\.?\s?b\.?\s?n[^\d\n]*([\d][\d -]{9,16}[\dxX])/i)?.[1] ?? ''
+  const normImprint = imprintLines.map((l) => normaliseIsbnChars(l))
+  const eisbnLine = normImprint.find((l) => /\b(?:e-?book|e-?isbn|digital|electronic|epub)\b/i.test(l) && /i\.?\s?s\.?\s?b\.?\s?n/i.test(l))
+  const eisbn = eisbnLine?.match(/i\.?\s?s\.?\s?b\.?\s?n[^\d\n]*([\d][\d -]{9,16}[\dxX])/i)?.[1]?.trim() ?? ''
+  const printIsbnLine = normImprint.find((l) => l !== eisbnLine && /i\.?\s?s\.?\s?b\.?\s?n[^\d\n]*([\d][\d -]{9,16}[\dxX])/i.test(l))
+  const printIsbn = printIsbnLine?.match(/i\.?\s?s\.?\s?b\.?\s?n[^\d\n]*([\d][\d -]{9,16}[\dxX])/i)?.[1]?.trim() ?? ''
   const copies = copyLines.filter((l) => l.includes('©')).map((l) => l.replace(/^d\.\s?r\.\s*/i, '').trim())
   const rights = (publisher && copies.find((l) => norm(l).includes(norm(publisher)))) || copies[0] || ''
-  return { title, subtitle, author, publisher, rights, printIsbn, source }
+  return { title, subtitle, author, publisher, rights, printIsbn, eisbn, source }
 }

@@ -197,7 +197,7 @@ const SCHEMA = {
   /** alignment of the copyright page */
   copyrightAlign: { def: 'print', choices: ['print', 'left', 'center'] },
   /** the size of quoted extracts and verse, as a share of the body text */
-  extractSizePct: { def: 100, min: 60, max: 100 },
+  extractSizePct: { def: 90, min: 60, max: 100 },
 
   // ---- accessible PDF ----
   /** the heading level of a chapter: 2 keeps one H1 for the title of the book (default), 1 makes every chapter an H1 */

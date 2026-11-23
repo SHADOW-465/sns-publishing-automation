@@ -233,3 +233,53 @@ test('print alignment and indent differences are warnings (never export-gate blo
   assert.ok(look.findings.every((f) => f.level === 'warn'), `expected all warn, got: ${look.findings.map((f) => f.level).join(',')}`)
   assert.equal(collectGate({ report, review: [] }).blocked, false)
 })
+
+test('Birmingham styles bundle: extract/verse 90% + spacing, centred copyright with small-caps e-ISBN, no pagebreak before chapter heading', () => {
+  assert.equal(DEFAULT_SETTINGS.extractSizePct, 90)
+  const x = (b: string) => `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="en-GB"><head><title>B</title><link href="css/id.css" rel="stylesheet" type="text/css"/></head><body>${b}</body></html>`
+  const cssSrc = [
+    'p.body { font-size: 1em; text-align: justify; text-indent: 1.5em; }',
+    'p.extracts { font-size: 1em; margin: 0 0 0 18px; text-align: left; }',
+    'p.copyright { font-size: 0.9em; text-align: center; }',
+    'span.sc { font-variant: small-caps; }',
+    'p.chapter-title { font-size: 1.5em; text-align: center; }',
+  ].join('\n')
+  const doc = [
+    '<p class="title">A Dark History of Birmingham</p>',
+    '<p class="author">Anthony Poulton-Smith</p>',
+    '<span epub:type="pagebreak" id="page2" title="2"/>',
+    '<p class="copyright">First published in 2024</p>',
+    '<p class="copyright">© 2024 Example Press</p>',
+    '<p class="copyright"><span class="sc">isbn</span> 978 1 3981 2712 8 (paperback)</p>',
+    '<p class="copyright"><span class="sc">isbn 978 1 3981 2713 5</span> (ebook)</p>',
+    '<span epub:type="pagebreak" id="page4" title="4"/>',
+    '<p class="chapter-title">Introduction</p>',
+    '<p class="body">Introductory paragraph with plenty of words so the section is real.</p>',
+    '<span epub:type="pagebreak" id="page5" title="5"/>',
+    '<p class="extracts">Roll on, thou shallow dirty river, roll</p>',
+    '<p class="body">After the quote the chapter continues normally.</p>',
+  ].join('\n')
+  const files: Files = new Map([
+    ['mimetype', bytes('application/epub+zip')],
+    ['META-INF/container.xml', bytes('<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>')],
+    ['OEBPS/content.opf', bytes('<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">x</dc:identifier><dc:title>A Dark History of Birmingham</dc:title><dc:language>en-GB</dc:language></metadata><manifest><item id="c" href="css/id.css" media-type="text/css"/><item id="d" href="doc.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="d"/></spine></package>')],
+    ['OEBPS/css/id.css', bytes(cssSrc)],
+    ['OEBPS/doc.xhtml', bytes(x(doc))],
+  ])
+  const a = analyze(files)
+  assert.equal(a.meta.eisbn.replace(/\D/g, ''), '9781398127135', 'ebook ISBN extracted from copyright page')
+  for (const profile of ['accessible', 'standard'] as const) {
+    const r = build(a, { styles: a.styles, images: a.images, meta: { ...a.meta, profile }, cover: { name: 'cover.png', data: PNG } })
+    const cssOut = text(r.files.get('OEBPS/css/style.css')!)
+    const copy = text(r.files.get('OEBPS/copyright.xhtml')!)
+    const intro = text(r.files.get('OEBPS/intro.xhtml')!)
+    assert.match(cssOut, /p\.extract, p\.extract1, p\.extract2\n\{[^}]*font-size:90%;/, `${profile}: fixed extract classes at 90%`)
+    assert.match(cssOut, /p\.extracts\n\{[^}]*font-size:90%;/, `${profile}: book extract style at 90%`)
+    assert.match(cssOut, /p\.extracts\n\{[^}]*margin-top:0\.5em;/, `${profile}: book extract style has vertical margin`)
+    assert.match(cssOut, /p\.copy_top[^\n]*\n\{[^}]*text-align:center;/, `${profile}: centred copyright CSS`)
+    assert.match(copy, /978 1 3981 2713 5/, `${profile}: ebook ISBN present on copyright page`)
+    assert.match(copy, /<span class="small-caps">ISBN<\/span>/, `${profile}: small-caps ISBN label`)
+    assert.doesNotMatch(intro, /id="(?:page-4|Page_4)"\/>\s*<(?:h2|p)[^>]*>Introduction/, `${profile}: no page marker directly before heading`)
+    assert.match(intro, /id="(?:page-5|Page_5)"/, `${profile}: mid-section page marker kept`)
+  }
+})

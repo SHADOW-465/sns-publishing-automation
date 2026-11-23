@@ -213,7 +213,7 @@ function finishAnalysis(ex: Export, styles: StyleInfo[], pictures: SpecPicture[]
     authors: fm.author,
     publisher: fm.publisher,
     language: languageTag(settings().bookDetails?.language) ?? ex.lang,
-    eisbn: '',
+    eisbn: fm.eisbn,
     printIsbn: fm.printIsbn,
     rights: fm.rights,
     certifiedBy: '',
@@ -1017,6 +1017,8 @@ export function build(a: Analysis, rawInput: BuildInput): BuildResult {
     return allClasses.has(name) ? `${cls}_v${n}` : name
   }
 
+  const omittedPages = new Set<string>()
+  const skipLeadHeading = (type: SectionType) => !['halftitle', 'title', 'copyright', 'toc', 'list'].includes(type)
   const sections: Section[] = []
   for (const s of all) {
     const file = `${s.stem}.xhtml`
@@ -1218,9 +1220,17 @@ export function build(a: Analysis, rawInput: BuildInput): BuildResult {
     } else if (isFront) {
       body += renderFront(s, ctx, meta, logos, imgName, imgOut, ex, L, review, declsOf, dropped, use, (input.printPages ?? []).find((p) => p.n === s.firstPage))
     } else {
-      // page markers that precede the heading stay above it
+      // omit standalone page markers directly preceding a chapter/front-body first heading
       let k = 0
-      while (k < items.length && items[k].html.startsWith('<span') && items[k].kind === 'other') body += items[k++].html + '\n'
+      const dropLead = !!heading && skipLeadHeading(s.type)
+      while (k < items.length && items[k].html.startsWith('<span') && items[k].kind === 'other') {
+        const span = items[k++].html
+        if (dropLead) {
+          for (const m of span.matchAll(/id="page-([^"]+)"/g)) omittedPages.add(m[1])
+        } else {
+          body += span + '\n'
+        }
+      }
       body += heading + '\n' + groupItems(items.slice(k))
     }
     if (notes.length) body += `\n<div class="footnotes">\n${settings().footnoteRule === 'none' ? '' : '<hr class="footline"/>\n'}${notes.join('\n')}\n</div>`
@@ -1257,7 +1267,8 @@ export function build(a: Analysis, rawInput: BuildInput): BuildResult {
     review.push({ level: 'info', msg: `Left out picture ${name.replace('images/', '')}: it was not placed on a page.` })
   }
 
-  const gaps = fillMissingPages(sections, input.printPages ?? [], (n) => pageSpan(n, L))
+  const fillPages = (input.printPages ?? []).filter((p) => !omittedPages.has(p.n))
+  const gaps = fillMissingPages(sections, fillPages, (n) => pageSpan(n, L))
   if (gaps.added.length) review.push({ level: 'info', msg: `Added page markers missing from the InDesign export, placed from the print PDF: ${gaps.added.join(', ')}.` })
   if (gaps.removed.length) review.push({ level: 'info', msg: `Removed page markers of blank printed pages: ${gaps.removed.join(', ')}.` })
   // captions were held out so they could not steal a page-start match; put each picture
@@ -1387,7 +1398,7 @@ export function build(a: Analysis, rawInput: BuildInput): BuildResult {
     ...ex.blocks.map((b) => (b.t === 'p' ? b.text : b.t === 'table' ? Array.from(b.el.querySelectorAll('td, th')).map(textOf).join(' ') : '')),
     ...[...fnSeen.keys()].map((id) => textOf(ex.footnotes.get(id))),
   ]
-  const source: CheckSource = { words: srcText.flatMap(wordsOf), dropped, printIsbn: meta.printIsbn, printPages: input.printPages?.filter((p) => !p.blank && !p.bare && !movedPages.has(p.n)).map((p) => p.n), printLayout: input.printPages, pendingAi }
+  const source: CheckSource = { words: srcText.flatMap(wordsOf), dropped, printIsbn: meta.printIsbn, printPages: input.printPages?.filter((p) => !p.blank && !p.bare && !movedPages.has(p.n) && !omittedPages.has(p.n)).map((p) => p.n), printLayout: input.printPages, pendingAi }
   return { epub, files, sections: planned, review, source, pictures }
 }
 
@@ -1682,6 +1693,21 @@ function renderFront(
   const isAuthor = (t: string) => eq(t, meta.authors) || authors.some((a) => eq(t, a))
   const rank = (t: string) => (isAuthor(t) ? 0 : eq(t, meta.title) ? 1 : eq(t, meta.subtitle) ? 2 : meta.publisher && eq(t, meta.publisher) ? 4 : 3)
   const buckets: string[][] = [[], [], [], [], []]
+  const copyParas = s.type === 'copyright' ? items.filter((b): b is PBlock => b.t === 'p' && !!b.text) : []
+  const copyCenter =
+    s.type === 'copyright' &&
+    (settings().copyrightAlign === 'center' ||
+      (settings().copyrightAlign === 'print' &&
+        copyParas.length > 0 &&
+        copyParas.filter((b) => declsOf(b)['text-align'] === 'center').length * 2 >= copyParas.length))
+  const copyCls = (base: 'copy_top' | 'copy1' | 'copy_t') => {
+    if (!copyCenter) return base
+    const c = `${base}-c`
+    use('p', c, { '@house': base, 'text-align': 'center', ...(base === 'copy_t' ? { 'margin-left': '0' } : {}) })
+    return c
+  }
+  const hasSmallCapsIsbn = copyParas.some((b) => ISBN_LINE.test(b.text) && (/\bisbn\b/.test(b.text) || /small-caps/i.test(html(b))))
+  const eisbnHtml = hasSmallCapsIsbn ? `<span class="small-caps">ISBN</span> ${esc(eisbnShown)}` : `${esc(L.eisbn)}: ${esc(eisbnShown)}`
   const lines = s.type === 'copyright' ? items : s.type === 'title' && settings().titleOrder === 'print' ? inPrintOrder(s.items, printPage) : s.items
   for (const b of lines) {
     if (b.t === 'pb') {
@@ -1714,18 +1740,27 @@ function renderFront(
       dropped.push(b.text)
       continue
     }
-    const cls = first ? 'copy_top' : px(declsOf(b)['margin-left']) > 0 ? 'copy_t' : 'copy1'
+    const cls = copyCls(first ? 'copy_top' : px(declsOf(b)['margin-left']) > 0 ? 'copy_t' : 'copy1')
     first = false
     if (ISBN_LINE.test(b.text)) {
-      if (!isbnDone && meta.eisbn) out.push(`<p class="${cls}">${esc(L.eisbn)}: ${esc(eisbnShown)}</p>`)
-      if (!isbnDone) review.push({ level: 'info', msg: `Print ISBN line "${b.text}" replaced by the e-book ISBN.`, where: 'copyright.xhtml' })
-      dropped.push(b.text)
-      isbnDone = true
+      const isEbookLine = /\b(?:e-?book|e-?isbn|digital|electronic|epub)\b/i.test(b.text)
+      if (!isbnDone && meta.eisbn) {
+        out.push(`<p class="${cls}">${eisbnHtml}</p>`)
+        review.push({ level: 'info', msg: `Print ISBN line "${b.text}" replaced by the e-book ISBN.`, where: 'copyright.xhtml' })
+        dropped.push(b.text)
+        isbnDone = true
+      } else if (!isbnDone && isEbookLine) {
+        const rendered = html(b).replace(/\bisbn\b/i, (m) => (m === 'isbn' || hasSmallCapsIsbn ? '<span class="small-caps">ISBN</span>' : m))
+        out.push(`<p class="${cls}">${rendered}</p>`)
+        isbnDone = true
+      } else {
+        dropped.push(b.text)
+      }
       continue
     }
     out.push(`<p class="${cls}">${html(b)}</p>`)
   }
-  if (s.type === 'copyright' && !isbnDone && meta.eisbn) out.push(`<p class="copy1">${esc(L.eisbn)}: ${esc(eisbnShown)}</p>`)
+  if (s.type === 'copyright' && !isbnDone && meta.eisbn) out.push(`<p class="${copyCls('copy1')}">${eisbnHtml}</p>`)
   if (rebuilt) {
     if (!buckets[0].length && meta.authors) buckets[0].push(`<p aria-label="${esc(L.authorWord)}" class="title-3">${esc(meta.authors)}</p>`)
     if (!buckets[1].length && meta.title) buckets[1].push(`<h1 aria-label="${esc(L.titleWord)}" class="title_1">${esc(meta.title)}</h1>`)

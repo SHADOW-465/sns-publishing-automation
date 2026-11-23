@@ -187,6 +187,8 @@ test('2: © survives when the font prints it as "c"; a copyright line is never m
   assert.ok(!made.paras.some((p) => /First published 2026 2026|©/.test(p.html)), JSON.stringify(made.paras))
   const ok = transformImprint([{ text: 'Example Press', html: 'Example Press', gap: false }], { eisbn: '9780306406157', rules, author: 'Ada Lovelace-Stone', year: '2026', esc: (s) => s })
   assert.ok(ok.paras.some((p) => /© Ada Lovelace-Stone 2026/.test(p.html)))
+  const sc = transformImprint([{ text: 'isbn 978 1 3981 2712 8 (paperback)', html: 'isbn 978 1 3981 2712 8 (paperback)', gap: true }], { eisbn: '9781398127135', rules, author: 'Ada Lovelace-Stone', year: '2026', esc: (s) => s })
+  assert.match(sc.paras.map((p) => p.html).join('\n'), /<span class="small-caps">ISBN<\/span> 978 1 3981 2713 5/)
 })
 
 // ---- 7: contents heading -----------------------------------------------------------------------------------------------------
@@ -222,7 +224,7 @@ test('3, 5, 6: a caption is a figcaption, a running head is not part of it, mark
 })
 
 // ---- 4: verse and extracts ----------------------------------------------------------------------------------------------------
-test('4: short lines of verse are one poem block with line breaks, an indented extract is one blockquote', async () => {
+test('4: short lines of verse are one paragraph per line in a poem block, an indented extract is one blockquote', async () => {
   const doc = await PDFDocument.create()
   const serif = await doc.embedFont(StandardFonts.TimesRoman)
   const page = (f: (p: PDFPage) => void) => f(doc.addPage([W, H]))
@@ -240,10 +242,13 @@ test('4: short lines of verse are one poem block with line breaks, an indented e
   const b = await analyzePdf(pdfjs, new Uint8Array(await doc.save()), nodeRaster)
   const r = await buildPdfEpub(b, input(b, { title: 'Verse', authors: 'Ada Lovelace-Stone' }), nodeRaster)
   const html = xhtml(r.files)
+  const css = text(r.files.get('OEBPS/css/style.css')!)
   const poem = html.match(/<div class="poem">[^]*?<\/div>/)?.[0] ?? ''
   assert.ok(poem, 'a poem block')
-  assert.match(poem, /Roll on, thou shallow dirty river, roll<br\/>\s*Past the mill/)
-  assert.match(poem, /<br\/>\s*And the tide takes all we ever knew/)
+  assert.match(poem, /<p class="verse">Roll on, thou shallow dirty river, roll<\/p>\s*<p class="verse">Past the mill/)
+  assert.match(poem, /<p class="verse-end">And the tide takes all we ever knew<\/p>/)
+  assert.doesNotMatch(poem, /<br\/>/, 'one paragraph per verse line, no <br/>')
+  assert.match(css, /p\.verse\s*\{[^}]*font-size:\s*90%;/)
   assert.doesNotMatch(html, /<p class="indent">Past the mill/)
   assert.match(html, /<blockquote class="extract">[^]*<\/blockquote>/)
 })
@@ -258,7 +263,8 @@ test('5: a page of pictures between two pages of text keeps its marker in page o
   const intro = file(r.files, /intro\.xhtml$/)
   assert.match(intro, /<figcaption[^>]*>A mill by the river\. \(Courtesy of the Museum\)<\/figcaption>/, 'the captioned picture page stays in the introduction')
   assert.doesNotMatch(file(r.files, /chapter01\.xhtml$/), /A mill by the river/)
-  assert.deepEqual(marks.slice(0, 7), [4, 5, 6, 7, 8, 9, 10])
+  assert.doesNotMatch(intro, /id="page-4"\/>\s*<h1/, 'no page marker directly before section heading')
+  assert.deepEqual(marks.slice(0, 5), [5, 6, 7, 8, 9])
 })
 
 test('3: a caption set beside a picture is one figcaption even when only its last line reaches the picture', async () => {

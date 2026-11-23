@@ -40,9 +40,9 @@ p.copy_t { font-size: 90%; text-align: left; margin: 0 0 0 1em; text-indent: 0; 
 /* generic paragraph roles */
 p.indent { text-align: justify; margin: 0; text-indent: 1.5em; font-family: serif; }
 p.noindent { text-align: justify; margin: 0; text-indent: 0; font-family: serif; }
-p.extract { text-align: left; margin: 0 0 0 1.5em; text-indent: 0; font-family: serif; }
-p.extract1 { text-align: left; margin: 0 0 0 1.5em; text-indent: 0; font-family: serif; }
-p.extract2 { text-align: left; margin: 0 0 1em 1.5em; text-indent: 0; font-family: serif; }
+p.extract { text-align: left; margin: 0.25em 0 0.25em 1.5em; text-indent: 0; font-family: serif; }
+p.extract1 { text-align: left; margin: 0.5em 0 0 1.5em; text-indent: 0; font-family: serif; }
+p.extract2 { text-align: left; margin: 0.25em 0 1em 1.5em; text-indent: 0; font-family: serif; }
 p.hang { text-align: left; margin: 0 0 0.3em 1.5em; text-indent: -1.5em; font-family: serif; }
 p.center { text-align: center; margin: 0; text-indent: 0; font-family: serif; }
 p.img, p.image_Container { text-align: center; margin: 1em auto; text-indent: 0; }
@@ -155,6 +155,7 @@ function optionCss(): string {
     `hr.footline { width: ${width}%; margin: 0 auto 0.5em 0; border: 0; border-top: 1px solid; height: 0; }`,
     `div.top { margin: ${s.blockSpaceEm}em 0; }`,
     `blockquote { margin: ${s.blockSpaceEm}em 0; }`,
+    ...(s.extractSizePct < 100 ? [`p.extract, p.extract1, p.extract2 { font-size: ${s.extractSizePct}%; }`] : []),
     // footnotes indented as in print (V3 row 20); contents entries flush as in print (V3 rows 18–19)
     `p.Nota-al-pie { text-indent: ${s.footnoteIndentEm}em; }`,
     // a chapter entry starts flush and its wrapped lines hang in by this much, as the printed contents page
@@ -184,7 +185,17 @@ export function buildCss(used: Map<string, { tag: string; decls: Decls }>, body:
         return ruleOf(key, { ...base, ...changes })
       }
       // table cell classes are shared by <td> and <th> (header row, Settings → tableHeaders)
-      return u.tag === 'td' ? ruleOf(`${key}, th.${key.slice(3)}`, { ...u.decls }) : ruleOf(key, houseDecls(u.tag, u.decls, body))
+      if (u.tag === 'td') return ruleOf(`${key}, th.${key.slice(3)}`, { ...u.decls })
+      const decls = houseDecls(u.tag, u.decls, body)
+      if (u.tag === 'p' && /extract|verse|poem|quote/i.test(key)) {
+        const pct = settings().extractSizePct
+        if (pct < 100 && !decls['font-size']) decls['font-size'] = `${pct}%`
+        if (decls['margin-top'] === '0em' && decls['margin-bottom'] === '0em') {
+          decls['margin-top'] = '0.5em'
+          decls['margin-bottom'] = '0.5em'
+        }
+      }
+      return ruleOf(key, decls)
     })
   return house + '\n/* house options (Settings) */\n' + optionCss() + '\n\n/* book styles (generated from the InDesign paragraph styles) */\n' + gen.join('\n') + '\n'
 }

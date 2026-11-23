@@ -18,7 +18,7 @@ export interface PdfTypography {
 }
 export const DEFAULT_TYPOGRAPHY: PdfTypography = {
   body: 'left', chapterTitle: 'left', chapterTitleFont: 'serif', contentsHeading: 'left', contentsHeadingFont: 'sans-serif', copyright: 'left',
-  extractSizePct: 100, chapterClass: 'ch-head1', numClass: 'ch-num', titleClass: 'ch2',
+  extractSizePct: 90, chapterClass: 'ch-head1', numClass: 'ch-num', titleClass: 'ch2',
 }
 
 export function pdfBookCss(brand: string, box: { panel: string }, t: PdfTypography = DEFAULT_TYPOGRAPHY): string {
@@ -71,9 +71,10 @@ p.extractint { margin: 0 0 1em 1.5em; text-indent: 1.5em; text-align: left;${t.e
 blockquote.extract { margin: 0; padding: 0; }
 p.extractint0 { margin: 0 0 0 1.5em; text-indent: 1.5em; text-align: left;${t.extractSizePct < 100 ? ` font-size: ${t.extractSizePct}%;` : ''} }
 
-/* verse: one block, the lines of a stanza end in a line break */
+/* verse: one paragraph per line, extra space after the last line of a stanza */
 div.poem { margin: 1em 0 1em 1.5em; }
-p.verse { margin: 0 0 1em 0; text-indent: 0; text-align: left;${t.extractSizePct < 100 ? ` font-size: ${t.extractSizePct}%;` : ''} }
+p.verse { margin: 0 0 0.25em 0; text-indent: 0; text-align: left;${t.extractSizePct < 100 ? ` font-size: ${t.extractSizePct}%;` : ''} }
+p.verse-end { margin: 0 0 1em 0; text-indent: 0; text-align: left;${t.extractSizePct < 100 ? ` font-size: ${t.extractSizePct}%;` : ''} }
 
 /* pictures */
 figure.img_cont { margin: 1em 0; text-align: center; page-break-inside: avoid; }

@@ -100,9 +100,16 @@ export function transformImprint(
         const txt = normaliseIsbnChars(p.text)
         const printNo = txt.match(/[\d][\d -]{9,16}[\dxX]/)?.[0] ?? ''
         const shown = /[ -]/.test(eisbn) ? eisbn : formatLike(eisbn, printNo)
-        // keep the print label ("ISBN", "I.S.B.N.:") unless the language has an e-book label
-        const line = opt.eisbnLabel ? `${opt.eisbnLabel}: ${shown}` : `${txt.slice(0, txt.indexOf(printNo)).trim() || 'ISBN'} ${shown}`
-        out.push({ html: opt.esc(line), cls: p.gap ? 'spaced' : 'tight' })
+        // keep the print label ("ISBN", "I.S.B.N.:") unless the language has an e-book label; lowercase/small-caps "isbn" gets <span class="small-caps">ISBN</span>
+        const rawLabel = txt.slice(0, txt.indexOf(printNo)).trim() || 'ISBN'
+        const smallCapsIsbn = !opt.eisbnLabel && (/\bisbn\b/.test(rawLabel) || /small-caps/i.test(p.html))
+        if (smallCapsIsbn) {
+          const prefix = opt.esc(rawLabel).replace(/\bisbn\b/i, '<span class="small-caps">ISBN</span>')
+          out.push({ html: `${prefix} ${opt.esc(shown)}`, cls: p.gap ? 'spaced' : 'tight' })
+        } else {
+          const line = opt.eisbnLabel ? `${opt.eisbnLabel}: ${shown}` : `${rawLabel} ${shown}`
+          out.push({ html: opt.esc(line), cls: p.gap ? 'spaced' : 'tight' })
+        }
         isbnReplaced = p.text
       }
       continue

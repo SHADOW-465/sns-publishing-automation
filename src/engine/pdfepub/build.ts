@@ -1047,6 +1047,8 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   const sections: Section[] = []
   const pageFile = new Map<string, string>()
   const bodyOf = new Map<PSec, string>()
+  const omittedPages = new Set<string>()
+  const skipLeadHeading = (type: SectionType) => !['halftitle', 'title', 'copyright', 'toc', 'list'].includes(type)
   let pdfNoteNo = 0
   for (const s of all) {
     const meta0 = SECTION_META[s.type]
@@ -1072,8 +1074,10 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
           : `<${h} class="${cls}" id="${headId}"${extra}>${t}</${h}>`
       if (s.subtitle?.length) heading += `\n<p class="ch-subtitle" role="doc-subtitle">${s.subtitle.map(segHtml).join(' ')}</p>`
     }
-    // page markers that arrived before the heading text go in front of it
-    let body = (s.lead ? `${s.lead}\n` : '') + (heading ? `${heading}\n` : '')
+    // omit a standalone page marker directly preceding a chapter/front-body first heading
+    const dropLead = !!heading && !!s.lead && skipLeadHeading(s.type)
+    if (dropLead) for (const m of s.lead.matchAll(/id="page-([^"]+)"/g)) omittedPages.add(m[1])
+    let body = (!dropLead && s.lead ? `${s.lead}\n` : '') + (heading ? `${heading}\n` : '')
     if (s.type === 'toc' || s.type === 'list') body += renderToc(s)
     else if (s.type === 'index') body += renderIndex(s)
     else body += renderBlocks(s.blocks)
@@ -1144,7 +1148,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     .map((p) => p.lines.filter((l) => roleOf(l) !== 'dropcap').map((l) => (l.dropcap ?? '') + l.text).join('\n'))
     .join('\n')
     .replace(/(\p{L}+)[-­]\n(\p{Ll}+)/gu, (_, a: string, b: string) => (keepHyphen(a, b) ? `${a}-${b}` : a + b))
-  const source: CheckSource = { words: wordsOf(srcText), dropped, printIsbn: book.meta.printIsbn, printPages: book.numbers.filter((_, i) => book.pages[i].lines.length || book.pages[i].images.length).map(String), pendingAi }
+  const source: CheckSource = { words: wordsOf(srcText), dropped, printIsbn: book.meta.printIsbn, printPages: book.numbers.filter((n, i) => (book.pages[i].lines.length || book.pages[i].images.length) && !omittedPages.has(String(n))).map(String), pendingAi }
   const moved = new Map(renames)
   for (const p of pictures) p.path = moved.get(p.path) ?? p.path
   return { epub, files, sections: planned, review, pictures: pictures.filter((p) => files.has(`OEBPS/${p.path}`)), source }
@@ -1216,10 +1220,15 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         continue
       }
       if (b.kind === 'verse') {
-        // stanzas of one poem (a page marker may sit between two of them)
+        // stanzas of one poem: one paragraph per line, last line of each stanza gets verse-end spacing
         const stanzas: string[] = []
         while (i < blocks.length && (blocks[i].kind === 'verse' || (blocks[i].kind === 'raw' && blocks[i].html.startsWith('<span') && blocks[i + 1]?.kind === 'verse'))) {
-          stanzas.push(blocks[i].kind === 'verse' ? `<p class="verse">${blocks[i].html}</p>` : blocks[i].html)
+          if (blocks[i].kind === 'verse') {
+            const lines = blocks[i].html.split(/<br\s*\/>/).map((x) => x.trim()).filter(Boolean)
+            lines.forEach((ln, idx) => stanzas.push(`<p class="${idx === lines.length - 1 ? 'verse-end' : 'verse'}">${ln}</p>`))
+          } else {
+            stanzas.push(blocks[i].html)
+          }
           i++
         }
         i--
