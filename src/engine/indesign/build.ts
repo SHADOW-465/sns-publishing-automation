@@ -727,17 +727,39 @@ export function build(a: Analysis, rawInput: BuildInput): BuildResult {
     if (!tocLike) continue
     const out: { html: string; src: PBlock }[] = []
     if (s.type === 'toc') tocSeen = true
+    // Contents entries whose printed page numbers are glued to the end of the title with no tab or span ("\tIntroduction4", "\t1. The Home6")
+    const GLUED_PG = /^(.*?[\p{L}\p{P}])\s*(\d{1,3})$/u
+    const gluedNums = entries.map((e) => {
+      if (tocPageOf(e.el)) return undefined
+      const m = tocEntryText(e.el).match(GLUED_PG)
+      return m ? Number(m[2]) : undefined
+    })
+    const definedGlued = gluedNums.filter((x): x is number => x !== undefined)
+    const nonEmptyEntries = entries.filter((e) => e.text.trim())
+    const gluedNonDec = definedGlued.length >= 2 && definedGlued.filter((n, idx) => idx === 0 || n >= definedGlued[idx - 1]).length >= Math.ceil(definedGlued.length * 0.7)
+    const useGlued = s.type === 'toc' && nonEmptyEntries.length > 0 && definedGlued.length * 2 >= nonEmptyEntries.length && gluedNonDec
     let lastTarget: Sec | undefined
     let prose = false
     for (let i = 0; i < entries.length; i++) {
       const e = entries[i]
-      const raw = tocEntryText(e.el)
-      const page = tocPageOf(e.el)
+      let raw = tocEntryText(e.el)
+      let page = tocPageOf(e.el)
+      let strippedGlued = false
+      if (!page && useGlued) {
+        const m = raw.match(GLUED_PG)
+        const nFull = norm(raw)
+        const exactFull = all.some((x) => x !== s && nFull && (norm(x.labelText + x.titleText) === nFull || norm(x.titleText) === nFull || norm(x.nav) === nFull))
+        if (m && !exactFull) {
+          raw = m[1].trim()
+          page = m[2]
+          strippedGlued = true
+        }
+      }
       // (NAV-02) the printed number stays beside the entry, outside the link, for the CSS to set at the right edge
       const pg = showPages && page ? `<span class="toc_pg">${esc(page)}</span>` : ''
       const n = norm(raw)
       const ctx = inlineCtx(ex, meta.language, L, () => '', () => '')
-      const html = fusedTocPage(e.el) ? esc(raw) : inlineHtml(e.el, ctx, { heading: true, stripPageNumber: true })
+      const html = fusedTocPage(e.el) || strippedGlued ? esc(raw) : inlineHtml(e.el, ctx, { heading: true, stripPageNumber: true })
       // "Autor" in the contents is the section "Der Autor": the same words, with a short article in front
       const sameTitle = (t: string) => {
         const x = norm(t)

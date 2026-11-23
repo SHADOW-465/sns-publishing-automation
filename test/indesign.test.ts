@@ -220,3 +220,36 @@ test('Tempelhofer title page order: author dumped after publisher reorders to au
   const tPdf = [...text(rPdf.files.get('OEBPS/title.xhtml')!).matchAll(/<(?:h1|p) [^>]*>([^<]+)</g)].map((m) => m[1].toUpperCase().replace(/\s+/g, ' ').trim())
   assert.deepEqual(tPdf, ['BJOERN WEIGEL', 'DAS TEMPELHOFER FELD', '350 HEKTAR DEUTSCHE GESCHICHTE', 'BEBRA VERLAG'], 'with printPage: print order')
 })
+
+test('Birmingham contents links: glued trailing page numbers ("\\tIntroduction4") strip digits and link to sections', () => {
+  const css = [
+    'p.chapter-title { font-size: 1.6em; text-align: center; }',
+    'p.Text-indent { font-size: 1em; text-indent: 1.5em; }',
+    'p.body { font-size: 1em; }',
+    'p.copyright { font-size: 0.9em; }',
+  ].join('\n')
+  const filler = 'This is a full body paragraph of text with plenty of words so InDesign style inference cleanly identifies the body style. '.repeat(3)
+  const body = [
+    '<p class="chapter-title">Contents</p>',
+    '<p class="Text-indent">\tIntroduction4</p>',
+    '<p class="Text-indent">\t1. The Home6</p>',
+    '<p class="Text-indent">\t2. The Street24</p>',
+    '<p class="Text-indent">\tBibliography96</p>',
+    '<p class="chapter-title">Introduction</p>',
+    `<p class="body">${filler}</p>`,
+    '<p class="chapter-title">1. The Home</p>',
+    `<p class="body">${filler}</p>`,
+    '<p class="chapter-title">2. The Street</p>',
+    `<p class="body">${filler}</p>`,
+    '<p class="chapter-title">Bibliography</p>',
+    `<p class="body">${filler}</p>`,
+  ].join('\n')
+  const a = analyze(synthExport(body, css, 'en-GB'))
+  const r = build(a, { styles: a.styles, images: a.images, meta: { ...a.meta, title: 'Birmingham', authors: 'Anthony Poulton-Smith', publisher: 'Pen & Sword', eisbn: '9781398127135', language: 'en-GB' }, cover: { name: 'c.png', data: PNG } })
+  const toc = text(r.files.get('OEBPS/toc.xhtml')!)
+  assert.match(toc, /<a href="intro\.xhtml">Introduction<\/a>/)
+  assert.match(toc, /<a href="chapter01\.xhtml">1\. The Home<\/a>/)
+  assert.match(toc, /<a href="chapter02\.xhtml">2\. The Street<\/a>/)
+  assert.match(toc, /<a href="bib\.xhtml">Bibliography<\/a>/)
+  assert.doesNotMatch(toc, /Introduction4|Home6|Street24|Bibliography96/)
+})
