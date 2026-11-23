@@ -246,3 +246,21 @@ test('a book with no title still gets a valid dc:title and a review error', () =
   assert.match(opf, /<dc:title id="pub-title">[^<]+<\/dc:title>/)
   assert.ok(built.review.some((r) => r.level === 'error' && /no title/.test(r.msg)))
 })
+
+test('Word split-protocol URL ("ht-" + "tps" + hyperlink "://...") joins cleanly into one link without ht-tps', () => {
+  const relsUrl = `<?xml version="1.0"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/a/file.pdf" TargetMode="External"/>
+</Relationships>`
+  const docUrl = `<?xml version="1.0"?>
+<w:document xmlns:w="${W}" xmlns:r="${R}"><w:body>
+  ${p(run('Capítulo 1'), style('Heading1'))}
+  ${p(`${run('Véase el documento. ht-')}${run('tps')}<w:hyperlink r:id="rId9">${run('://example.com/a/')}</w:hyperlink>${run('file.pdf')}`)}
+</w:body></w:document>`
+  const book = readWordBook(docx({ 'word/document.xml': docUrl, 'word/styles.xml': styles, 'word/_rels/document.xml.rels': relsUrl, 'docProps/core.xml': core }))
+  const built = buildWordEpub(book, { meta: { ...meta, certifiedBy: '', conformsTo: '' }, cover: { name: 'cover.png', data: png } })
+  const ch1 = text(built.files.get('OEBPS/chapter01.xhtml')!)
+  assert.doesNotMatch(ch1, /ht-tps/i, 'must not contain broken ht-tps')
+  assert.match(ch1, /<a href="https:\/\/example\.com\/a\/file\.pdf">https:\/\/example\.com\/a\/file\.pdf<\/a>/)
+  assert.equal((ch1.match(/https:\/\/example\.com\/a\/file\.pdf/g) ?? []).length, 2, 'URL appears once in href and once as visible link text')
+})

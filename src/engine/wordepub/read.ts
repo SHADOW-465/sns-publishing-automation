@@ -322,7 +322,8 @@ function inlinesOf(p: Element, nos: PageNos, rels: Map<string, string>, sectionB
       // a wrapped URL is split at the line: a hyphen on that boundary is not part of the address,
       // and one trailing space is the wrap ("planalto. " + "gov.br")
       const urlRun = /(?:https?:\/\/|www\.)\S*$/i.test(prev.text) || (/\/\S*$/.test(prev.text) && !/\s/.test(prev.text))
-      if (urlRun && /[-\u2010\u2011]$/.test(prev.text) && /^[\p{L}\p{N}]/u.test(add) && !/\s/.test(add)) prev.text = prev.text.replace(/[-\u2010\u2011]$/, '')
+      const protoSplit = /\b(?:h|ht|htt|http|https)[-\u2010\u2011]$/i.test(prev.text) && /^(?:t|tt|ttp|ttps|tp|tps|p|ps|s)(?::\/\/|$)/i.test(add)
+      if ((urlRun || protoSplit) && /[-\u2010\u2011]$/.test(prev.text) && /^[\p{L}\p{N}]/u.test(add) && !/\s/.test(add)) prev.text = prev.text.replace(/[-\u2010\u2011]$/, '')
       if (/https?:\/\/\S+ $/i.test(prev.text) && /^[\p{L}\p{N}]/u.test(add) && /[./]/.test(add) && !/\s/.test(add)) prev.text = prev.text.replace(/ $/, '')
       prev.text = prev.text.endsWith(' ') && add.startsWith(' ') ? prev.text + add.slice(1) : prev.text + add
     }
@@ -463,6 +464,9 @@ function joinSplitUrls(inlines: WordInline[]): WordInline[] {
     return t.match(/^[\p{L}\p{N}./:?=&%#~_+-]+/u)?.[0] ?? ''
   }
   const out = [...inlines]
+  for (const x of out) {
+    if (x.t === 'text') x.text = x.text.replace(/\b(h[-\u2010\u2011]?t[-\u2010\u2011]?t[-\u2010\u2011]?p[-\u2010\u2011]?s?):\/\//gi, (_, p: string) => p.replace(/[-\u2010\u2011]/g, '').toLowerCase() + '://')
+  }
   for (let i = 0; i < out.length - 1; i++) {
     const a = out[i]
     const b = out[i + 1]
@@ -471,6 +475,16 @@ function joinSplitUrls(inlines: WordInline[]): WordInline[] {
       if (!m) continue
       b.text = `${m[2]}${b.text.trim()}`
       b.href = safeUrl(b.text.replace(/[.,;)]+$/, ''))
+      if (m[1].trim()) a.text = m[1]
+      else { out.splice(i, 1); i-- }
+      continue
+    }
+    if (a.t === 'text' && !a.href && b.t === 'text' && /^\s*:\/\//.test(b.text)) {
+      const m = a.text.match(/^(.*?)\b(h[-\u2010\u2011]?t[-\u2010\u2011]?t[-\u2010\u2011]?p[-\u2010\u2011]?s?)\s*$/i)
+      const proto = m?.[2].replace(/[-\u2010\u2011]/g, '').toLowerCase()
+      if (!m || (proto !== 'http' && proto !== 'https')) continue
+      b.text = `${proto}${b.text.trimStart()}`
+      b.href = safeUrl(b.text.trim().replace(/[.,;)]+$/, ''))
       if (m[1].trim()) a.text = m[1]
       else { out.splice(i, 1); i-- }
     }
@@ -522,6 +536,17 @@ function joinSplitUrls(inlines: WordInline[]): WordInline[] {
     if (a.t !== 'text' || !(a.href || /https?:\/\//i.test(a.text))) continue
     a.text = a.text.replace(/\/ +(?=[\p{L}\p{N}])/gu, '/')
     if (a.href && /^https?:\/\//i.test(a.text.trim())) a.href = safeUrl(a.text.trim().replace(/[.,;)]+$/, ''))
+  }
+  // drop back-to-back duplicate URL runs (e.g. a split link repeated right after itself)
+  for (let i = 0; i < out.length - 1; i++) {
+    const a = out[i]
+    let j = i + 1
+    while (j < out.length && out[j].t === 'text' && !out[j].href && !out[j].text.trim()) j++
+    const b = out[j]
+    if (a.t === 'text' && b?.t === 'text' && a.href && b.href && a.href === b.href && a.text.trim().toLowerCase() === b.text.trim().toLowerCase()) {
+      out.splice(i + 1, j - i)
+      i--
+    }
   }
   return out
 }
