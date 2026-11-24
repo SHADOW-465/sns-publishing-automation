@@ -48,6 +48,7 @@ export function PdfUaFlow() {
   const [notice, setNotice] = useState<string>()
   const rn = useReviewNotes()
   const [instruction, setInstruction] = useState<AppliedInstruction>()
+  const chosenClient = (fallback: string) => jobChoice()?.client?.trim() || fallback
 
   /** a failed job shows its error and returns undefined: the person can try again or go on anyway */
   const run = async <T,>(label: string, fn: () => Promise<T>): Promise<T | undefined> => {
@@ -82,9 +83,10 @@ export function PdfUaFlow() {
         setBusy(total ? `${name}: ${done} of ${total}` : name)
         setProgress(total ? { done, total } : undefined)
       })
-      const saved = remember<Record<string, UaRole>>('uaprofile', r.book.meta.publisher)
+      const clientName = chosenClient(r.book.meta.publisher)
+      const saved = remember<Record<string, UaRole>>('uaprofile', clientName)
       setStyles(r.styles.map((s) => (saved?.[s.key] ? { ...s, role: saved[s.key], reason: 'from saved publisher profile' } : s)))
-      setNotice(saved ? `Applied the saved settings for “${r.book.meta.publisher}”.` : undefined)
+      setNotice(saved ? `Applied the saved settings for “${clientName}”.` : undefined)
       setMeta(r.meta)
       setAlt(Object.fromEntries(r.figures.map((f) => [f.key, f.alt])))
       setDecorative({})
@@ -108,7 +110,8 @@ export function PdfUaFlow() {
       // the client's layers, then the Accessible PDF defaults, give the options (heading level, bookmarks, logos, links)
       const book = metaNow.isbn || metaNow.title
       const instructionNow = instruction ?? loadApplied(book)
-      const uaSpec = await openSpec({ client: jobChoice()?.client || a!.book.meta.publisher, series: '', book, kind: 'accessible-pdf', ...(instructionNow ? { instruction: instructionNow } : {}) })
+      const clientName = chosenClient(a!.book.meta.publisher)
+      const uaSpec = await openSpec({ client: clientName, series: '', book, kind: 'accessible-pdf', ...(instructionNow ? { instruction: instructionNow } : {}) })
       // the instruction's directives that have a setting here (caption_style); the rest are in REVIEW_NOTES as hints
       const captionStyle = instructionNow && knobsOf(instructionNow.compiled).captionStyle
       const options = { ...uaOptionsFrom(uaSpec.resolved.settings), ...(captionStyle ? { captionStyle } : {}) }
@@ -125,8 +128,8 @@ export function PdfUaFlow() {
       // VAL-001: the Matterhorn checks run again on the written file before any download
       const { checkUa } = await import('../engine/pdfua/check.ts')
       setBusy('Checking the PDF…')
-      setResult({ ...built, gate: collectPdfGate(await checkUa(built.pdf), built.review), client: jobChoice()?.client || a!.book.meta.publisher })
-      if (a!.book.meta.publisher) remember('uaprofile', a!.book.meta.publisher, Object.fromEntries(styles.map((s) => [s.key, s.role])))
+      setResult({ ...built, gate: collectPdfGate(await checkUa(built.pdf), built.review), client: clientName })
+      if (clientName) remember('uaprofile', clientName, Object.fromEntries(styles.map((s) => [s.key, s.role])))
     })
 
   const pickExtras = async (files: FileList | null) =>

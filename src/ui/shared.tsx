@@ -68,20 +68,7 @@ export function BookDetails({ meta, onChange, note, sources = {}, certifyBlocked
           </label>
         ))}
       </div>
-      <fieldset className="profiles">
-        <legend>Kind of e-book</legend>
-        {(
-          [
-            ['accessible', 'Accessible EPUB', 'Full EPUB accessibility: reading roles, printed page numbers and page list, accessibility details in the package. For libraries, schools and the European Accessibility Act.'],
-            ['standard', 'Standard EPUB', 'A clean, valid EPUB 3 for the stores: same text, styles, contents and notes, without the accessibility extras (roles, page markers, accessibility details).'],
-          ] as const
-        ).map(([id, title, what]) => (
-          <label key={id} className={`profile ${(meta.profile ?? settings().defaultProfile) === id ? 'on' : ''}`}>
-            <input type="radio" name="profile" checked={(meta.profile ?? settings().defaultProfile) === id} onChange={() => onChange({ ...meta, profile: id })} />
-            <span><strong>{title}</strong><small>{what}</small></span>
-          </label>
-        ))}
-      </fieldset>
+      <p className="badge info">Output: {(meta.profile ?? settings().defaultProfile) === 'standard' ? 'Standard e-book' : 'Accessible e-book'}</p>
     </section>
   )
 }

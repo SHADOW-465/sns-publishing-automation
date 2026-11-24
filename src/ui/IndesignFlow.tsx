@@ -66,6 +66,7 @@ export function IndesignFlow() {
   const [spec, setSpec] = useState<Spec>()
   const [decision, setDecision] = useState<Decision>()
   const rn = useReviewNotes()
+  const chosenClient = (fallback: string) => jobChoice()?.client?.trim() || fallback
 
   const thumbs = useObjectUrls(useMemo(() => [...(analysis?.ex.images ?? [])], [analysis]))
 
@@ -90,8 +91,9 @@ export function IndesignFlow() {
     run('Reading the InDesign export…', async () => {
       const files = unzip(exp!.data)
       let a = await analyzeSteps(files, {}, [], (label) => setBusy(label))
-      // the client's own style decisions (its layer's styleMap) apply before any guess
-      const sp0 = await openSpec({ client: a.meta.publisher, series: '', book: a.meta.title })
+      // the publisher picked on Step 1 drives the client rules; the name in the book is the fallback
+      const clientName = chosenClient(a.meta.publisher)
+      const sp0 = await openSpec({ client: clientName, series: '', book: a.meta.title })
       applySpec(sp0)
       try {
         a = await analyzeSteps(files, {}, [], (label) => setBusy(label))
@@ -99,18 +101,19 @@ export function IndesignFlow() {
         setSettings(houseSettings())
       }
       // style settings an older version kept in this browser move into the client's rules once (they have provenance there)
-      const saved = remember<Profile>('profile', a.meta.publisher)
+      const saved = remember<Profile>('profile', clientName)
       if (saved && Object.keys(saved).length) {
         const moved = await migrateProfile(sp0, saved, actorName())
-        remember('profile', a.meta.publisher, {})
+        remember('profile', clientName, {})
         applySpec(moved)
         try {
           a = await analyzeSteps(files, {}, [], (label) => setBusy(label))
         } finally {
           setSettings(houseSettings())
         }
-        setNotice(`Moved the style settings saved in this browser for “${a.meta.publisher}” into the client’s rules.`)
+        setNotice(`Moved the style settings saved in this browser for “${clientName}” into the client’s rules.`)
       } else setNotice(undefined)
+      if (jobChoice()?.client?.trim() && !a.meta.publisher.trim()) a.meta.publisher = clientName
       setAnalysis(a)
       setStyles(a.styles)
       const chosen = profileFor(jobChoice()?.output)
@@ -167,7 +170,7 @@ export function IndesignFlow() {
   const rebuild = (then?: number, over?: { images?: ImageChoice[]; spec?: Spec }) =>
     run('Building the preview. Large books can take a minute or two; the page is working…', async () => {
       // the rules the client set (or accepted) in the Spec step are the rules the build follows
-      let sp = over?.spec ?? spec ?? (await openSpec({ client: meta!.publisher, series: '', book: meta!.eisbn || meta!.title }))
+      let sp = over?.spec ?? spec ?? (await openSpec({ client: chosenClient(meta!.publisher), series: '', book: meta!.eisbn || meta!.title }))
       // the client's Book_Details file is a book-layer setting, read by the spec loader and recorded in the log
       if (bookDetails && sp.layers.find((l) => l.level === 'book')?.bookDetails?.source !== bookDetails.name) {
         const bd = readRequirements(bookDetails.name, bookDetails.data).bookDetails
@@ -209,9 +212,10 @@ export function IndesignFlow() {
   const rememberFor = async (key: string, scope: 'book' | 'client') => {
     const st = styles.find((x) => x.key === key)
     if (!st) return
-    const sp = spec ?? (await openSpec({ client: meta!.publisher, series: '', book: meta!.eisbn || meta!.title }))
+    const clientName = chosenClient(meta!.publisher)
+    const sp = spec ?? (await openSpec({ client: clientName, series: '', book: meta!.eisbn || meta!.title }))
     setSpec(await saveStyleRule(sp, scope, key, st.role, st.outClass, actorName()))
-    setNotice(`“${key}” is remembered for ${scope === 'client' ? `every ${meta!.publisher} book` : 'this book'}.`)
+    setNotice(`“${key}” is remembered for ${scope === 'client' ? `every ${clientName} book` : 'this book'}.`)
   }
   const setImage = (im: ImageChoice, patch: Partial<ImageChoice>) => (setImages(images.map((x) => (x === im ? { ...x, ...patch } : x))), setStale(true))
   const applyPictures = (pics: { file: string; alt: string; decorative: boolean; longDesc: string }[]) => {
@@ -228,7 +232,7 @@ export function IndesignFlow() {
   // a rule changed from the "Check these first" list: this book only, or every book of the publisher
   const onRule = (id: string, level: 'book' | 'client', v: string | number | boolean | string[]) =>
     run('Applying the rule…', async () => {
-      const sp = spec ?? (await openSpec({ client: meta!.publisher, series: '', book: meta!.eisbn || meta!.title }))
+      const sp = spec ?? (await openSpec({ client: chosenClient(meta!.publisher), series: '', book: meta!.eisbn || meta!.title }))
       const next = await setRule(sp, level, id, v, actorName() || 'reviewer')
       setSpec(next)
       setStale(true)
@@ -333,7 +337,7 @@ export function IndesignFlow() {
           notes.push({ step: 'Pictures', item: need.label, chosen: im.decorative ? 'The picture AI marked it decorative; accepted without a person reading it.' : `The picture AI wrote “${im.alt}”; accepted without a person reading it.`, how: 'ai', where: need.where })
         } else notes.push({ ...leftNote('Pictures', need), chosen: 'The picture AI gave no description. Left without one.' })
       }
-      let sp = spec ?? (await openSpec({ client: meta!.publisher, series: '', book: meta!.eisbn || meta!.title }))
+      let sp = spec ?? (await openSpec({ client: chosenClient(meta!.publisher), series: '', book: meta!.eisbn || meta!.title }))
       for (const p of outputErrors.filter((x) => x.ruleId)) {
         const v = defaultFor(outputKind, p.ruleId!).value
         if (v === undefined) continue
@@ -430,7 +434,7 @@ export function IndesignFlow() {
 
       {step === 2 && analysis && meta && (
         <SpecStep
-          ctx={{ client: meta.publisher, series: spec?.ctx.series ?? '', book: meta.eisbn || meta.title }}
+          ctx={{ client: chosenClient(meta.publisher), series: spec?.ctx.series ?? '', book: meta.eisbn || meta.title }}
           spec={spec}
           pictures={images.map((im) => ({ file: im.src.split('/').pop()!, alt: im.decorative ? '' : im.alt, decorative: im.decorative, longDesc: im.longDesc }))}
           onPictures={applyPictures}
@@ -585,7 +589,7 @@ export function IndesignFlow() {
           <AccessibilityBox result={a11y} />
           <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} />
           <div className="row">
-            <GatedDownload gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} busy={!!busy} ctx={{ client: meta.publisher, book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
+            <GatedDownload gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} busy={!!busy} ctx={{ client: chosenClient(meta.publisher), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
             <button onClick={() => rebuild()} disabled={!!busy}>Build and check again</button>
           </div>
           <ReviewSummary notes={withLeft(rn.notes, leftNow())} missing={missingDetails(meta)} build={{ file: epubFileName(meta), kind: 'EPUB' }} />

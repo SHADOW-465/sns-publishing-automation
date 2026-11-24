@@ -21,7 +21,8 @@ import { jobChoice, profileFor } from './job-choice.ts'
 import { settings, setSettings, houseSettings } from '../engine/settings.ts'
 import { ReviewBoard } from './ReviewBoard.tsx'
 import { GatedDownload } from './GatedDownload.tsx'
-import { openSpec, applyBookDetailsToSpec } from '../engine/spec/session.ts'
+import { openSpec, applyBookDetailsToSpec, applySpec, type Spec } from '../engine/spec/session.ts'
+import { specHash } from '../engine/spec/layers.ts'
 import { collectGate, uiStages, type ExportGate } from '../engine/check/exportgate.ts'
 import { outputViolations, defaultFor } from '../engine/output/standards.ts'
 import { structureNeeds, detailNeeds, targetId, keepStylePatch, type Need } from './needs.ts'
@@ -81,7 +82,9 @@ export function PdfFlow() {
   const [acked, setAcked] = useState<Set<string>>(new Set())
   /** settings the tool set to fit the kind of e-book chosen (Fix with AI); they apply to this book's builds only */
   const [fixedSettings, setFixedSettings] = useState<Record<string, unknown>>({})
+  const [spec, setSpec] = useState<Spec>()
   const rn = useReviewNotes()
+  const chosenClient = (fallback: string) => jobChoice()?.client?.trim() || fallback
   const scCache = useRef<{ key: string; words: string[] } | undefined>(undefined)
 
   /** a failed job shows its error and returns undefined: the person can try again or go on anyway */
@@ -117,12 +120,13 @@ export function PdfFlow() {
       if (docx) {
         const { readWordBook } = await import('../engine/wordepub/read.ts')
         const wb = readWordBook(docx.data)
-        const savedRules = remember<CopyrightRules>('copyright', wb.publisher)
+        const savedRules = remember<CopyrightRules>('copyright', chosenClient(wb.publisher))
         setWordBook(wb)
         setBook(undefined)
         setStyles([])
         setRules(savedRules ?? rulesFor(wb.language))
         const base = emptyMeta(wb)
+        if (jobChoice()?.client?.trim() && !wb.publisher.trim()) base.publisher = chosenClient(wb.publisher)
         const chosen = profileFor(jobChoice()?.output)
         setMeta(chosen ? { ...base, profile: chosen } : base)
         setNotice(wb.toc.length ? `Read ${wb.toc.length} contents entries. Chapters follow that list.` : 'No contents list in the manuscript: every Heading 1 starts a chapter.')
@@ -135,37 +139,39 @@ export function PdfFlow() {
         setBusy(`Reading page ${done} of ${total} (text, fonts and pictures)…`)
         setProgress({ done, total })
       }, { splitSpreads: true })
-      const saved = remember<PdfProfile>('pdfprofile', b.meta.publisher)
-      const savedRules = remember<CopyrightRules>('copyright', b.meta.publisher)
+      const clientName = chosenClient(b.meta.publisher)
+      const saved = remember<PdfProfile>('pdfprofile', clientName)
+      const savedRules = remember<CopyrightRules>('copyright', clientName)
       setWordBook(undefined)
       setStyles(b.styles.map((s) => (saved?.[s.key] ? { ...s, role: saved[s.key], unsure: false, reason: 'from saved publisher settings' } : s)))
       setRules(savedRules ?? rulesFor(b.meta.language))
-      setNotice(saved ? `Applied the settings saved for “${b.meta.publisher}”.` : undefined)
+      setNotice(saved ? `Applied the settings saved for “${clientName}”.` : undefined)
       setBook(b)
+      const nextMeta = { ...b.meta }
+      if (jobChoice()?.client?.trim() && !b.meta.publisher.trim()) nextMeta.publisher = clientName
       const chosen = profileFor(jobChoice()?.output)
-      setMeta(chosen ? { ...b.meta, profile: chosen } : b.meta)
+      setMeta(chosen ? { ...nextMeta, profile: chosen } : nextMeta)
       setStep(1)
     })
 
-  /** the client's Book_Details file, read by the spec loader onto the book's layer (recorded in the log); only it is taken from the spec here */
-  const bookDetailsSettings = async () => {
-    if (!bookDetails) return undefined
-    let sp = await openSpec({ client: meta!.publisher, series: '', book: meta!.eisbn || meta!.title })
-    if (sp.layers.find((l) => l.level === 'book')?.bookDetails?.source !== bookDetails.name) {
+  const outputKind = (meta?.profile ?? settings().defaultProfile) === 'standard' ? 'standard-epub' as const : 'accessible-epub' as const
+  /** the publisher picked on Step 1, then this book's Book_Details file, are the rules this build follows */
+  const rebuild = async (then?: number, over?: Over) => {
+    const metaNow = over?.meta ?? meta!
+    let sp = await openSpec({ client: chosenClient(metaNow.publisher), series: '', book: metaNow.eisbn || metaNow.title, kind: outputKind })
+    if (bookDetails && sp.layers.find((l) => l.level === 'book')?.bookDetails?.source !== bookDetails.name) {
       const bd = readRequirements(bookDetails.name, bookDetails.data).bookDetails
       if (!bd) throw new Error(`“${bookDetails.name}” is not a Book_Details file: it has no NAV-NCX sheet with a “Chapter Name” column.`)
       sp = await applyBookDetailsToSpec(sp, 'book', bd, 'reviewer')
     }
-    return { bookDetails: sp.resolved.settings.bookDetails, bookDetailsNav: sp.resolved.settings.bookDetailsNav }
-  }
-  const rebuild = async (then?: number, over?: Over) => {
-    const details = await bookDetailsSettings()
-    const extra = { ...details, ...fixedSettings, ...over?.fix }
-    if (Object.keys(extra).length) setSettings({ ...houseSettings(), ...extra })
+    setSpec(sp)
     try {
+      applySpec(sp)
+      const extra = { ...fixedSettings, ...over?.fix }
+      if (Object.keys(extra).length) setSettings({ ...settings(), ...extra })
       await rebuildBook(then, over)
     } finally {
-      if (Object.keys(extra).length) setSettings(houseSettings())
+      setSettings(houseSettings())
     }
   }
   const rebuildBook = async (then?: number, over?: Over) => {
@@ -238,8 +244,8 @@ export function PdfFlow() {
     // VAL-001: every guard and EPUBCheck, before any download
     setGate(collectGate({ report: rep, review: r.review, stages: uiStages(r.files, settings(), ecNow, a11yNow) }))
     setStale(false)
-    if (book) remember('pdfprofile', metaNow.publisher, Object.fromEntries(styles.map((s) => [s.key, s.role])))
-    remember('copyright', metaNow.publisher, rules)
+    if (book) remember('pdfprofile', chosenClient(metaNow.publisher), Object.fromEntries(styles.map((s) => [s.key, s.role])))
+    remember('copyright', chosenClient(metaNow.publisher), rules)
     if (then !== undefined) setStep(then)
   }
   const buildAnd = (then?: number, over?: Over) => run('Building the e-book…', () => rebuild(then, over))
@@ -272,7 +278,6 @@ export function PdfFlow() {
   // picture drafting uses the same switch as the online fix. A saved key does not turn it on.
   const visionOn = settings().cloudFix
   const errors = (report ? deliveryCounts(report, result?.review ?? []).errors : 0) + (ec?.errors.length ?? 0) + (a11y?.errors.length ?? 0)
-  const outputKind = (meta?.profile ?? settings().defaultProfile) === 'standard' ? 'standard-epub' as const : 'accessible-epub' as const
   const outputProblems = meta ? outputViolations(outputKind, { ...settings(), ...fixedSettings }) : []
   const outputErrors = outputProblems.filter((p) => p.level === 'error')
   const fileOf = (path: string) => path.replace('images/', '')
@@ -602,7 +607,7 @@ export function PdfFlow() {
           <AccessibilityBox result={a11y} />
           <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} />
           <div className="row">
-            <GatedDownload gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} busy={!!busy} ctx={{ client: meta.publisher, book: meta.eisbn || meta.title }} />
+            <GatedDownload gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} busy={!!busy} ctx={{ client: chosenClient(meta.publisher), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
           </div>
           <ReviewSummary notes={withLeft(rn.notes, leftNow())} missing={missingDetails(meta)} build={{ file: epubFileName(meta), kind: 'EPUB' }} />
           <Help title="What happens after download?">
