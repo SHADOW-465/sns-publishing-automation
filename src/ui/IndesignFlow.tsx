@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { type Picked } from './FileDrop.tsx'
 import { BookDetails, download, remember, useObjectUrls } from './shared.tsx'
-import { StepNav, Help, Status, Outline, runEpubcheck, runAccessibility, type A11yResult, ComparePrint, flaggedPages } from './wizard.tsx'
+import { StepNav, Help, Status, Outline, runEpubcheck, runAccessibility, type A11yResult } from './wizard.tsx'
 import { SimpleSteps } from './SimpleSteps.tsx'
 import type { ValidatorResult } from '../engine/check/gate.ts'
 import { unzip, text } from '../engine/zip.ts'
@@ -552,7 +552,7 @@ export function IndesignFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onB
         <section className="card">
           <h2>2. Check and fix</h2>
           {result && report ? (
-            <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={liveSections} ignoredIds={ignoredIds} onFixAction={onFixAction} />
+            <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={liveSections} printPdf={pdf?.data} printPages={printPages} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} onFixAction={onFixAction} />
           ) : (
             <p className="muted">{busy ? 'Reading the book and building the first check…' : 'Add a book on step 1. The check will show up here.'}</p>
           )}
@@ -751,7 +751,7 @@ export function IndesignFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onB
               Settings changed since this check. <button onClick={() => rebuild()}>Build and check again</button>
             </p>
           )}
-          <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={liveSections} ignoredIds={ignoredIds} onFixAction={onFixAction} />
+          <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={liveSections} printPdf={pdf?.data} printPages={printPages} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} onFixAction={onFixAction} />
           <div className="row">
             <GatedDownload gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} busy={!!busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} ctx={{ client: chosenClient(meta.publisher), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
             <button onClick={() => rebuild()} disabled={!!busy}>Build and check again</button>
@@ -761,15 +761,6 @@ export function IndesignFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onB
             The built-in check covers the common problems. For delivery, run EPUBCheck (file validity) and Ace by DAISY (accessibility) once more — the stores run the same
             validator — and look through the book in a reader such as Apple Books or Thorium.
           </Help>
-          {pdf && printPages ? (
-            <details className="panel" open>
-              <summary>Compare with the print book</summary>
-              <p className="muted small">The printed page next to the same page of the e-book. Pages the check flagged come first.</p>
-              <ComparePrint files={result.files} pages={printPages} pdf={pdf.data} flagged={flaggedPages(report)} />
-            </details>
-          ) : (
-            <p className="muted small">Add the print PDF in step 1 to compare every page with the print book.</p>
-          )}
           <details className="panel" open>
             <summary>Preview</summary>
             <Outline sections={result.sections} files={result.files} />

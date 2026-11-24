@@ -20,6 +20,10 @@ export interface QcItem {
   anchor?: string
   /** printed page the spot is on */
   page?: string
+  /** exact text to mark on the book page */
+  snippet?: string
+  /** picture src to mark on the book page */
+  imgSrc?: string
   source: string
 }
 
@@ -108,10 +112,10 @@ function formatting(d: Doc, html: string, add: Add) {
       add({ ...base, kind: 'Styled runs with no letters', msg: `A ${kind} run holds only ${plain ? `“${plain}”` : 'nothing'}: a stray style on a space or a mark.` })
       continue
     }
-    if (/\p{L}/u.test(before) && /^\p{L}/u.test(plain)) add({ ...base, kind: 'Styles that start inside a word', msg: `${kind[0].toUpperCase() + kind.slice(1)} starts inside a word: “${before}${snip(plain, 24)}”. Is the whole word meant to be ${kind}?` })
-    else if (/\p{L}/u.test(after) && /\p{L}$/u.test(plain)) add({ ...base, kind: 'Styles that stop inside a word', msg: `${kind[0].toUpperCase() + kind.slice(1)} stops inside a word: “${snip(plain, 24)}${after}”. Is the whole word meant to be ${kind}?` })
+    if (/\p{L}/u.test(before) && /^\p{L}/u.test(plain)) add({ ...base, kind: 'Styles that start inside a word', msg: `${kind[0].toUpperCase() + kind.slice(1)} starts inside a word: “${before}${snip(plain, 24)}”. Is the whole word meant to be ${kind}?`, snippet: plain })
+    else if (/\p{L}/u.test(after) && /\p{L}$/u.test(plain)) add({ ...base, kind: 'Styles that stop inside a word', msg: `${kind[0].toUpperCase() + kind.slice(1)} stops inside a word: “${snip(plain, 24)}${after}”. Is the whole word meant to be ${kind}?`, snippet: plain })
     const next = html.slice(end, end + 80).match(/^\s?<(em|i|strong|b)\b[^>]*>/)
-    if (next && next[1] === tag) add({ ...base, kind: 'Split runs', msg: `One ${kind} passage is split in two: “${snip(plain, 24)}” and the run after it.` })
+    if (next && next[1] === tag) add({ ...base, kind: 'Split runs', msg: `One ${kind} passage is split in two: “${snip(plain, 24)}” and the run after it.`, snippet: plain })
   }
 }
 
@@ -181,14 +185,14 @@ function hyphens(docs: Doc[], add: Add) {
       }
       // a line-end hyphen the build left in the middle of a paragraph: "recon- figura"
       const left = s.match(/\p{Ll}{2,}-\s+\p{Ll}{2,}/u)
-      if (left) add({ level: 'warn', heading: 'text', kind: 'Line-end hyphens left in the text', rule: 'TXT-010', msg: `A line-end hyphen is still in the text: “${left[0].replace(/\s+/g, ' ')}”.`, file: d.file, ...pageAt(d, at), source: 'Hyphen check' })
+      if (left) add({ level: 'warn', heading: 'text', kind: 'Line-end hyphens left in the text', rule: 'TXT-010', msg: `A line-end hyphen is still in the text: “${left[0].replace(/\s+/g, ' ')}”.`, file: d.file, ...pageAt(d, at), source: 'Hyphen check', snippet: left[0] })
     }
     if (soft) add({ level: 'warn', heading: 'text', kind: 'Soft hyphens', rule: 'TXT-010', msg: `${soft} soft hyphen${soft === 1 ? '' : 's'} (invisible, from InDesign) in this file. The rule says there are none.`, file: d.file, ...pageAt(d, firstSoft), source: 'Hyphen check' })
   }
   for (const [k, v] of hy) {
     const joined = k.replace('-', '')
     if (!words.has(joined)) continue // hyphen kept, and only ever written that way: fine
-    add({ level: 'warn', heading: 'text', kind: 'Hyphens: kept in one place, joined in another', rule: 'TXT-010', msg: `“${v.shown}” is hyphenated ${v.n} time${v.n === 1 ? '' : 's'} but also written “${joined}”. Which does the book use?`, file: v.d.file, ...pageAt(v.d, v.at), source: 'Hyphen check' })
+    add({ level: 'warn', heading: 'text', kind: 'Hyphens: kept in one place, joined in another', rule: 'TXT-010', msg: `“${v.shown}” is hyphenated ${v.n} time${v.n === 1 ? '' : 's'} but also written “${joined}”. Which does the book use?`, file: v.d.file, ...pageAt(v.d, v.at), source: 'Hyphen check', snippet: v.shown })
   }
 }
 

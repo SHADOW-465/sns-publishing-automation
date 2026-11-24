@@ -209,15 +209,19 @@ export function Outline({ sections, files, base = 'OEBPS/', onType, onTitle, tit
 export const flaggedPages = (r?: CheckReport) =>
   (r?.groups.find((g) => g.id === 'look')?.findings ?? []).filter((f) => f.level !== 'pass').map((f) => f.msg.match(/^Page (\S+):/)?.[1] ?? '').filter(Boolean)
 
-export function ComparePrint({ files, pages, pdf, flagged = [] }: { files: Files; pages: PrintPage[]; pdf: Uint8Array; flagged?: string[] }) {
+export function ComparePrint({ files, pages, pdf, flagged = [], page }: { files: Files; pages: PrintPage[]; pdf: Uint8Array; flagged?: string[]; page?: string }) {
   // printed pages that have a marker in the e-book, and the file holding each
   const where = useMemo(() => {
     const m = new Map<string, string>()
     for (const [p, d] of files) if (/\.xhtml$/.test(p) && !p.endsWith('nav.xhtml')) for (const x of text(d).matchAll(/id="page-([^"]+)"/g)) m.set(x[1], p.replace(/^OEBPS\//, ''))
     return m
   }, [files])
-  const list = pages.filter((p) => !p.blank && where.has(p.n))
-  const [n, setN] = useState(flagged[0] ?? list[0]?.n ?? '')
+  const list = useMemo(() => pages.filter((p) => !p.blank && where.has(p.n)), [pages, where])
+  const [n, setN] = useState(() => (page && list.some((p) => p.n === page) ? page : flagged[0] ?? list[0]?.n ?? ''))
+  // Jump to the problem's printed page when the selection changes. A hand-picked page stays until then.
+  useEffect(() => {
+    if (page && list.some((p) => p.n === page)) setN(page)
+  }, [page, list])
   const [img, setImg] = useState<string>()
   const doc = useRef<{ task: { promise: Promise<{ getPage: (i: number) => Promise<unknown> }>; destroy: () => void } }>(undefined)
   useEffect(() => () => doc.current?.task.destroy(), [])

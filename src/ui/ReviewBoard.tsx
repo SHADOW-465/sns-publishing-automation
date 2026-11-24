@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import type { Files } from '../engine/zip.ts'
+import type { PrintPage } from '../engine/pdf/pages.ts'
 import type { CheckReport } from '../engine/check/epub.ts'
 import type { ReviewItem } from '../engine/epub/package.ts'
 import type { ValidatorResult } from '../engine/check/gate.ts'
@@ -12,7 +13,8 @@ import type { FixAction } from './fix-actions.ts'
 import type { FixItem } from './fix-items.ts'
 import { jobChoice } from './job-choice.ts'
 import { plainLocation, plainMessage, splitTechCode } from './plain-words.ts'
-import { Preview } from './Preview.tsx'
+import { Preview, type PreviewHighlight } from './Preview.tsx'
+import { ComparePrint, flaggedPages } from './wizard.tsx'
 
 // Step 2: a traffic-light list of problems, red first. "Group by 7 check areas" keeps the old headings.
 // Clicking a problem opens its page. A fix button edits only when the route wires one.
@@ -25,7 +27,7 @@ export interface PdfQcProps {
   left?: DecisionNote[]
 }
 
-export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, left, pdf, sections, clientWritesAlt, ignoredIds, onFixAction }: {
+export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, left, pdf, sections, clientWritesAlt, ignoredIds, onFixAction, printPdf, printPages, onAddPrintPdf }: {
   files?: Files
   base?: string
   report?: CheckReport
@@ -41,6 +43,11 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
   ignoredIds?: Set<string>
   /** One-click fixes on each problem card. Omitted on a read-only check. */
   onFixAction?: (action: FixAction) => void
+  /** Print PDF bytes, so the preview can sit beside the printed page. */
+  printPdf?: Uint8Array
+  printPages?: PrintPage[]
+  /** Opens step 1 so the person can attach the print PDF. Never a dead button. */
+  onAddPrintPdf?: () => void
 }) {
   const headings = useMemo(
     () => (pdf ? buildPdfQc({ review: pdf.review, left: pdf.left ?? left }) : buildQc({ files: files!, base, report: report!, review, ec, a11y, left })),
@@ -49,6 +56,7 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
   const [showTech, setShowTech] = useState(false)
   const [grouped, setGrouped] = useState(false)
   const [at, setAt] = useState<QcItem>()
+  const [view, setView] = useState<'book' | 'print'>('book')
   const writesAlt = clientWritesAlt ?? jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt
   const pane = useRef<HTMLElement>(null)
   const open = headings.reduce((n, s) => n + s.items.length + s.notRun.length, 0)
@@ -66,7 +74,7 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
   }
   const pick = (item: FixItem) => {
     const hit = headings.flatMap((s) => s.items).find((i) => i.id === item.id)
-    show(hit ?? {
+    const base: QcItem = hit ?? {
       id: item.id,
       level: item.severity === 'red' ? 'error' : 'warn',
       heading: item.headingKey,
@@ -77,8 +85,27 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
       page: item.preview?.page,
       rule: item.tech?.rule,
       source: item.tech?.source ?? '',
+    }
+    show({
+      ...base,
+      file: base.file ?? item.preview?.file,
+      anchor: base.anchor ?? item.preview?.anchor,
+      page: base.page ?? item.preview?.page,
+      snippet: base.snippet ?? item.preview?.snippet,
+      imgSrc: base.imgSrc ?? item.preview?.imgSrc,
     })
   }
+  const defaultFile = useMemo(() => {
+    for (const s of headings) for (const i of s.items) if (i.file) return i.file
+    return sections?.find((s) => s.file)?.file
+  }, [headings, sections])
+  const file = at?.file ?? defaultFile
+  const highlight = useMemo((): PreviewHighlight | undefined => {
+    if (!at?.file) return undefined
+    const tone = at.level === 'error' ? 'red' : 'amber'
+    if (!at.snippet && !at.imgSrc && !at.anchor) return undefined
+    return { text: at.snippet, imgSrc: at.imgSrc, anchor: at.anchor, tone }
+  }, [at])
   const doneBlock = done.length > 0 && (
     <details className="group">
       <summary>
@@ -147,10 +174,27 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
         <div className="qc-grid">
           <div className="qc-sections">{list}</div>
           <aside className="qc-pane" ref={pane} aria-label="Preview of the spot">
-            <p className="small" role="status">
-              {at?.file ? <>Showing {plainLocation(at.file, at.page, sections)}{showTech && <> <code>{at.file}</code></>}</> : <span className="muted">Click a problem to see its page.</span>}
-            </p>
-            {at?.file && files && <Preview files={files} base={base} file={at.file} anchor={at.anchor} />}
+            <div className="pane-toggle" role="group" aria-label="How to look at this page">
+              <button type="button" className={view === 'book' ? 'on' : ''} aria-pressed={view === 'book'} onClick={() => setView('book')}>Book page</button>
+              <button type="button" className={view === 'print' ? 'on' : ''} aria-pressed={view === 'print'} onClick={() => setView('print')}>Compare with print</button>
+            </div>
+            {view === 'print' ? (
+              printPdf && printPages && files ? (
+                <ComparePrint files={files} pages={printPages} pdf={printPdf} flagged={report ? flaggedPages(report) : []} page={at?.page} />
+              ) : (
+                <div className="pane-empty">
+                  <p>Add the print PDF in Step 1 to compare pages side by side.</p>
+                  <button type="button" onClick={() => onAddPrintPdf?.()}>Add the print PDF</button>
+                </div>
+              )
+            ) : (
+              <>
+                <p className="small" role="status">
+                  {at?.file ? <>Showing {plainLocation(at.file, at.page, sections)}{showTech && <> <code>{at.file}</code></>}</> : file ? <>Book page. Click a problem to mark it.</> : <span className="muted">Click a problem to see its page.</span>}
+                </p>
+                {files && file && <Preview files={files} base={base} file={file} anchor={at?.anchor} highlight={highlight} />}
+              </>
+            )}
           </aside>
         </div>
       )}

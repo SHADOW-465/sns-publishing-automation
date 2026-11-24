@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { type Picked } from './FileDrop.tsx'
 import { BookDetails, remember, useObjectUrls } from './shared.tsx'
 import { plainError } from './plain-words.ts'
-import { StepNav, Help, Status, Outline, runEpubcheck, runAccessibility, type A11yResult, ComparePrint, flaggedPages } from './wizard.tsx'
+import { StepNav, Help, Status, Outline, runEpubcheck, runAccessibility, type A11yResult } from './wizard.tsx'
 import { SimpleSteps } from './SimpleSteps.tsx'
 import { PublisherRules, SpecStep } from './SpecStep.tsx'
 import type { ValidatorResult } from '../engine/check/gate.ts'
@@ -605,7 +605,7 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
         <section className="card">
           <h2>2. Check and fix</h2>
           {result && report ? (
-            <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={sectionsNow} ignoredIds={ignoredIds} onFixAction={onFixAction} />
+            <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={sectionsNow} printPdf={pdf?.data} printPages={layout} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} onFixAction={onFixAction} />
           ) : (
             <p className="muted">{busy ? 'Reading the book and building the first check…' : 'Add a book on step 1. The check will show up here.'}</p>
           )}
@@ -804,7 +804,7 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
               Settings changed since this check. <button onClick={() => buildAnd()}>Build and check again</button>
             </p>
           )}
-          <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={sectionsNow} ignoredIds={ignoredIds} onFixAction={onFixAction} />
+          <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={sectionsNow} printPdf={pdf?.data} printPages={layout} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} onFixAction={onFixAction} />
           <div className="row">
             <GatedDownload gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} busy={!!busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} ctx={{ client: chosenClient(meta.publisher), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
           </div>
@@ -813,13 +813,6 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
             Run EPUBCheck (file validity) and Ace by DAISY (accessibility) as the final check before delivery, and look through the book in a reader such as Apple Books
             or Thorium.
           </Help>
-          {layout && pdf && (
-            <>
-              <h3>Compare with the print book</h3>
-              <p className="muted small">The printed page next to the same page of the e-book. Pages the check flagged come first.</p>
-              <ComparePrint files={result.files} pages={layout} pdf={pdf.data} flagged={flaggedPages(report)} />
-            </>
-          )}
           <h3>Preview</h3>
           <Outline sections={result.sections} files={result.files} />
         </section>
