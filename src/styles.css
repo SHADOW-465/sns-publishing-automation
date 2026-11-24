@@ -449,6 +449,42 @@ table.req select { max-width: 240px; }
 .tech-meta { font: 11.5px/1.4 var(--mono); color: var(--ink-3); background: var(--sunk); border-radius: 999px; padding: 1px 7px; letter-spacing: 0.01em; }
 .qc-pane { min-width: 0; }
 .qc-pane .preview { height: 70vh; }
+
+/* ---- step 1: add a book --------------------------------------------------------------------- */
+.add-book { display: grid; gap: 18px; }
+.add-book h2 { margin: 0; font-size: 1.6rem; }
+.smart-drop { display: grid; gap: 10px; }
+.smart-drop-zone { position: relative; display: grid; justify-items: center; text-align: center; gap: 6px; padding: 28px 20px 22px; border: 1.5px dashed var(--rule-2); border-radius: 16px; background: var(--sheet); transition: border-color 160ms var(--ease), background 160ms var(--ease); }
+.smart-drop-zone.over { border-color: var(--accent); background: var(--accent-soft); }
+.smart-drop-zone.has { border-style: solid; border-color: color-mix(in srgb, var(--ok) 55%, transparent); background: var(--ok-soft); }
+.smart-drop-zone.has .drop-ic { color: var(--ok); }
+.smart-drop-zone p { margin: 0; max-width: 54ch; color: var(--ink-2); }
+.smart-drop-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 8px; }
+.smart-drop .reject-note { margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--sunk); color: var(--ink-2); }
+.file-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.file-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 10px; background: var(--sheet); }
+.file-list .tick { display: inline-flex; color: var(--ok); }
+.file-list .file-name { flex: 1 1 180px; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.file-list .file-size { color: var(--ink-3); font-weight: 400; }
+.file-list select { max-width: 200px; }
+.output-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.output-card { width: 100%; min-height: 148px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; text-align: left; padding: 16px; border-radius: 14px; background: var(--sheet); border: 1px solid var(--rule); box-shadow: var(--shadow); }
+.output-card .output-ic { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; background: var(--sunk); color: var(--accent); }
+.output-card strong { font: 600 18px/1.25 var(--serif); color: var(--ink); }
+.output-card > span:last-child { color: var(--ink-2); font-size: 13.5px; font-weight: 400; }
+.output-card.on { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent); }
+.output-card.on .output-ic { background: var(--sheet); }
+.check-mini-card { width: 100%; display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 12px 14px; text-align: left; border-radius: 12px; border: 1px dashed var(--rule-2); background: var(--paper); }
+.check-mini-card .check-copy { display: grid; }
+.check-mini-card strong { font-size: 14.5px; }
+.check-mini-card .check-copy span { color: var(--ink-2); font-weight: 400; font-size: 13px; }
+.check-mini-card.on { border-style: solid; border-color: var(--accent); background: var(--accent-soft); }
+.alt-switch { display: flex; gap: 10px; align-items: flex-start; max-width: 62ch; font-weight: 500; }
+.alt-switch input { margin-top: 3px; }
+.add-book .start { display: grid; gap: 10px; justify-items: start; }
+@media (max-width: 860px) {
+  .output-cards { grid-template-columns: 1fr; }
+}
 @media (min-width: 1100px) {
   .qc-grid { grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); }
   .qc-pane { position: sticky; top: 12px; }
