@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { UserButton } from '@clerk/react'
 import { AdminOnly } from './auth/AdminOnly.tsx'
 import { InvitesFlow } from './ui/InvitesFlow.tsx'
@@ -12,7 +12,17 @@ import { setJobChoice } from './ui/job-choice.ts'
 import { settings } from './engine/settings.ts'
 import { AddBookStep } from './ui/AddBookStep.tsx'
 import { SimpleSteps } from './ui/SimpleSteps.tsx'
+import { ConfirmDialog } from './ui/ConfirmDialog.ts'
+import { clearSession, loadSession, type LoadedSession } from './ui/autosave.ts'
 import type { FlowLaunch } from './ui/smart-drop.ts'
+
+const STEP_WORD = ['Add book', 'Check & fix', 'Download'] as const
+
+function savedWhen(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+}
 
 loadSettings() // house settings saved in this browser apply from the first build
 
@@ -32,13 +42,29 @@ export function App() {
   const [tab, setTab] = useState<Tab>('home')
   const [bookTab, setBookTab] = useState<Tab>('home')
   const [launch, setLaunch] = useState<FlowLaunch>()
+  const [offer, setOffer] = useState<LoadedSession | null>(null)
+  const [restore, setRestore] = useState<LoadedSession>()
+  const [askFresh, setAskFresh] = useState(false)
   const launchN = useRef(0)
+  const skipOffer = useRef(false)
   const [, setHouseRev] = useState(0)
+  useEffect(() => {
+    let live = true
+    void loadSession().then((found) => {
+      if (live && found && !skipOffer.current) setOffer(found)
+    })
+    return () => { live = false }
+  }, [])
   const privacy = settings().cloudFix
     ? 'Optional online helper is ON (see Settings): text or pictures are sent online only when you ask for a suggestion.'
     : 'Everything stays on this computer.'
   const onPick = (t: Tab) => setTab(t)
   const start: Parameters<typeof AddBookStep>[0]['onStart'] = (payload) => {
+    skipOffer.current = true
+    void clearSession()
+    setOffer(null)
+    setRestore(undefined)
+    setAskFresh(false)
     setJobChoice({ client: payload.client, output: payload.output, clientWritesAlt: payload.clientWritesAlt, items: payload.items })
     setLaunch({ id: ++launchN.current, items: payload.items, client: payload.client, output: payload.output, clientWritesAlt: payload.clientWritesAlt })
     setBookTab(payload.tab)
@@ -51,6 +77,17 @@ export function App() {
     </button>
   )
   const showHead = tab === 'check' || tab === 'settings' || tab === 'invites'
+  const resume = () => {
+    if (!offer) return
+    const s = offer.session
+    skipOffer.current = true
+    setJobChoice({ client: s.client, output: s.output, clientWritesAlt: s.clientWritesAlt })
+    setRestore(offer)
+    setBookTab(s.route)
+    setTab(s.route)
+    setOffer(null)
+    setAskFresh(false)
+  }
   return (
     <div className="shell">
       <aside className="side">
@@ -91,6 +128,15 @@ export function App() {
         {/* flows stay mounted so switching to Settings does not lose work */}
         <div hidden={tab !== 'home'}>
           <div className="home">
+            {offer && (
+              <div className="resume-banner" role="region" aria-label="Resume your last book">
+                <p><strong>Resume your last book.</strong> Continue where you left off: "{offer.session.title}" (Step {offer.session.step + 1}: {STEP_WORD[offer.session.step]} · saved {savedWhen(offer.session.savedAt)})</p>
+                <div className="resume-actions">
+                  <button type="button" className="primary" onClick={resume}>Resume work</button>
+                  <button type="button" className="ghost" onClick={() => setAskFresh(true)}>Start fresh</button>
+                </div>
+              </div>
+            )}
             <h1>Make a finished e-book or accessible PDF</h1>
             <p className="muted">Add your files, fix anything flagged, and download.</p>
             <SimpleSteps at={0} canCheck={false} canDownload={false} onGo={() => undefined} />
@@ -99,13 +145,13 @@ export function App() {
           </div>
         </div>
         <div hidden={tab !== 'indd'}>
-          <IndesignFlow launch={tab === 'indd' ? launch : undefined} onBackToAdd={() => setTab('home')} />
+          <IndesignFlow launch={tab === 'indd' ? launch : undefined} restore={restore?.session.route === 'indd' ? restore : undefined} onBackToAdd={() => setTab('home')} />
         </div>
         <div hidden={tab !== 'word'}>
-          <PdfFlow launch={tab === 'word' ? launch : undefined} onBackToAdd={() => setTab('home')} />
+          <PdfFlow launch={tab === 'word' ? launch : undefined} restore={restore?.session.route === 'word' ? restore : undefined} onBackToAdd={() => setTab('home')} />
         </div>
         <div hidden={tab !== 'pdfua'}>
-          <PdfUaFlow launch={tab === 'pdfua' ? launch : undefined} onBackToAdd={() => setTab('home')} />
+          <PdfUaFlow launch={tab === 'pdfua' ? launch : undefined} restore={restore?.session.route === 'pdfua' ? restore : undefined} onBackToAdd={() => setTab('home')} />
         </div>
         <div hidden={tab !== 'check'}>
           <CheckFlow launch={tab === 'check' ? launch : undefined} onBackToAdd={() => setTab('home')} />
@@ -121,6 +167,21 @@ export function App() {
           </div>
         )}
       </main>
+      {askFresh && (
+        <ConfirmDialog
+          title="Start fresh?"
+          message="Are you sure? This discards your saved work in progress."
+          confirmLabel="Start fresh"
+          onConfirm={() => {
+            skipOffer.current = true
+            void clearSession()
+            setOffer(null)
+            setRestore(undefined)
+            setAskFresh(false)
+          }}
+          onCancel={() => setAskFresh(false)}
+        />
+      )}
     </div>
   )
 }

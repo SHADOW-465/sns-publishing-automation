@@ -5,7 +5,13 @@ import { useUndoShortcut } from './use-undo.ts'
 const LABELS = ['Add book', 'Check & fix', 'Download'] as const
 const BLOCKED = 'Add your book files and press Start checking first.'
 
-export function SimpleSteps({ at, canCheck, canDownload, onGo, right, undoCount = 0, undoLabel, onUndo }: {
+function savedClock(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+}
+
+export function SimpleSteps({ at, canCheck, canDownload, onGo, right, undoCount = 0, undoLabel, onUndo, savedAt, onSaveClose }: {
   at: 0 | 1 | 2
   canCheck: boolean
   canDownload: boolean
@@ -14,6 +20,8 @@ export function SimpleSteps({ at, canCheck, canDownload, onGo, right, undoCount 
   undoCount?: number
   undoLabel?: string
   onUndo?: () => void
+  savedAt?: string
+  onSaveClose?: () => void
 }) {
   const [hint, setHint] = useState('')
   const [undoNote, setUndoNote] = useState('')
@@ -33,6 +41,8 @@ export function SimpleSteps({ at, canCheck, canDownload, onGo, right, undoCount 
     onUndo?.()
   }, [undoCount, onUndo])
   useUndoShortcut(handleUndo, true)
+  const clock = savedAt ? savedClock(savedAt) : ''
+  const savedLabel = savedAt ? (clock ? `Saved ${clock}` : 'Saved') : ''
   const go = (step: 0 | 1 | 2) => {
     if ((step === 1 && !canCheck) || (step === 2 && !canDownload)) {
       setHint(BLOCKED)
@@ -59,7 +69,9 @@ export function SimpleSteps({ at, canCheck, canDownload, onGo, right, undoCount 
           })}
         </ol>
         <div className="simple-steps-right">
+          {savedLabel ? <span className="save-indicator">{savedLabel}</span> : null}
           <button type="button" className="ghost undo-btn" onClick={handleUndo} title={undoLabel ? `Undo: ${undoLabel}` : 'Undo last change'}><Icon name="undo" size={16} /> Undo{undoCount ? ` (${undoCount})` : ''}</button>
+          {onSaveClose ? <button type="button" className="ghost save-close" onClick={onSaveClose}>Save & close</button> : null}
           {right}
         </div>
       </div>

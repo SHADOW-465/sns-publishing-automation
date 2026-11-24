@@ -21,7 +21,8 @@ import { draftPictureAlts, mimeOf, visionConfig } from '../engine/epub/alt-ai.ts
 import { readRequirements } from '../engine/spec/requirements.ts'
 import type { WordBook } from '../engine/wordepub/read.ts'
 import { jobChoice, profileFor } from './job-choice.ts'
-import { launchFile, type FlowLaunch } from './smart-drop.ts'
+import { launchFile, type FileRole, type FlowLaunch } from './smart-drop.ts'
+import { AUTOSAVE_MS, beginBook, bookGeneration, clearSession, collectInputs, filesForRole, isPlain, saveNote, saveSession, stringList, type SavedSession } from './autosave.ts'
 import { settings, setSettings, houseSettings } from '../engine/settings.ts'
 import { ReviewBoard } from './ReviewBoard.tsx'
 import { applyHtmlFix, bookMetaPatch, headingRoleFor, matchStyleKey, repackEpub, samePicture, sectionIndexFor, stampSectionTypes, type FixAction } from './fix-actions.ts'
@@ -85,11 +86,18 @@ type PdfEdit = {
   gate?: ExportGate
 }
 
-export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackToAdd?: () => void }) {
+export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch; onBackToAdd?: () => void; restore?: { session: SavedSession; files: Map<string, Uint8Array> } }) {
   const [step, setStep] = useState<0 | 1 | 2>(1)
   const [rulesOpen, setRulesOpen] = useState(false)
   const pending = useRef<PdfSnap | undefined>(undefined)
   const seenLaunch = useRef(0)
+  const seenRestore = useRef('')
+  const holdSave = useRef(false)
+  const bookGen = useRef(0)
+  const saveWarn = useRef(false)
+  const saveTimer = useRef(0)
+  const [savedAt, setSavedAt] = useState<string>()
+  const [saveTick, setSaveTick] = useState(0)
   const [pdf, setPdf] = useState<Picked>()
   const [docx, setDocx] = useState<Picked>()
   const [cover, setCover] = useState<Picked>()
@@ -619,9 +627,82 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
     const ok = await onAnalyse(src)
     if (ok) await buildAnd(1)
   }
+  const draft = useRef<() => { session: SavedSession; files: Map<string, Uint8Array> } | null>(() => null)
+  draft.current = () => {
+    if ((!docx && !pdf) || !bookGen.current || bookGen.current !== bookGeneration()) return null
+    const items: { name: string; role: FileRole; data: Uint8Array }[] = []
+    if (docx) items.push({ name: docx.name, role: 'word', data: docx.data })
+    if (pdf) items.push({ name: pdf.name, role: 'pdf', data: pdf.data })
+    if (cover) items.push({ name: cover.name, role: 'cover', data: cover.data })
+    if (bookDetails) items.push({ name: bookDetails.name, role: 'bookDetails', data: bookDetails.data })
+    const choice = jobChoice()
+    const bundle = collectInputs(items)
+    const anchor = docx ?? pdf
+    const session: SavedSession = {
+      version: 1,
+      savedAt: new Date().toISOString(),
+      route: 'word',
+      step,
+      title: meta?.title.trim() || anchor?.name || 'Untitled book',
+      client: choice?.client ?? meta?.publisher ?? '',
+      output: choice?.output ?? 'accessible-epub',
+      clientWritesAlt: choice?.clientWritesAlt ?? false,
+      fileMeta: bundle.fileMeta,
+      edits: {
+        meta, styles, alt, ai, navs, types, rules, fixedSettings, specPictures, acked: [...acked],
+        undo: undo.entries.map((e) => ({
+          label: e.label,
+          at: e.at,
+          state: { meta: e.state.meta, styles: e.state.styles, alt: e.state.alt, ai: e.state.ai, navs: e.state.navs, types: e.state.types, ignored: [...e.state.ignored] },
+        })),
+      },
+      ignoredIds: [...ignoredIds],
+      notes: rn.notes,
+    }
+    return { session, files: bundle.files }
+  }
+  const applySaved = (session: SavedSession) => {
+    const edits = session.edits
+    if (isPlain(edits.meta)) setMeta(edits.meta as unknown as BookMeta)
+    if (Array.isArray(edits.styles)) setStyles(edits.styles as PdfStyleInfo[])
+    if (isPlain(edits.alt)) setAlt(edits.alt as Record<string, string>)
+    if (isPlain(edits.ai)) setAi(edits.ai as Record<string, AiDraft>)
+    if (isPlain(edits.navs)) setNavs(edits.navs as Record<number, string>)
+    if (isPlain(edits.types)) setTypes(edits.types as Record<number, SectionType>)
+    if (isPlain(edits.rules)) setRules(edits.rules as unknown as CopyrightRules)
+    if (isPlain(edits.fixedSettings)) setFixedSettings(edits.fixedSettings)
+    if (Array.isArray(edits.specPictures)) setSpecPictures(edits.specPictures as SpecPicture[])
+    if (Array.isArray(edits.acked)) setAcked(new Set(stringList(edits.acked)))
+    setIgnoredIds(new Set(session.ignoredIds))
+    rn.clear()
+    rn.add(session.notes)
+    undo.clear()
+    if (Array.isArray(edits.undo)) {
+      for (const entry of edits.undo) {
+        if (!isPlain(entry) || typeof entry.label !== 'string' || !isPlain(entry.state)) continue
+        const state = entry.state as { meta?: BookMeta; styles?: PdfStyleInfo[]; alt?: Record<string, string>; ai?: Record<string, AiDraft>; navs?: Record<number, string>; types?: Record<number, SectionType>; ignored?: unknown }
+        undo.push(entry.label, {
+          meta: state.meta,
+          styles: state.styles ?? [],
+          alt: state.alt ?? {},
+          ai: state.ai ?? {},
+          navs: state.navs ?? {},
+          types: state.types ?? {},
+          ignored: new Set(stringList(state.ignored)),
+        })
+      }
+    }
+    setStep(session.step)
+    setStale(true)
+    setSavedAt(session.savedAt)
+  }
   useEffect(() => {
     if (!launch || seenLaunch.current === launch.id) return
     seenLaunch.current = launch.id
+    seenRestore.current = `launch:${launch.id}`
+    holdSave.current = false
+    bookGen.current = beginBook()
+    void clearSession()
     undo.clear()
     burst.current = undefined
     const docxNow = launchFile(launch.items, 'word')
@@ -648,10 +729,82 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
     setRulesOpen(false)
     if (docxNow || pdfNow) void kick.current({ pdf: pdfNow, docx: docxNow, cover: coverNow, bookDetails: detailsNow })
   }, [launch])
+  useEffect(() => {
+    if (!restore || restore.session.route !== 'word') return
+    const token = restore.session.savedAt
+    if (seenRestore.current === token) return
+    seenRestore.current = token
+    holdSave.current = true
+    bookGen.current = beginBook()
+    undo.clear()
+    burst.current = undefined
+    const docxNow = filesForRole(restore.session, restore.files, 'word')[0]
+    const pdfNow = filesForRole(restore.session, restore.files, 'pdf')[0]
+    const coverNow = filesForRole(restore.session, restore.files, 'cover')[0]
+    const detailsNow = filesForRole(restore.session, restore.files, 'bookDetails')[0]
+    const missing = restore.session.fileMeta.some((m) => !restore.files.has(m.id))
+    setDocx(docxNow)
+    setPdf(pdfNow)
+    setCover(coverNow)
+    setBookDetails(detailsNow)
+    setBook(undefined)
+    setWordBook(undefined)
+    setMeta(undefined)
+    setResult(undefined)
+    setReport(undefined)
+    setGate(undefined)
+    setEc(undefined)
+    setA11y(undefined)
+    setError(undefined)
+    setStale(true)
+    setIgnoredIds(new Set())
+    setStep(restore.session.step)
+    setRulesOpen(false)
+    setSavedAt(restore.session.savedAt)
+    const session = restore.session
+    void (async () => {
+      try {
+        if (docxNow || pdfNow) await kick.current({ pdf: pdfNow, docx: docxNow, cover: coverNow, bookDetails: detailsNow })
+      } catch {
+        setNotice('The book could not be read again. Your saved edits are still here.')
+      }
+      if (seenRestore.current !== token) return
+      applySaved(session)
+      setNotice(missing || (!docxNow && !pdfNow) ? 'The saved book file is not in this browser. Add it again. Your edits are still here.' : 'Restored your saved edits. The check will catch up when you go on.')
+      holdSave.current = false
+      setSaveTick((n) => n + 1)
+    })()
+  }, [restore])
+  useEffect(() => {
+    if (holdSave.current || (!docx && !pdf) || !bookGen.current || bookGen.current !== bookGeneration()) return
+    saveTimer.current = window.setTimeout(() => {
+      const built = draft.current()
+      if (!built) return
+      void saveSession(built.session, built.files).then((r) => {
+        const note = saveNote(r)
+        if (note) {
+          if (!saveWarn.current) { saveWarn.current = true; setNotice(note) }
+        } else saveWarn.current = false
+        if (r.ok) setSavedAt(built.session.savedAt)
+      })
+    }, AUTOSAVE_MS)
+    return () => window.clearTimeout(saveTimer.current)
+  }, [step, docx, pdf, cover, bookDetails, meta, styles, alt, ai, navs, types, rules, fixedSettings, specPictures, ignoredIds, acked, rn.notes, undo.entries, saveTick])
+  const onSaveClose = () => {
+    window.clearTimeout(saveTimer.current)
+    const built = draft.current()
+    if (!built) { onBackToAdd?.(); return }
+    void saveSession(built.session, built.files).then((r) => {
+      if (r.ok) setSavedAt(built.session.savedAt)
+      const note = saveNote(r)
+      if (note) setNotice(note)
+      onBackToAdd?.()
+    })
+  }
 
   return (
     <div className="flow">
-      <SimpleSteps at={step} canCheck={!!ready} canDownload={!!ready} onGo={onGo} undoCount={undo.count} undoLabel={undo.lastLabel} onUndo={onUndo} />
+      <SimpleSteps at={step} canCheck={!!ready} canDownload={!!ready} onGo={onGo} undoCount={undo.count} undoLabel={undo.lastLabel} onUndo={onUndo} savedAt={savedAt} onSaveClose={docx || pdf ? onSaveClose : undefined} />
       <Status busy={busy} error={error} notice={notice} progress={progress} />
 
       {step === 1 && (

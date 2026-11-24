@@ -200,6 +200,11 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .simple-steps li.on strong { color: var(--accent); }
 .simple-steps-right { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-left: 1px solid var(--rule); flex: none; }
 .undo-btn { white-space: nowrap; font-weight: 600; }
+.save-indicator { color: var(--ink-3); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.save-close { white-space: nowrap; font-weight: 600; }
+.resume-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; padding: 14px 16px; border: 1px solid var(--rule); border-left: 4px solid var(--accent); border-radius: 14px; background: var(--sheet); box-shadow: var(--shadow); }
+.resume-banner p { margin: 0; flex: 1 1 280px; line-height: 1.45; }
+.resume-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .undo-note { margin: 8px 2px 0; padding: 8px 12px; border-radius: 10px; background: var(--sunk); color: var(--ink-2); font-size: 13.5px; }
 .step-hint { margin: 8px 2px 0; padding: 8px 12px; border-radius: 10px; background: var(--warn-soft); color: var(--warn); font-size: 13.5px; }
 .stepnav-download { margin: 18px 0 8px; }
