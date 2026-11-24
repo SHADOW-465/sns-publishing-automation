@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Show, SignIn, SignUp, useAuth } from '@clerk/react'
+import { Show, SignIn, SignUp, useAuth, useUser } from '@clerk/react'
 import { App } from '../App.tsx'
 import { Icon } from '../ui/icons.tsx'
 import { setTokenGetter } from './token.ts'
+import { setSignedInUser } from './user.ts'
 
 // The offline Electron build loads dist/ over file://, where Clerk cannot run, so sign-in is skipped and the app opens as before.
 export function clerkSkipped(): boolean {
@@ -38,8 +39,13 @@ export function ClerkSession() {
 
 function SignedInApp() {
   const { getToken } = useAuth()
+  const { user } = useUser()
   setTokenGetter(() => getToken())
   useEffect(() => () => setTokenGetter(null), [])
+  useEffect(() => {
+    setSignedInUser(user?.fullName || user?.primaryEmailAddress?.emailAddress || null)
+    return () => setSignedInUser(null)
+  }, [user])
   return <App />
 }
 

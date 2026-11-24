@@ -163,22 +163,8 @@ function Home({ onPick }: { onPick: (t: Tab) => void }) {
   const cards = WORKFLOWS.filter((w) => (output === 'accessible-pdf' ? w.id === 'pdfua' : w.id === 'indd' || w.id === 'word'))
   return (
     <div className="home">
-      <section className="hero">
-        <h1>From the print book to an accessible e-book, checked before it leaves.</h1>
-        <p>
-          Blind and partially sighted readers use screen readers, which need real headings, a working contents list, the printed page numbers, picture descriptions and
-          the right language. The European Accessibility Act has required this for new e-books since June 2025, and stores check it. This tool does the clean-up that
-          used to be done by hand, marks what needs a person, and checks the result.
-        </p>
-        <ol className="how">
-          <li><strong>Pick the client.</strong> Their saved settings are used. Anything they have not set falls back to the standard for the output you pick.</li>
-          <li><strong>Pick the output.</strong> Standard EPUB, Accessible EPUB, or Accessible PDF. Each one has its own rules.</li>
-          <li><strong>Add the files</strong> the next screen asks for. The accepted types are named on each box.</li>
-          <li><strong>Read the settings in effect.</strong> Each value says whether it came from the client, the series, this book, or the standard.</li>
-          <li><strong>Fix anything the check blocks.</strong> Only a real break in the standard stops you. Warnings need a person, then you can go on.</li>
-          <li><strong>Read the result.</strong> It says what passed, what needs a person, and what to do next.</li>
-        </ol>
-      </section>
+      <h1>Make a finished e-book or accessible PDF</h1>
+      <p className="muted">Add your files, fix anything flagged, and download.</p>
       <section className="card">
         <h2>1. Client</h2>
         <p className="muted">Whose book is this? Their house style is applied. A new name is remembered on this computer.</p>
@@ -221,6 +207,7 @@ function Home({ onPick }: { onPick: (t: Tab) => void }) {
           </button>
         ))}
       </div>
+      <button type="button" onClick={() => onPick('check')}>Just check an e-book</button>
     </div>
   )
 }

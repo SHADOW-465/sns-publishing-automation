@@ -13,6 +13,7 @@ import { specWorkbook } from '../engine/spec/requirements.ts'
 import type { SpecPicture } from '../engine/epub/alt.ts'
 import { store, type Decision } from '../engine/spec/store.ts'
 import { specHash } from '../engine/spec/layers.ts'
+import { signedInName } from '../auth/user.ts'
 
 // The client's own step: he sets how his e-books are made — every rule, with an example of what it
 // produces — and accepts the spec (or continues without accepting). Either way the decision, the
@@ -21,11 +22,12 @@ import { specHash } from '../engine/spec/layers.ts'
 const NAME_KEY = 'automation:actor'
 export const actorName = () => {
   try {
-    return localStorage.getItem(NAME_KEY) ?? ''
+    return signedInName() || localStorage.getItem(NAME_KEY) || ''
   } catch {
-    return ''
+    return signedInName() || ''
   }
 }
+export const hasSignedInName = () => !!signedInName()
 
 export function SpecStep({ ctx, spec, onSpec, onDecided, onBack, pictures, onPictures, onNotes }: {
   ctx: SpecContext
