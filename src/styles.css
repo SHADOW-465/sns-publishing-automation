@@ -464,6 +464,36 @@ table.req select { max-width: 240px; }
 .qc-pane { min-width: 0; }
 .qc-pane .preview { height: 70vh; }
 
+/* Step 2: traffic light and one problem card per finding */
+.fix-list-wrap { display: grid; gap: 10px; }
+.traffic-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--rule); background: var(--sheet); }
+.traffic-bar strong { font: 600 20px/1.25 var(--serif); color: var(--ink); }
+.traffic-bar .lights { display: inline-flex; gap: 5px; padding: 4px 6px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.traffic-bar .lights i { width: 12px; height: 12px; border-radius: 50%; background: color-mix(in srgb, var(--ink) 18%, transparent); }
+.traffic-bar.red { border-color: color-mix(in srgb, var(--err) 45%, transparent); background: var(--err-soft); }
+.traffic-bar.red strong { color: var(--err); }
+.traffic-bar.red .lights i:nth-child(1) { background: var(--err); }
+.traffic-bar.amber { border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: var(--warn-soft); }
+.traffic-bar.amber strong { color: var(--warn); }
+.traffic-bar.amber .lights i:nth-child(2) { background: var(--warn); }
+.traffic-bar.green { border-color: color-mix(in srgb, var(--ok) 45%, transparent); background: var(--ok-soft); }
+.traffic-bar.green strong { color: var(--ok); }
+.traffic-bar.green .lights i:nth-child(3) { background: var(--ok); }
+.fix-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fix-note { margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--sunk); color: var(--ink-2); font-size: 13.5px; }
+.fix-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.fix-card { display: grid; gap: 6px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--rule); background: var(--sheet); border-left-width: 4px; }
+.fix-card.red { border-left-color: var(--err); }
+.fix-card.amber { border-left-color: var(--warn); }
+.fix-card.on { background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent); }
+button.fix-open { display: grid; gap: 3px; justify-items: start; width: 100%; text-align: left; border: 0; background: none; padding: 0; border-radius: 0; font-weight: 400; }
+button.fix-open:hover:not(:disabled) { background: none; border-color: transparent; }
+button.fix-open strong { font-size: 15px; color: var(--ink); }
+.fix-where { color: var(--ink-3); font-size: 12.5px; }
+.fix-detail { color: var(--ink-2); font-size: 14px; }
+.fix-tech { margin: 0; font: 11.5px/1.4 var(--mono); color: var(--ink-3); }
+.fix-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
 /* ---- step 1: add a book --------------------------------------------------------------------- */
 .add-book { display: grid; gap: 18px; }
 .add-book h2 { margin: 0; font-size: 1.6rem; }

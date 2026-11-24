@@ -5,12 +5,16 @@ import type { ReviewItem } from '../engine/epub/package.ts'
 import type { ValidatorResult } from '../engine/check/gate.ts'
 import type { DecisionNote } from '../engine/review/decisions.ts'
 import { buildQc, buildPdfQc, stateOf, type QcItem, type QcSection } from '../engine/review/qc.ts'
+import { settings } from '../engine/settings.ts'
 import { Icon } from './icons.tsx'
+import { FixList } from './FixList.tsx'
+import type { FixItem } from './fix-items.ts'
+import { jobChoice } from './job-choice.ts'
 import { plainLocation, plainMessage, splitTechCode } from './plain-words.ts'
 import { Preview } from './Preview.tsx'
 
-// The Review page: seven headings in the order a QC checker works through them. Each leads with Passed or the count that needs
-// action, and lists only those items. "Show in preview" opens the file at the item's page marker. Nothing here edits the book.
+// Step 2: a traffic-light list of problems, red first. "Group by 7 check areas" keeps the old headings.
+// Clicking a problem opens its page. Nothing here edits the book.
 
 const SHOWN = 25 // per sub-group; a book with 1,500 index links does not paint them all at once
 
@@ -20,7 +24,7 @@ export interface PdfQcProps {
   left?: DecisionNote[]
 }
 
-export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, left, pdf, sections }: {
+export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, left, pdf, sections, clientWritesAlt, ignoredIds }: {
   files?: Files
   base?: string
   report?: CheckReport
@@ -31,13 +35,18 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
   pdf?: PdfQcProps
   /** chapter names for plain spots such as "Chapter 1, page 12" */
   sections?: { file: string; nav?: string; type?: string }[]
+  /** when the client will write picture words, those alerts stay out of the list until Show anyway */
+  clientWritesAlt?: boolean
+  ignoredIds?: Set<string>
 }) {
   const headings = useMemo(
     () => (pdf ? buildPdfQc({ review: pdf.review, left: pdf.left ?? left }) : buildQc({ files: files!, base, report: report!, review, ec, a11y, left })),
     [files, base, report, review, ec, a11y, left, pdf],
   )
   const [showTech, setShowTech] = useState(false)
+  const [grouped, setGrouped] = useState(false)
   const [at, setAt] = useState<QcItem>()
+  const writesAlt = clientWritesAlt ?? jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt
   const pane = useRef<HTMLElement>(null)
   const open = headings.reduce((n, s) => n + s.items.length + s.notRun.length, 0)
   const errors = headings.reduce((n, s) => n + s.errors, 0)
@@ -51,6 +60,21 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
     setAt(i)
     const r = pane.current?.getBoundingClientRect()
     if (r && (r.top < 0 || r.top > window.innerHeight * 0.6)) pane.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  }
+  const pick = (item: FixItem) => {
+    const hit = headings.flatMap((s) => s.items).find((i) => i.id === item.id)
+    show(hit ?? {
+      id: item.id,
+      level: item.severity === 'red' ? 'error' : 'warn',
+      heading: item.headingKey,
+      kind: item.title,
+      msg: item.detail,
+      file: item.preview?.file,
+      anchor: item.preview?.anchor,
+      page: item.preview?.page,
+      rule: item.tech?.rule,
+      source: item.tech?.source ?? '',
+    })
   }
   const doneBlock = done.length > 0 && (
     <details className="group">
@@ -67,8 +91,8 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
       </ul>
     </details>
   )
-  return (
-    <div className="qc">
+  const areas = (
+    <>
       <div className={`verdict ${errors ? 'bad' : open ? 'meh' : 'good'}`} role="status">
         <strong>{errors ? `${errors} problem${errors > 1 ? 's' : ''} to fix before delivery` : open ? `Ready — ${open} thing${open > 1 ? 's' : ''} to look at` : 'Ready to deliver'}</strong>
         <button type="button" className="link" aria-expanded={showTech} onClick={() => setShowTech((v) => !v)}>{showTech ? 'Hide tech details' : 'Tech details'}</button>
@@ -98,20 +122,30 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
           })}
         </ol>
       </nav>
+      {headings.map((s) => <Heading key={s.key} s={s} at={at} onShow={show} showTech={showTech} sections={sections} />)}
+    </>
+  )
+  const list = (
+    <>
+      <div className="fix-filters">
+        <button type="button" className={`chip${grouped ? ' on' : ''}`} aria-pressed={grouped} onClick={() => setGrouped((v) => !v)}>Group by 7 check areas</button>
+      </div>
+      {grouped ? areas : (
+        <FixList sections={headings} bookSections={sections} clientWritesAlt={writesAlt} ignoredIds={ignoredIds} selectedId={at?.id} onSelect={pick} />
+      )}
+      {doneBlock}
+    </>
+  )
+  return (
+    <div className="qc">
       {pdf ? (
-        <div className="qc-sections">
-          {headings.map((s) => <Heading key={s.key} s={s} at={at} onShow={show} showTech={showTech} sections={sections} />)}
-          {doneBlock}
-        </div>
+        <div className="qc-sections">{list}</div>
       ) : (
         <div className="qc-grid">
-          <div className="qc-sections">
-            {headings.map((s) => <Heading key={s.key} s={s} at={at} onShow={show} showTech={showTech} sections={sections} />)}
-            {doneBlock}
-          </div>
+          <div className="qc-sections">{list}</div>
           <aside className="qc-pane" ref={pane} aria-label="Preview of the spot">
             <p className="small" role="status">
-              {at?.file ? <>Showing {plainLocation(at.file, at.page, sections)}{showTech && <> <code>{at.file}</code></>}</> : <span className="muted">Choose “Show in preview” on an item to see its spot in the book.</span>}
+              {at?.file ? <>Showing {plainLocation(at.file, at.page, sections)}{showTech && <> <code>{at.file}</code></>}</> : <span className="muted">Click a problem to see its page.</span>}
             </p>
             {at?.file && files && <Preview files={files} base={base} file={at.file} anchor={at.anchor} />}
           </aside>
