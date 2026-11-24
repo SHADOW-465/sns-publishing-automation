@@ -19,11 +19,15 @@ function RuleSelect({ rule, spec, onRule }: { rule: Rule; spec?: Spec; onRule: (
   return (
     <div className="row small">
       <label title={rule.help}>
-        <strong>{rule.id}</strong> {rule.title}{' '}
-        <select value={valueOf(spec, rule)} onChange={(e) => onRule(rule.id, scope, rule.type === 'bool' ? e.target.value === 'true' : e.target.value)} aria-label={`${rule.id} ${rule.title}`}>
+        {rule.title}{' '}
+        <select value={valueOf(spec, rule)} onChange={(e) => onRule(rule.id, scope, rule.type === 'bool' ? e.target.value === 'true' : e.target.value)} aria-label={rule.title}>
           {rule.choices.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
         </select>
       </label>
+      <details>
+        <summary className="small muted">Tech details</summary>
+        <code className="tech-meta">{rule.id}</code>
+      </details>
       <select value={scope} onChange={(e) => setScope(e.target.value as 'book' | 'client')} aria-label="Applies to">
         <option value="book">this book only</option>
         <option value="client" disabled={!spec?.layers.some((l) => l.level === 'client')}>every book of this publisher</option>

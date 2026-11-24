@@ -24,21 +24,31 @@ export interface RuleListProps {
   /** plain labels for a first visit: no rule ids */
   plain?: boolean
   names?: Record<string, string>
+  /** show rule codes. Off until the Tech details control is used. */
+  showTech?: boolean
 }
 
 const PLAIN_KIND = { locked: 'always on', advisory: 'for screen readers', free: 'your choice' } as const
 
-export function RuleList({ resolved, layer, onSet, onWaiver, groups = GROUPS, filter = '', only, plain, names }: RuleListProps) {
+export function RuleList({ resolved, layer, onSet, onWaiver, groups = GROUPS, filter = '', only, plain, names, showTech: showTechProp }: RuleListProps) {
+  const [techOn, setTechOn] = useState(showTechProp ?? false)
+  const showTech = techOn
   const q = filter.trim().toLowerCase()
   const hit = (r: Rule) => !q || `${r.id} ${names?.[r.id] ?? ''} ${r.title} ${r.help} ${r.keywords.join(' ')}`.toLowerCase().includes(q)
-  const row = (r: Rule) => <RuleRow key={r.id} r={r} resolved={resolved} layer={layer} onSet={onSet} onWaiver={onWaiver} plain={plain} title={names?.[r.id]} />
+  const row = (r: Rule) => <RuleRow key={r.id} r={r} resolved={resolved} layer={layer} onSet={onSet} onWaiver={onWaiver} plain={plain} title={names?.[r.id]} showTech={showTech} />
+  const toggle = (
+    <button type="button" className="link" aria-expanded={showTech} onClick={() => setTechOn((v) => !v)}>
+      {showTech ? 'Hide tech details' : 'Tech details'}
+    </button>
+  )
   if (only) {
     const rules = only.map((id) => RULES.find((r) => r.id === id)).filter((r): r is Rule => !!r && hit(r))
     if (!rules.length) return null
-    return <div className="rules">{rules.map(row)}</div>
+    return <div className="rules">{toggle}{rules.map(row)}</div>
   }
   return (
     <div className="rules">
+      {toggle}
       {groups.map((g) => {
         const rules = RULES.filter((r) => r.group === g && hit(r))
         if (!rules.length) return null
@@ -53,7 +63,7 @@ export function RuleList({ resolved, layer, onSet, onWaiver, groups = GROUPS, fi
   )
 }
 
-function RuleRow({ r, resolved, layer, onSet, onWaiver, plain, title }: { r: Rule; plain?: boolean; title?: string } & Omit<RuleListProps, 'groups' | 'filter' | 'only' | 'plain' | 'names'>) {
+function RuleRow({ r, resolved, layer, onSet, onWaiver, plain, title, showTech }: { r: Rule; plain?: boolean; title?: string; showTech?: boolean } & Omit<RuleListProps, 'groups' | 'filter' | 'only' | 'plain' | 'names' | 'showTech'>) {
   const value = r.key ? (resolved.settings[r.key as keyof HouseSettings] as RuleValue) : undefined
   const own = layer && Object.prototype.hasOwnProperty.call(layer.values, r.id) ? layer.values[r.id] : undefined
   const pending = resolved.pendingWaivers.find((p) => p.ruleId === r.id && (!layer || p.level === layer.level))
@@ -65,7 +75,7 @@ function RuleRow({ r, resolved, layer, onSet, onWaiver, plain, title }: { r: Rul
   return (
     <div className={`rule ${pending ? 'needs' : ''} ${own !== undefined ? 'own' : ''}`}>
       <div className="rule-head">
-        {!plain && <code className="rule-id">{r.id}</code>}
+        {showTech && <code className="rule-id">{r.id}</code>}
         <strong>{title || r.title}</strong>
         <span className={`kind ${r.kind}`}>{plain ? PLAIN_KIND[r.kind] : KIND_LABEL[r.kind]}</span>
       </div>

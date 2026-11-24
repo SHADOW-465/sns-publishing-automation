@@ -1,0 +1,123 @@
+// Tech details: rule codes and raw file paths stay off the screen until the person asks for them.
+// Node strips types in .ts files but not JSX, so the screens are loaded through Vite (no extra toolchain).
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { JSDOM } from 'jsdom'
+import { createServer, type ViteDevServer } from 'vite'
+import react from '@vitejs/plugin-react'
+import type { CheckReport } from '../src/engine/check/epub.ts'
+import type { Files } from '../src/engine/zip.ts'
+
+const dom = new JSDOM('<!doctype html><html><body></body></html>', { pretendToBeVisual: true })
+Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, Node: dom.window.Node, IS_REACT_ACT_ENVIRONMENT: true })
+const server: ViteDevServer = await createServer({ configFile: false, plugins: [react()], server: { middlewareMode: true }, appType: 'custom', optimizeDeps: { noDiscovery: true }, logLevel: 'error' })
+test.after(async () => { await server.close() })
+const { createElement: h, act } = await import('react')
+const { createRoot } = await import('react-dom/client')
+const { ReviewBoard } = await server.ssrLoadModule('/src/ui/ReviewBoard.tsx') as typeof import('../src/ui/ReviewBoard.tsx')
+
+function visibleText(root: ParentNode): string {
+  const parts: string[] = []
+  const walk = (node: Node) => {
+    if (node.nodeType === 3) {
+      parts.push(node.textContent ?? '')
+      return
+    }
+    if (node.nodeType !== 1) return
+    const el = node as Element
+    if (el.getAttribute('aria-hidden') === 'true' || el.hasAttribute('hidden')) return
+    if (el.tagName === 'DETAILS' && !el.hasAttribute('open')) {
+      const summary = [...el.children].find((c) => c.tagName === 'SUMMARY')
+      if (summary) walk(summary)
+      return
+    }
+    for (const child of el.childNodes) walk(child)
+  }
+  walk(root as unknown as Node)
+  return parts.join(' ')
+}
+
+async function render(el: unknown) {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  await act(async () => root.render(el as never))
+  return { host, root }
+}
+const click = async (el: Element) => act(async () => void (el as HTMLElement).click())
+
+const html = '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter</title></head><body><span id="page-12"></span><p>Hello.</p></body></html>'
+const files: Files = new Map([['OEBPS/chapter01.xhtml', new TextEncoder().encode(html)]])
+const report: CheckReport = {
+  groups: [{
+    id: 'content',
+    title: 'Content',
+    explain: 'Words of the book.',
+    findings: [
+      { level: 'warn', msg: 'NAV-008: Contents entry has a soft hyphen on page 12', where: 'chapter01.xhtml' },
+      { level: 'warn', msg: 'TXT-007: Picture is missing alt text on page 12', where: 'chapter01.xhtml' },
+    ],
+  }],
+  errors: 0,
+  warnings: 2,
+  stats: { documents: 1, words: 1, pages: 1, images: 0, notes: 0 },
+}
+
+test('ReviewBoard hides rule codes and file paths until Tech details', async () => {
+  const { host, root } = await render(h(ReviewBoard, { files, report }))
+  const seen = () => visibleText(host)
+  assert.equal(seen().includes('NAV-008'), false)
+  assert.equal(seen().includes('TXT-007'), false)
+  assert.equal(seen().includes('chapter01.xhtml'), false)
+  assert.ok(seen().includes('Chapter 1, page 12'), seen())
+  assert.ok(seen().includes('hidden dash'), seen())
+  assert.ok(seen().includes('picture words'), seen())
+  const tech = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Tech details')!
+  assert.equal(tech.getAttribute('aria-expanded'), 'false')
+  await click(tech)
+  const open = visibleText(host)
+  assert.ok(open.includes('NAV-008'), open)
+  assert.ok(open.includes('TXT-007'), open)
+  assert.ok(open.includes('chapter01.xhtml'), open)
+  assert.equal([...host.querySelectorAll('button')].some((b) => b.textContent === 'Hide tech details'), true)
+  await act(async () => root.unmount())
+  host.remove()
+})
+
+test('rule list and check-first keep rule codes behind Tech details', async () => {
+  const { resolve } = await import('../src/engine/spec/layers.ts')
+  const { RuleList } = await server.ssrLoadModule('/src/ui/SpecEditor.tsx') as typeof import('../src/ui/SpecEditor.tsx')
+  const { CheckFirst } = await server.ssrLoadModule('/src/ui/CheckFirst.tsx') as typeof import('../src/ui/CheckFirst.tsx')
+  const spec = await render(h(RuleList, { resolved: resolve([]), onSet: () => {}, only: ['DOC-01'], plain: true }))
+  assert.equal(spec.host.querySelector('.rule-id'), null)
+  assert.equal(visibleText(spec.host).includes('DOC-01'), false)
+  await click([...spec.host.querySelectorAll('button')].find((b) => b.textContent === 'Tech details')!)
+  assert.equal(spec.host.querySelector('.rule-id')?.textContent, 'DOC-01')
+  await act(async () => spec.root.unmount())
+  spec.host.remove()
+
+  const check = await render(h(CheckFirst, {
+    input: {
+      styles: [{ key: 'body', count: 2, samples: ['Hello'], role: 'p', outClass: 'p', unsure: true, reason: 'a guess' }],
+      sources: {},
+      meta: { title: 'A book', authors: 'Ada', publisher: 'Press', eisbn: '9780000000000' },
+      sections: [],
+      notes: [],
+    },
+    setStyle: () => {},
+    onType: () => {},
+    onMeta: () => {},
+    onRule: () => {},
+    standard: false,
+  }))
+  assert.equal(visibleText(check.host).includes('TXT-01'), false)
+  const house = [...check.host.querySelectorAll('summary')].find((s) => s.textContent === 'House rules for this part')!
+  ;(house.parentElement as HTMLDetailsElement).open = true
+  assert.equal(visibleText(check.host).includes('TXT-01'), false)
+  assert.ok(visibleText(check.host).includes('Paragraphs changed by hand in InDesign'))
+  const fold = [...check.host.querySelectorAll('summary')].find((s) => s.textContent === 'Tech details')!
+  ;(fold.parentElement as HTMLDetailsElement).open = true
+  assert.ok(visibleText(check.host).includes('TXT-01'))
+  await act(async () => check.root.unmount())
+  check.host.remove()
+})
