@@ -612,11 +612,9 @@ function UaResult({ result, left, notes, onFix, busy, summary }: { result: Built
     <section className="card">
       <h2>Check and download</h2>
       <ReviewBoard pdf={{ stats: result.stats, review: result.review, left }} />
+      <GatedDownload gate={result.gate} data={result.pdf} name={result.fileName} type="application/pdf" label={`Download ${result.fileName}`} notes={notes} onFix={onFix} busy={busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} ctx={{ client: result.client, book: result.fileName }} />
       {summary}
-      <div className="row">
-        <GatedDownload gate={result.gate} data={result.pdf} name={result.fileName} type="application/pdf" label={`Download ${result.fileName}`} notes={notes} onFix={onFix} busy={busy} ctx={{ client: result.client, book: result.fileName }} />
-        <span className="muted">Then run PAC (PDF Accessibility Checker) on it as the final check.</span>
-      </div>
+      <p className="muted small">Then run PAC (PDF Accessibility Checker) on it as the final check.</p>
     </section>
   )
 }

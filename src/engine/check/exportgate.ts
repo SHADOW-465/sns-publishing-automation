@@ -49,6 +49,15 @@ export interface GateOverride {
 /** The shortest reason that says anything. A single word is not a reason. */
 export const MIN_REASON = 12
 
+/** `book.epub` → `book_DRAFT.epub`. A name that already has `_DRAFT` before the extension is unchanged. */
+export function draftFileName(name: string): string {
+  const cut = name.lastIndexOf('.')
+  if (cut <= 0) return name.endsWith('_DRAFT') ? name : `${name}_DRAFT`
+  const stem = name.slice(0, cut)
+  if (stem.endsWith('_DRAFT')) return name
+  return `${stem}_DRAFT${name.slice(cut)}`
+}
+
 type Stage = Pick<GateStage, 'id' | 'title' | 'ran' | 'errors' | 'warnings'>
 
 const done = (kind: ExportGate['kind'], fixes: GateIssue[], checks: GateIssue[], ran: string[], skipped: string[]): ExportGate => ({ kind, fixes, checks, ran, skipped, blocked: fixes.length > 0, at: new Date().toISOString() })
@@ -155,10 +164,12 @@ const line = (i: GateIssue) => `- **${i.source}:** ${i.msg.replace(/\s+/g, ' ')}
 /** The one-page PASS / FAIL report that goes with the file (VAL-004), in plain Markdown. */
 export function gateReport(g: ExportGate, o: GateOverride | undefined, file: string): string {
   const verdict = !g.blocked ? 'PASS' : o ? 'FAIL, EXPORTED WITH AN OVERRIDE' : 'FAIL, EXPORT BLOCKED'
+  const draft = g.blocked || !!o
   return [
     `# Check report: ${file}`,
     '',
     `**Result: ${verdict}** · ${g.fixes.length} to fix · ${g.checks.length} to check · ${g.at}`,
+    ...(draft ? ['', '**Status: DRAFT COPY**'] : []),
     '',
     ...(o ? ['## Override', '', `Exported with ${o.fixes} problem${o.fixes === 1 ? '' : 's'} still open.`, `- Who: ${o.actor}`, `- When: ${o.at}`, `- Reason: ${o.reason}`, ''] : []),
     '## What ran',

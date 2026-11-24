@@ -367,7 +367,7 @@ export function EpubcheckBox({ result }: { result: ValidatorResult | null | unde
   if (!result.errors.length) return <p className="note small">EPUBCheck: no errors{result.warnings.length ? `, ${result.warnings.length} warning${result.warnings.length === 1 ? '' : 's'}` : ''}.</p>
   return (
     <div className="box err small" role="status">
-      <strong>EPUBCheck found {result.errors.length} error{result.errors.length === 1 ? '' : 's'}.</strong> The download stays off until this is fixed, unless the file is exported with a typed reason; stores may reject it.
+      <strong>EPUBCheck found {result.errors.length} error{result.errors.length === 1 ? '' : 's'}.</strong> Fix these before downloading a final copy, or download a draft copy with a note.
       <ul>{result.errors.slice(0, 8).map((e) => <li key={e}>{e}</li>)}</ul>
       {result.errors.length > 8 && <p className="muted">…and {result.errors.length - 8} more.</p>}
     </div>
@@ -392,7 +392,7 @@ export function AccessibilityBox({ result }: { result: A11yResult | null | undef
   if (!result.errors.length) return <p className="note small">{result.by}: no serious accessibility problems{result.warnings.length ? `, ${result.warnings.length} to look at` : ''}{result.by === 'axe-core' ? ' (the page checks inside Ace; the full Ace run is an optional extra install)' : ''}.</p>
   return (
     <div className="box err small" role="status">
-      <strong>{result.by} found {result.errors.length} serious accessibility problem{result.errors.length === 1 ? '' : 's'}.</strong> The download stays off until this is fixed, unless the file is exported with a typed reason.
+      <strong>{result.by} found {result.errors.length} serious accessibility problem{result.errors.length === 1 ? '' : 's'}.</strong> Fix these before downloading a final copy, or download a draft copy with a note.
       <ul>{result.errors.slice(0, 8).map((e) => <li key={e}>{e}</li>)}</ul>
       {result.errors.length > 8 && <p className="muted">…and {result.errors.length - 8} more.</p>}
     </div>
