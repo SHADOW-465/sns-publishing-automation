@@ -334,8 +334,8 @@ table.styles select { max-width: 290px; }
 .rule-group legend { font-weight: 600; padding: 0 6px; color: var(--ink-2); }
 .rule { display: grid; gap: 6px; padding: 12px 0; border-top: 1px solid var(--rule); }
 .rule-group .rule:first-of-type { border-top: 0; }
-.rule.own { box-shadow: inset 3px 0 0 var(--accent); padding-left: 10px; }
-.rule.needs { box-shadow: inset 3px 0 0 var(--warn); padding-left: 10px; }
+.rule.own { background: var(--accent-soft); border-radius: 8px; padding-left: 10px; padding-right: 10px; }
+.rule.needs { background: var(--warn-soft); border-radius: 8px; padding-left: 10px; padding-right: 10px; }
 .rule-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
 .rule-id { font-size: 12px; color: var(--accent); background: var(--accent-soft); padding: 1px 6px; border-radius: 4px; }
 .rule .muted.small { margin: 0; }
@@ -381,7 +381,7 @@ table.req select { max-width: 240px; }
 .needs-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; }
 .stepnav-msg { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .needs-backdrop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px; background: rgb(27 29 34 / 0.38); }
-.needs-dialog { width: min(560px, 100%); max-height: calc(100vh - 32px); overflow: auto; background: var(--sheet); color: var(--ink); border-radius: 14px; box-shadow: var(--shadow-lift); padding: 22px 24px; border-top: 4px solid var(--warn); }
+.needs-dialog { width: min(560px, 100%); max-height: calc(100vh - 32px); overflow: auto; background: var(--sheet); color: var(--ink); border-radius: 14px; box-shadow: var(--shadow-lift); padding: 22px 24px; }
 .needs-dialog h2 { margin: 0 0 6px; font-size: 1.25rem; }
 .needs-dialog h3 { margin: 14px 0 6px; font-size: 1rem; }
 .needs-group { border-top: 1px solid var(--rule); padding-top: 4px; margin-top: 12px; }
@@ -390,7 +390,7 @@ table.req select { max-width: 240px; }
 .needs-choices { display: grid; gap: 8px; margin-top: 16px; }
 .needs-choice { display: grid; gap: 2px; }
 .needs-choice button { justify-self: start; }
-.review-notes .findings li.warn { border-left: 3px solid var(--warn); }
+.review-notes .findings li.warn { background: var(--warn-soft); border-radius: 8px; padding: 6px 8px; }
 .needs-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: 18px; }
 .need-highlight { outline: 3px solid var(--warn); outline-offset: 4px; border-radius: 8px; transition: outline-color 0.4s; }
 .busy { position: sticky; top: 8px; z-index: 20; }
