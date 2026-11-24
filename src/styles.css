@@ -482,10 +482,10 @@ table.req select { max-width: 240px; }
 .fix-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .fix-note { margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--sunk); color: var(--ink-2); font-size: 13.5px; }
 .fix-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.fix-card { display: grid; gap: 6px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--rule); background: var(--sheet); border-left-width: 4px; }
-.fix-card.red { border-left-color: var(--err); }
-.fix-card.amber { border-left-color: var(--warn); }
-.fix-card.on { background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent); }
+.fix-card { display: grid; gap: 6px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--rule); background: var(--sheet); }
+.fix-card.red { border-color: color-mix(in srgb, var(--err) 40%, transparent); background: var(--err-soft); }
+.fix-card.amber { border-color: color-mix(in srgb, var(--warn) 40%, transparent); background: var(--warn-soft); }
+.fix-card.on { box-shadow: 0 0 0 2px var(--accent); }
 button.fix-open { display: grid; gap: 3px; justify-items: start; width: 100%; text-align: left; border: 0; background: none; padding: 0; border-radius: 0; font-weight: 400; }
 button.fix-open:hover:not(:disabled) { background: none; border-color: transparent; }
 button.fix-open strong { font-size: 15px; color: var(--ink); }
