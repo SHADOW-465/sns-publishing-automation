@@ -148,6 +148,10 @@ button:active:not(:disabled) { transform: translateY(1px); }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; box-shadow: 0 1px 2px rgb(35 64 122 / 0.25); }
 button.primary:hover:not(:disabled) { background: var(--accent-2); border-color: var(--accent-2); }
 button.ghost { border-color: transparent; background: none; color: var(--ink-2); }
+button.danger { background: var(--err-soft); border-color: var(--err); color: var(--err); font-weight: 600; }
+button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--err) 18%, var(--err-soft)); border-color: var(--err); }
+button.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); font-weight: 600; }
+button.warn:hover:not(:disabled) { background: color-mix(in srgb, var(--warn) 16%, var(--warn-soft)); border-color: var(--warn); }
 button.big { padding: 11px 20px; font-size: 15px; }
 button.link { border: 0; background: none; padding: 0; color: var(--ink-3); text-decoration: underline; text-underline-offset: 3px; font-size: 13px; }
 button.link:hover:not(:disabled) { color: var(--ink); background: none; }
@@ -392,6 +396,13 @@ table.req select { max-width: 240px; }
 .needs-choice button { justify-self: start; }
 .review-notes .findings li.warn { background: var(--warn-soft); border-radius: 8px; padding: 6px 8px; }
 .needs-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: 18px; }
+.confirm-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgb(27 29 34 / 0.38); }
+.confirm-dialog { width: min(440px, 100%); background: var(--sheet); color: var(--ink); border-radius: 14px; box-shadow: var(--shadow-lift); padding: 22px 24px; }
+.confirm-dialog.danger { background: color-mix(in srgb, var(--err-soft) 62%, var(--sheet)); border: 1px solid color-mix(in srgb, var(--err) 35%, transparent); }
+.confirm-dialog.warn { background: color-mix(in srgb, var(--warn-soft) 70%, var(--sheet)); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); }
+.confirm-dialog h2 { margin: 0 0 8px; font-size: 1.25rem; }
+.confirm-dialog p { margin: 0; }
+.confirm-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: 18px; }
 .need-highlight { outline: 3px solid var(--warn); outline-offset: 4px; border-radius: 8px; transition: outline-color 0.4s; }
 .busy { position: sticky; top: 8px; z-index: 20; }
 

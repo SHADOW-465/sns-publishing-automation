@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { authHeaders } from '../auth/token.ts'
+import { ConfirmDialog } from './ConfirmDialog.ts'
 
 type Role = 'member' | 'admin'
 type Invitation = { id: string; email: string; role: Role; createdAt?: number; expiresAt?: number | null }
@@ -27,6 +28,7 @@ export function InvitesFlow() {
   const [you, setYou] = useState('')
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [busy, setBusy] = useState(false)
+  const [pendingAction, setPendingAction] = useState<{ title: string; message: string; confirmLabel: string; run: () => void } | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -101,7 +103,7 @@ export function InvitesFlow() {
                     <td>{i.email}</td>
                     <td>{i.role}</td>
                     <td>{day(i.createdAt)}</td>
-                    <td><button disabled={busy} onClick={() => void run(`Revoked ${i.email}`, () => api(`/api/admin/invitations?id=${encodeURIComponent(i.id)}`, 'DELETE'))}>Revoke</button></td>
+                    <td><button disabled={busy} onClick={() => setPendingAction({ title: 'Are you sure?', message: `Revoke the invitation for ${i.email}? They will no longer be able to sign up with that link.`, confirmLabel: 'Yes, revoke', run: () => void run(`Revoked ${i.email}`, () => api(`/api/admin/invitations?id=${encodeURIComponent(i.id)}`, 'DELETE')) })}>Revoke</button></td>
                   </tr>
                 ))}
               </tbody>
@@ -126,7 +128,14 @@ export function InvitesFlow() {
                     <td>{u.email}{self ? ' (you)' : ''}</td>
                     <td>{u.role}</td>
                     <td>
-                      <button disabled={busy || (self && next === 'member')} title={self && next === 'member' ? 'You cannot demote yourself' : undefined} onClick={() => void run(`${u.email} is now ${next}`, () => api('/api/admin/users', 'PATCH', { id: u.id, role: next }))}>
+                      <button disabled={busy || (self && next === 'member')} title={self && next === 'member' ? 'You cannot demote yourself' : undefined} onClick={() => {
+                        const go = () => void run(`${u.email} is now ${next}`, () => api('/api/admin/users', 'PATCH', { id: u.id, role: next }))
+                        if (next === 'member') {
+                          setPendingAction({ title: 'Are you sure?', message: `Remove admin rights from ${u.email}? They will become a member.`, confirmLabel: 'Yes, make member', run: go })
+                          return
+                        }
+                        go()
+                      }}>
                         {next === 'admin' ? 'Make admin' : 'Make member'}
                       </button>
                     </td>
@@ -137,6 +146,21 @@ export function InvitesFlow() {
           </table>
         </div>
       </section>
+      {pendingAction && (
+        <ConfirmDialog
+          title={pendingAction.title}
+          message={pendingAction.message}
+          confirmLabel={pendingAction.confirmLabel}
+          cancelLabel="Cancel"
+          tone="danger"
+          onCancel={() => setPendingAction(null)}
+          onConfirm={() => {
+            const go = pendingAction.run
+            setPendingAction(null)
+            go()
+          }}
+        />
+      )}
     </div>
   )
 }

@@ -13,6 +13,7 @@ import { GROQ_VISION_BASE, GROQ_VISION_MODEL, OPENROUTER_BASE, visionConfig, sav
 import { RuleList } from './SpecEditor.tsx'
 import { download } from './shared.tsx'
 import { Help } from './wizard.tsx'
+import { ConfirmDialog } from './ConfirmDialog.ts'
 
 // House settings: the defaults under every client's spec. The rules come from the registry
 // (src/engine/spec/rules.ts), so this screen, the Spec step and the Excel workbook always agree.
@@ -47,6 +48,7 @@ export function SettingsFlow() {
   const [vision, setVision] = useState<VisionConfig>(visionConfig())
   const [clients, setClients] = useState<Layer[]>([])
   const [log, setLog] = useState<Decision[]>([])
+  const [confirmReset, setConfirmReset] = useState(false)
   useEffect(() => {
     store().listLayers().then((ls) => setClients(ls.filter((l) => l.level !== 'house')))
     store().listDecisions().then(setLog)
@@ -103,7 +105,7 @@ export function SettingsFlow() {
             Load from a file
             <input type="file" accept=".json" hidden onChange={(e) => loadFile(e.target.files?.[0])} />
           </label>
-          <button onClick={() => update(DEFAULT_SETTINGS)}>Reset to defaults</button>
+          <button onClick={() => setConfirmReset(true)}>Reset to defaults</button>
           {saved && <span className="note small">{saved}</span>}
         </div>
       </section>
@@ -302,6 +304,17 @@ export function SettingsFlow() {
           </details>
         )}
       </section>
+      {confirmReset && (
+        <ConfirmDialog
+          title="Are you sure?"
+          message="This resets every house setting back to the factory defaults. You cannot undo this reset."
+          confirmLabel="Yes, reset to defaults"
+          cancelLabel="Cancel"
+          tone="danger"
+          onCancel={() => setConfirmReset(false)}
+          onConfirm={() => { setConfirmReset(false); update(DEFAULT_SETTINGS) }}
+        />
+      )}
     </div>
   )
 }
