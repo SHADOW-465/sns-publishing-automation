@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ReviewBoard } from './ReviewBoard.tsx'
 import { FileDrop, type Picked } from './FileDrop.tsx'
+import { launchFile, type FlowLaunch } from './smart-drop.ts'
 import { Status, Outline, Help, ComparePrint, flaggedPages } from './wizard.tsx'
 import type { PrintPage } from '../engine/pdf/pages.ts'
 import { checkEpubBytes, type CheckReport } from '../engine/check/epub.ts'
@@ -14,7 +15,7 @@ import type { SectionType } from '../engine/epub/locale.ts'
 // Check any EPUB — one made here, by a supplier, or by hand — with the same quality report the
 // build steps use. With the print PDF, every printed page is also checked for a page marker.
 
-export function CheckFlow() {
+export function CheckFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackToAdd?: () => void }) {
   const [epub, setEpub] = useState<Picked>()
   const [pdf, setPdf] = useState<Picked>()
   const [busy, setBusy] = useState<string>()
@@ -22,28 +23,29 @@ export function CheckFlow() {
   const [error, setError] = useState<string>()
   const [out, setOut] = useState<{ verdict: GateReport; report: CheckReport; files: Files; base: string; sections: { file: string; type: SectionType; nav: string }[]; layout?: PrintPage[] }>()
 
-  const onCheck = async () => {
+  const onCheck = async (epubNow = epub, pdfNow = pdf) => {
+    if (!epubNow) return
     setBusy('Checking…')
     setProgress(undefined)
     setError(undefined)
     await new Promise((r) => setTimeout(r, 30))
     try {
       let layout: PrintPage[] | undefined
-      if (pdf) {
+      if (pdfNow) {
         const { printPagesOf } = await import('./pdf.ts')
-        layout = await printPagesOf(pdf.data, (done, total) => {
+        layout = await printPagesOf(pdfNow.data, (done, total) => {
           setBusy(`Reading the print PDF, page ${done} of ${total}…`)
           setProgress({ done, total })
         })
       }
       setBusy('Checking the EPUB…')
       setProgress(undefined)
-      const report = checkEpubBytes(epub!.data, { printPages: layout?.filter((p) => !p.blank).map((p) => p.n), printLayout: layout })
-      const files = unzip(epub!.data)
+      const report = checkEpubBytes(epubNow.data, { printPages: layout?.filter((p) => !p.blank).map((p) => p.n), printLayout: layout })
+      const files = unzip(epubNow.data)
       // conformance is for books built here, not for any EPUB dropped in; EPUBCheck and Ace come from the local service when it is there
       // (without EPUBCheck the verdict is never green); axe-core checks every page here in the browser
       setBusy('Running EPUBCheck and the accessibility checks…')
-      const verdict = await gate(epub!.data, settings(), { conformance: false, validator: httpValidator('/api/epubcheck'), ace: httpValidator('/api/ace'), axe: iframeAxe })
+      const verdict = await gate(epubNow.data, settings(), { conformance: false, validator: httpValidator('/api/epubcheck'), ace: httpValidator('/api/ace'), axe: iframeAxe })
       setOut({ verdict, report, files, ...spineOf(files), layout })
     } catch (e) {
       setError((e as Error).message)
@@ -52,6 +54,19 @@ export function CheckFlow() {
       setProgress(undefined)
     }
   }
+  const checkRef = useRef(onCheck)
+  checkRef.current = onCheck
+  const seen = useRef(0)
+  useEffect(() => {
+    if (!launch || seen.current === launch.id) return
+    seen.current = launch.id
+    const epubNow = launchFile(launch.items, 'indesign')
+    const pdfNow = launchFile(launch.items, 'pdf')
+    setEpub(epubNow)
+    setPdf(pdfNow)
+    setOut(undefined)
+    if (epubNow) void checkRef.current(epubNow, pdfNow)
+  }, [launch])
 
   return (
     <div className="flow">
@@ -75,9 +90,10 @@ export function CheckFlow() {
           In the app on your computer, EPUBCheck runs on the file, and so does Ace by DAISY where it is installed (an optional extra). Otherwise, and in the web copy, the pages are checked with axe-core, the engine inside Ace.
         </Help>
         <div className="row">
-          <button className="primary" disabled={!epub || !!busy} onClick={onCheck}>
+          <button className="primary" disabled={!epub || !!busy} onClick={() => onCheck()}>
             Check
           </button>
+          {onBackToAdd && <button type="button" className="ghost" onClick={onBackToAdd}>Add a different book</button>}
         </div>
       </section>
       <Status busy={busy} error={error} progress={progress} />

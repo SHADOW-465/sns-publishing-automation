@@ -1,8 +1,10 @@
-import { useMemo, useRef, useState } from 'react'
-import { FileDrop, type Picked } from './FileDrop.tsx'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { type Picked } from './FileDrop.tsx'
 import { BookDetails, remember, useObjectUrls } from './shared.tsx'
 import { plainError } from './plain-words.ts'
-import { Steps, StepNav, Help, Status, Outline, EpubcheckBox, runEpubcheck, AccessibilityBox, runAccessibility, type A11yResult, ComparePrint, flaggedPages } from './wizard.tsx'
+import { StepNav, Help, Status, Outline, EpubcheckBox, runEpubcheck, AccessibilityBox, runAccessibility, type A11yResult, ComparePrint, flaggedPages } from './wizard.tsx'
+import { SimpleSteps } from './SimpleSteps.tsx'
+import { PublisherRules, SpecStep } from './SpecStep.tsx'
 import type { ValidatorResult } from '../engine/check/gate.ts'
 import { reviewList, blockingItems, acceptable } from '../engine/review/confidence.ts'
 import type { PrintPage } from '../engine/pdf/pages.ts'
@@ -11,13 +13,13 @@ import { PDF_ROLES, PDF_ROLE_HELP, type PdfBook, type PdfProfile, type PdfRole, 
 import type { PdfBuildResult } from '../engine/pdfepub/build.ts'
 import { rulesFor, type CopyrightRules } from '../engine/epub/imprint.ts'
 import { checkEpub, type CheckReport } from '../engine/check/epub.ts'
-import { deliveryCounts } from '../engine/check/counts.ts'
-import { isbn13Valid, epubFileName, type BookMeta } from '../engine/epub/package.ts'
+import { epubFileName, type BookMeta } from '../engine/epub/package.ts'
 import { ALT_SOURCE_LABEL, isPlaceholderAlt, type SpecPicture } from '../engine/epub/alt.ts'
 import { draftPictureAlts, mimeOf, visionConfig } from '../engine/epub/alt-ai.ts'
 import { readRequirements } from '../engine/spec/requirements.ts'
 import type { WordBook } from '../engine/wordepub/read.ts'
 import { jobChoice, profileFor } from './job-choice.ts'
+import { launchFile, type FlowLaunch } from './smart-drop.ts'
 import { settings, setSettings, houseSettings } from '../engine/settings.ts'
 import { ReviewBoard } from './ReviewBoard.tsx'
 import { GatedDownload } from './GatedDownload.tsx'
@@ -53,8 +55,25 @@ const emptyMeta = (b: { title: string; authors: string; publisher: string; langu
   conformsTo: '',
 })
 
-export function PdfFlow() {
-  const [step, setStep] = useState(0)
+type PdfSnap = {
+  meta: BookMeta
+  wordBook?: WordBook
+  book?: PdfBook
+  styles: PdfStyleInfo[]
+  rules: CopyrightRules
+  pdf?: Picked
+  docx?: Picked
+  cover?: Picked
+  bookDetails?: Picked
+  layout?: PrintPage[]
+  navs: Record<number, string>
+}
+
+export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackToAdd?: () => void }) {
+  const [step, setStep] = useState<0 | 1 | 2>(1)
+  const [rulesOpen, setRulesOpen] = useState(false)
+  const pending = useRef<PdfSnap | undefined>(undefined)
+  const seenLaunch = useRef(0)
   const [pdf, setPdf] = useState<Picked>()
   const [docx, setDocx] = useState<Picked>()
   const [cover, setCover] = useState<Picked>()
@@ -105,8 +124,12 @@ export function PdfFlow() {
     }
   }
 
-  const onAnalyse = () =>
-    run(docx ? 'Reading the Word manuscript…' : 'Loading the PDF reader…', async () => {
+  const onAnalyse = (src?: { pdf?: Picked; docx?: Picked; cover?: Picked; bookDetails?: Picked }) => {
+    const pdfNow = src && 'pdf' in src ? src.pdf : pdf
+    const docxNow = src && 'docx' in src ? src.docx : docx
+    const coverNow = src && 'cover' in src ? src.cover : cover
+    const detailsNow = src && 'bookDetails' in src ? src.bookDetails : bookDetails
+    return run(docxNow ? 'Reading the Word manuscript…' : 'Loading the PDF reader…', async () => {
       setResult(undefined)
       setLayout(undefined)
       setAlt({})
@@ -117,51 +140,63 @@ export function PdfFlow() {
       setFixedSettings({})
       rn.clear()
       setStale(true)
-      if (docx) {
+      if (docxNow) {
         const { readWordBook } = await import('../engine/wordepub/read.ts')
-        const wb = readWordBook(docx.data)
+        const wb = readWordBook(docxNow.data)
         const savedRules = remember<CopyrightRules>('copyright', chosenClient(wb.publisher))
+        const rulesNow = savedRules ?? rulesFor(wb.language)
         setWordBook(wb)
         setBook(undefined)
         setStyles([])
-        setRules(savedRules ?? rulesFor(wb.language))
+        setRules(rulesNow)
         const base = emptyMeta(wb)
         if (jobChoice()?.client?.trim() && !wb.publisher.trim()) base.publisher = chosenClient(wb.publisher)
         const chosen = profileFor(jobChoice()?.output)
-        setMeta(chosen ? { ...base, profile: chosen } : base)
+        const metaNow = chosen ? { ...base, profile: chosen } : base
+        setMeta(metaNow)
         setNotice(wb.toc.length ? `Read ${wb.toc.length} contents entries. Chapters follow that list.` : 'No contents list in the manuscript: every Heading 1 starts a chapter.')
-        setStep(1)
-        return
+        pending.current = { meta: metaNow, wordBook: wb, book: undefined, styles: [], rules: rulesNow, pdf: pdfNow, docx: docxNow, cover: coverNow, bookDetails: detailsNow, layout: undefined, navs: {} }
+        return true
       }
+      if (!pdfNow) return
       const { pdfjs } = await import('./pdf.ts')
       const { analyzePdf } = await import('../engine/pdfepub/analyze.ts')
-      const b = await analyzePdf(pdfjs, pdf!.data, browserRaster, {}, (done, total) => {
+      const b = await analyzePdf(pdfjs, pdfNow.data, browserRaster, {}, (done, total) => {
         setBusy(`Reading page ${done} of ${total} (text, fonts and pictures)…`)
         setProgress({ done, total })
       }, { splitSpreads: true })
       const clientName = chosenClient(b.meta.publisher)
       const saved = remember<PdfProfile>('pdfprofile', clientName)
       const savedRules = remember<CopyrightRules>('copyright', clientName)
+      const stylesNow = b.styles.map((s) => (saved?.[s.key] ? { ...s, role: saved[s.key], unsure: false, reason: 'from saved publisher settings' } : s))
+      const rulesNow = savedRules ?? rulesFor(b.meta.language)
       setWordBook(undefined)
-      setStyles(b.styles.map((s) => (saved?.[s.key] ? { ...s, role: saved[s.key], unsure: false, reason: 'from saved publisher settings' } : s)))
-      setRules(savedRules ?? rulesFor(b.meta.language))
+      setStyles(stylesNow)
+      setRules(rulesNow)
       setNotice(saved ? `Applied the settings saved for “${clientName}”.` : undefined)
       setBook(b)
       const nextMeta = { ...b.meta }
       if (jobChoice()?.client?.trim() && !b.meta.publisher.trim()) nextMeta.publisher = clientName
       const chosen = profileFor(jobChoice()?.output)
-      setMeta(chosen ? { ...nextMeta, profile: chosen } : nextMeta)
-      setStep(1)
+      const metaNow = chosen ? { ...nextMeta, profile: chosen } : nextMeta
+      setMeta(metaNow)
+      pending.current = { meta: metaNow, wordBook: undefined, book: b, styles: stylesNow, rules: rulesNow, pdf: pdfNow, docx: undefined, cover: coverNow, bookDetails: detailsNow, layout: undefined, navs: {} }
+      return true
     })
+  }
 
   const outputKind = (meta?.profile ?? settings().defaultProfile) === 'standard' ? 'standard-epub' as const : 'accessible-epub' as const
   /** the publisher picked on Step 1, then this book's Book_Details file, are the rules this build follows */
   const rebuild = async (then?: number, over?: Over) => {
-    const metaNow = over?.meta ?? meta!
+    const snap = pending.current
+    pending.current = undefined
+    const metaNow = over?.meta ?? snap?.meta ?? meta!
+    const outputKind = (metaNow.profile ?? settings().defaultProfile) === 'standard' ? 'standard-epub' as const : 'accessible-epub' as const
     let sp = await openSpec({ client: chosenClient(metaNow.publisher), series: '', book: metaNow.eisbn || metaNow.title, kind: outputKind })
-    if (bookDetails && sp.layers.find((l) => l.level === 'book')?.bookDetails?.source !== bookDetails.name) {
-      const bd = readRequirements(bookDetails.name, bookDetails.data).bookDetails
-      if (!bd) throw new Error(`“${bookDetails.name}” is not a Book_Details file: it has no NAV-NCX sheet with a “Chapter Name” column.`)
+    const detailsNow = snap ? snap.bookDetails : bookDetails
+    if (detailsNow && sp.layers.find((l) => l.level === 'book')?.bookDetails?.source !== detailsNow.name) {
+      const bd = readRequirements(detailsNow.name, detailsNow.data).bookDetails
+      if (!bd) throw new Error(`“${detailsNow.name}” is not a Book_Details file: it has no NAV-NCX sheet with a “Chapter Name” column.`)
       sp = await applyBookDetailsToSpec(sp, 'book', bd, 'reviewer')
     }
     setSpec(sp)
@@ -169,38 +204,45 @@ export function PdfFlow() {
       applySpec(sp)
       const extra = { ...fixedSettings, ...over?.fix }
       if (Object.keys(extra).length) setSettings({ ...settings(), ...extra })
-      await rebuildBook(then, over)
+      await rebuildBook(then, over, snap)
     } finally {
       setSettings(houseSettings())
     }
   }
-  const rebuildBook = async (then?: number, over?: Over) => {
+  const rebuildBook = async (then?: number, over?: Over, bag?: PdfSnap) => {
     setGate(undefined)
     const altNow = over?.alt ?? alt
     const aiNow = over?.ai ?? ai
     const picsNow = over?.pictures ?? specPictures
-    const metaNow = over?.meta ?? meta!
-    let coverImg = cover ?? placeholderCover() // no cover must not stop the export: a plain one is used and the review notes say so
-    if (book && cover && /\.pdf$/i.test(cover.name)) {
+    const metaNow = over?.meta ?? bag?.meta ?? meta!
+    const wordBookNow = bag ? bag.wordBook : wordBook
+    const bookNow = bag ? bag.book : book
+    const stylesNow = bag?.styles ?? styles
+    const rulesNow = bag?.rules ?? rules
+    const pdfNow = bag ? bag.pdf : pdf
+    const coverNow = bag ? bag.cover : cover
+    const navsNow = bag?.navs ?? navs
+    let coverImg = coverNow ?? placeholderCover() // no cover must not stop the export: a plain one is used and the review notes say so
+    if (bookNow && coverNow && /\.pdf$/i.test(coverNow.name)) {
       setBusy('Cutting the front cover out of the cover PDF…')
       const { pdfjs } = await import('./pdf.ts')
       const { coverFromSpread } = await import('../engine/pdfepub/cover.ts')
-      coverImg = { name: 'cover.jpg', data: await coverFromSpread(pdfjs, cover.data, book.pages[0], browserRaster, []) }
+      coverImg = { name: 'cover.jpg', data: await coverFromSpread(pdfjs, coverNow.data, bookNow.pages[0], browserRaster, []) }
     }
     setBusy('Building the e-book…')
     setProgress({ done: 0, total: 2 })
     await new Promise((r) => setTimeout(r, 30))
     let r: PdfBuildResult
-    let lay = layout
-    if (wordBook) {
+    let lay = bag ? bag.layout : layout
+    if (wordBookNow) {
       const { buildWordEpub } = await import('../engine/wordepub/build.ts')
       let printPages: { n: string; text: string }[] | undefined
       let smallCapWords: string[] | undefined
-      if (pdf && (settings().wordPagesFromPdf || settings().wordSmallCapsFromPdf)) {
+      if (pdfNow && (settings().wordPagesFromPdf || settings().wordSmallCapsFromPdf)) {
         const { printPagesOf, pdfjs } = await import('./pdf.ts')
         if (settings().wordPagesFromPdf) {
           if (!lay) {
-            setLayout((lay = await printPagesOf(pdf.data, (done, total) => {
+            setLayout((lay = await printPagesOf(pdfNow.data, (done, total) => {
               setBusy(`Reading the print PDF, page ${done} of ${total}…`)
               setProgress({ done, total })
             })))
@@ -208,27 +250,27 @@ export function PdfFlow() {
           printPages = lay.filter((p) => !p.blank && !p.bare && p.text.trim().length >= 24).map((p) => ({ n: p.n, text: p.text }))
         }
         if (settings().wordSmallCapsFromPdf) {
-          const key = `${pdf.name}:${pdf.data.byteLength}`
+          const key = `${pdfNow.name}:${pdfNow.data.byteLength}`
           if (scCache.current?.key !== key) {
             setBusy('Reading small caps from the print PDF…')
             const { smallCapTokensOf } = await import('../engine/pdf/layout.ts')
-            scCache.current = { key, words: await smallCapTokensOf(pdfjs, pdf.data) }
+            scCache.current = { key, words: await smallCapTokensOf(pdfjs, pdfNow.data) }
           }
           smallCapWords = scCache.current.words
         }
       }
-      r = buildWordEpub(wordBook, { meta: metaNow, cover: { name: coverImg.name, data: coverImg.data }, alt: altNow, pictures: picsNow, ai: aiNow, sectionNav: navs, printPages, smallCapWords })
+      r = buildWordEpub(wordBookNow, { meta: metaNow, cover: { name: coverImg.name, data: coverImg.data }, alt: altNow, pictures: picsNow, ai: aiNow, sectionNav: navsNow, printPages, smallCapWords })
     } else {
       const { buildPdfEpub } = await import('../engine/pdfepub/build.ts')
-      r = await buildPdfEpub(book!, { styles, meta: metaNow, rules, cover: coverImg, alt: altNow, pictures: picsNow, ai: aiNow, sectionNav: navs }, browserRaster)
+      r = await buildPdfEpub(bookNow!, { styles: stylesNow, meta: metaNow, rules: rulesNow, cover: coverImg, alt: altNow, pictures: picsNow, ai: aiNow, sectionNav: navsNow }, browserRaster)
     }
     setResult(r)
     // `alt` stays the reviewer's own text. Copying the resolved description in here would make the
     // next build treat a spec row, an image-file text, or an AI draft as something the reviewer typed.
     setProgress({ done: 1, total: 2 })
-    if (pdf && !lay) {
+    if (pdfNow && !lay) {
       const { printPagesOf } = await import('./pdf.ts')
-      setLayout((lay = await printPagesOf(pdf.data, (done, total) => {
+      setLayout((lay = await printPagesOf(pdfNow.data, (done, total) => {
         setBusy(`Reading the print PDF, page ${done} of ${total}…`)
         setProgress({ done, total })
       })))
@@ -244,12 +286,11 @@ export function PdfFlow() {
     // VAL-001: every guard and EPUBCheck, before any download
     setGate(collectGate({ report: rep, review: r.review, stages: uiStages(r.files, settings(), ecNow, a11yNow) }))
     setStale(false)
-    if (book) remember('pdfprofile', chosenClient(metaNow.publisher), Object.fromEntries(styles.map((s) => [s.key, s.role])))
-    remember('copyright', chosenClient(metaNow.publisher), rules)
-    if (then !== undefined) setStep(then)
+    if (bookNow) remember('pdfprofile', chosenClient(metaNow.publisher), Object.fromEntries(stylesNow.map((s) => [s.key, s.role])))
+    remember('copyright', chosenClient(metaNow.publisher), rulesNow)
+    if (then === 1 || then === 2) setStep(then)
   }
   const buildAnd = (then?: number, over?: Over) => run('Building the e-book…', () => rebuild(then, over))
-  const go = (i: number, over?: Over) => (i >= 2 && (stale || !result) ? buildAnd(i, over) : setStep(i))
   const setRole = (key: string, role: PdfRole) => (setStyles((s) => s.map((x) => (x.key === key ? { ...x, role, unsure: false } : x))), setStale(true))
 
   const ready = !!book || !!wordBook
@@ -277,7 +318,6 @@ export function PdfFlow() {
   const pendingAi = result ? result.pictures.filter((p) => p.source === 'ai' && !p.approved && (p.decorative || (!!p.alt.trim() && !isPlaceholderAlt(p.alt)))) : []
   // picture drafting uses the same switch as the online fix. A saved key does not turn it on.
   const visionOn = settings().cloudFix
-  const errors = (report ? deliveryCounts(report, result?.review ?? []).errors : 0) + (ec?.errors.length ?? 0) + (a11y?.errors.length ?? 0)
   const outputProblems = meta ? outputViolations(outputKind, { ...settings(), ...fixedSettings }) : []
   const outputErrors = outputProblems.filter((p) => p.level === 'error')
   const fileOf = (path: string) => path.replace('images/', '')
@@ -370,13 +410,6 @@ export function PdfFlow() {
     rn.add(p.notes)
     await buildAnd(undefined, p.over)
   }
-  const steps = [
-    { title: 'Files', hint: wordBook ? 'Word manuscript and cover' : 'print PDF and cover', enabled: true, done: ready },
-    { title: 'Book details', hint: 'title, ISBN, copyright', enabled: ready, done: !!meta && isbn13Valid(meta.eisbn) },
-    { title: 'Structure', hint: 'chapters and pages', enabled: ready, done: !!result && step > 2 },
-    { title: 'Pictures', hint: 'descriptions', enabled: !!result, done: !!result && todo.length === 0 },
-    { title: 'Check & download', hint: 'quality report', enabled: !!result, done: !!report && !stale && errors === 0 },
-  ]
 
   const draftPictures = (paths: string[]) =>
     run(paths.length === 1 ? 'Drafting a description…' : 'Drafting picture descriptions…', async () => {
@@ -417,23 +450,62 @@ export function PdfFlow() {
       await rebuild(undefined, { pictures })
     })
 
+  const onGo = (i: 0 | 1 | 2) => {
+    if (i === 0) {
+      onBackToAdd?.()
+      return
+    }
+    if (i === 2 && (stale || !result)) {
+      void buildAnd(2)
+      return
+    }
+    setStep(i)
+  }
+  const kick = useRef<(src: { pdf?: Picked; docx?: Picked; cover?: Picked; bookDetails?: Picked }) => Promise<void>>(async () => {})
+  kick.current = async (src) => {
+    const ok = await onAnalyse(src)
+    if (ok) await buildAnd(1)
+  }
+  useEffect(() => {
+    if (!launch || seenLaunch.current === launch.id) return
+    seenLaunch.current = launch.id
+    const docxNow = launchFile(launch.items, 'word')
+    const pdfNow = launchFile(launch.items, 'pdf')
+    const coverNow = launchFile(launch.items, 'cover')
+    const detailsNow = launchFile(launch.items, 'bookDetails')
+    setDocx(docxNow)
+    setPdf(pdfNow)
+    setCover(coverNow)
+    setBookDetails(detailsNow)
+    setBook(undefined)
+    setWordBook(undefined)
+    setMeta(undefined)
+    setResult(undefined)
+    setReport(undefined)
+    setGate(undefined)
+    setEc(undefined)
+    setA11y(undefined)
+    setError(undefined)
+    setNotice(undefined)
+    setStale(true)
+    setStep(1)
+    setRulesOpen(false)
+    if (docxNow || pdfNow) void kick.current({ pdf: pdfNow, docx: docxNow, cover: coverNow, bookDetails: detailsNow })
+  }, [launch])
+
   return (
     <div className="flow">
-      <Steps steps={steps} at={step} onGo={go} />
+      <SimpleSteps at={step} canCheck={!!ready} canDownload={!!ready} onGo={onGo} />
       <Status busy={busy} error={error} notice={notice} progress={progress} />
 
-      {step === 0 && (
+      {step === 1 && (
         <section className="card">
-          <h2>1. Add the files</h2>
-          <p className="muted">
-            Start from a Word manuscript when you have one: chapters come from its heading styles and its own contents list. When there is no Word file, the final print PDF is the source.
-          </p>
-          <div className="drops">
-            <FileDrop label="Word manuscript" hint="a .docx — heading styles become the chapters" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" value={docx} onPick={setDocx} />
-            <FileDrop label="Print PDF" hint={docx ? 'optional — compare the e-book with the printed pages' : 'the final print PDF of the book'} accept="application/pdf" value={pdf} onPick={setPdf} required={!docx} />
-            <FileDrop label="Cover image" hint="front cover, JPG or PNG" accept="image/jpeg,image/png" value={cover} onPick={(c) => (setCover(c), setStale(true))} required />
-            <FileDrop label="Book_Details" hint="the client’s .xlsx: file names, epub:type and roles" accept=".xlsx" value={bookDetails} onPick={(b) => (setBookDetails(b), setStale(true))} />
-          </div>
+          <h2>2. Check and fix</h2>
+          {result && report ? (
+            <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} />
+          ) : (
+            <p className="muted">{busy ? 'Reading the book and building the first check…' : 'Add a book on step 1. The check will show up here.'}</p>
+          )}
           <Help title="Word manuscript or print PDF?">
             <ul>
               <li><strong>Word</strong> — the chapters are the Heading 1 styles (Überschrift 1, Titre 1, and the same styles in other languages) that the book’s own contents list names. Lists, tables and page breaks are kept. A paragraph marked “run on”, or one that continues a sentence, joins the line above.</li>
@@ -444,12 +516,12 @@ export function PdfFlow() {
               ? 'Optional online helper is ON (see Settings): text or pictures are sent online only when you ask for a suggestion.'
               : 'Everything stays on this computer.'}
           </Help>
-          <StepNav onNext={onAnalyse} next={docx ? 'Read the Word file' : 'Read the PDF'} nextDisabled={!!busy} needs={!pdf && !docx ? [{ id: 'file:source', label: 'Add the print PDF or the Word manuscript', group: 'source file', kind: 'choice' }] : []} />
         </section>
       )}
 
       {step === 1 && ready && meta && (
-        <>
+        <details className="flow-fold">
+          <summary>Book details</summary>
           <BookDetails
             meta={meta}
             onChange={(m) => (setMeta(m), setStale(true))}
@@ -487,21 +559,38 @@ export function PdfFlow() {
             </ul>
           )}
           <StepNav
-            onBack={() => setStep(0)}
-            onNext={() => go(2)}
+            onNext={() => buildAnd()}
             next="Build the e-book"
             nextDisabled={!!busy}
-            onMyself={!cover && buildNeeds.every((n) => n === coverNeed) ? () => setStep(0) : undefined}
-            {...rn.choices('Book details', buildNeeds, fixBuild, (over) => go(2, over))}
+            onMyself={!cover && buildNeeds.every((n) => n === coverNeed) ? () => onBackToAdd?.() : undefined}
+            {...rn.choices('Book details', buildNeeds, fixBuild, (over) => buildAnd(undefined, over))}
           >
             {outputErrors.length ? 'Some settings do not fit this kind of e-book.' : !cover ? 'No cover yet: a plain one is used until you add it in step 1.' : ''}
           </StepNav>
-        </>
+        </details>
       )}
 
-      {step === 2 && ready && result && (
-        <section className="card">
-          <h2>3. Check the structure</h2>
+      {step === 1 && meta && (
+        <PublisherRules>
+          <div className="rules-drawer">
+            <button type="button" className="ghost" onClick={() => setRulesOpen((v) => !v)}>Change publisher rules</button>
+            {rulesOpen && (
+              <SpecStep
+                ctx={{ client: chosenClient(meta.publisher), series: spec?.ctx.series ?? '', book: meta.eisbn || meta.title, kind: outputKind }}
+                spec={spec}
+                onSpec={(s) => (setSpec(s), setStale(true))}
+                onDecided={() => (setRulesOpen(false), buildAnd())}
+                onBack={() => setRulesOpen(false)}
+                onNotes={rn.add}
+              />
+            )}
+          </div>
+        </PublisherRules>
+      )}
+
+      {step === 1 && ready && result && (
+        <details className="flow-fold">
+          <summary>Structure</summary>
           <p className="muted">
             The book as a reader will get it, in order, with its printed pages. Click a line to see it. Look for parts with the wrong label, missing titles or chapters
             that are far too short.
@@ -571,18 +660,20 @@ export function PdfFlow() {
               </div>
             </details>
           )}
-          <StepNav onBack={() => setStep(1)} onNext={() => setStep(3)} {...rn.choices('Structure', structureBlock, fixStructure, () => setStep(3))} />
-        </section>
+          <StepNav onNext={() => buildAnd()} {...rn.choices('Structure', structureBlock, fixStructure, () => buildAnd())} />
+        </details>
       )}
 
-      {step === 3 && result && (
+      {step === 1 && result && (
+        <details className="flow-fold">
+          <summary>Pictures</summary>
         <Pictures
           result={result}
           alt={alt}
           setAlt={(a) => (setAlt(a), setStale(true))}
-          onBack={() => setStep(2)}
-          onNext={() => buildAnd(4)}
-          choices={rn.choices('Pictures', pictureNeeds, fixPictures, (over) => buildAnd(4, over))}
+          onBack={() => onBackToAdd?.()}
+          onNext={() => buildAnd()}
+          choices={rn.choices('Pictures', pictureNeeds, fixPictures, (over) => buildAnd(undefined, over))}
           busy={!!busy}
           todo={todo.length}
           pending={pendingAi.length}
@@ -593,11 +684,18 @@ export function PdfFlow() {
           onApproveAll={() => approve(pendingAi.map((p) => p.path))}
           onSheet={loadPictureSheet}
         />
+        </details>
       )}
 
-      {step === 4 && result && report && meta && (
+      {step === 1 && (
+        <div className="stepnav-download">
+          <StepNav onNext={() => (stale || !result ? buildAnd(2) : setStep(2))} next="Next: Download →" nextDisabled={!!busy} />
+        </div>
+      )}
+
+      {step === 2 && result && report && meta && (
         <section className="card">
-          <h2>5. Check and download</h2>
+          <h2>3. Download</h2>
           {stale && (
             <p className="note warnbox">
               Settings changed since this check. <button onClick={() => buildAnd()}>Build and check again</button>

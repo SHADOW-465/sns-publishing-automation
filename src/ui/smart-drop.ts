@@ -12,6 +12,24 @@ export interface DroppedItem {
 
 export type SmartOutput = 'accessible-epub' | 'standard-epub' | 'accessible-pdf' | 'check'
 
+/** One hand-off from “Add book” into a route. A new `id` means a new start. */
+export interface FlowLaunch {
+  id: number
+  items: DroppedItem[]
+  client: string
+  output: SmartOutput
+  clientWritesAlt: boolean
+}
+
+export function launchFile(items: DroppedItem[], role: FileRole): { name: string; data: Uint8Array } | undefined {
+  const item = items.find((i) => i.role === role)
+  return item ? { name: item.name, data: item.data } : undefined
+}
+
+export function launchFiles(items: DroppedItem[], role: FileRole): { name: string; data: Uint8Array }[] {
+  return items.filter((i) => i.role === role).map((i) => ({ name: i.name, data: i.data }))
+}
+
 export const ROLE_LABELS: Record<FileRole, string> = {
   indesign: 'InDesign book',
   word: 'Word manuscript',

@@ -1,9 +1,11 @@
-import { useMemo, useState, type ReactNode } from 'react'
-import { FileDrop, type Picked } from './FileDrop.tsx'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { type Picked } from './FileDrop.tsx'
 import { remember, useObjectUrls } from './shared.tsx'
 import { GatedDownload } from './GatedDownload.tsx'
 import { collectPdfGate, type ExportGate } from '../engine/check/exportgate.ts'
 import { Help, Status, StepNav } from './wizard.tsx'
+import { SimpleSteps } from './SimpleSteps.tsx'
+import { PublisherRules, SpecStep } from './SpecStep.tsx'
 import { targetId, type Need } from './needs.ts'
 import { useReviewNotes, ReviewSummary } from './ReviewNotes.tsx'
 import { ReviewBoard } from './ReviewBoard.tsx'
@@ -16,6 +18,8 @@ import { settings } from '../engine/settings.ts'
 import { draftUaPictures } from './ua-draft.ts'
 import { readRequirements } from '../engine/spec/requirements.ts'
 import { jobChoice } from './job-choice.ts'
+import { launchFile, launchFiles, type FlowLaunch } from './smart-drop.ts'
+import type { Spec } from '../engine/spec/session.ts'
 import { InstructionCard, loadApplied } from './InstructionCard.tsx'
 import { actorName } from './SpecStep.tsx'
 import { conflictNotes } from '../engine/spec/precedence.ts'
@@ -27,7 +31,27 @@ import type { ReviewItem } from '../engine/epub/package.ts'
 
 type Built = { pdf: Uint8Array; review: ReviewItem[]; stats: Record<string, number>; fileName: string; gate: ExportGate; client: string }
 
-export function PdfUaFlow() {
+type UaSnap = {
+  a: UaAnalysis
+  styles: UaStyle[]
+  meta: UaAnalysis['meta']
+  pdf: Picked
+  cover?: Picked
+  altDocx?: Picked
+  plates?: Picked
+  extras: Picked[]
+  alt: Record<string, string>
+  decorative: Record<string, boolean>
+  spec: Record<string, { alt: string; longDesc?: string; decorative?: boolean }>
+  ai: Record<string, { alt: string; longDesc?: string; approved?: boolean; decorative?: boolean }>
+}
+
+export function PdfUaFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackToAdd?: () => void }) {
+  const [step, setStep] = useState<0 | 1 | 2>(1)
+  const [rulesOpen, setRulesOpen] = useState(false)
+  const pending = useRef<UaSnap | undefined>(undefined)
+  const seenLaunch = useRef(0)
+  const [houseSpec, setHouseSpec] = useState<Spec>()
   const [pdf, setPdf] = useState<Picked>()
   const [cover, setCover] = useState<Picked>()
   const [altDocx, setAltDocx] = useState<Picked>()
@@ -67,16 +91,22 @@ export function PdfUaFlow() {
     }
   }
 
-  const onAnalyse = () =>
-    run('Loading the PDF reader…', async () => {
+  const onAnalyse = (src?: { pdf?: Picked; cover?: Picked; altDocx?: Picked; plates?: Picked; extras?: Picked[] }) => {
+    const pdfNow = src && 'pdf' in src ? src.pdf : pdf
+    const coverNow = src && 'cover' in src ? src.cover : cover
+    const altDocxNow = src && 'altDocx' in src ? src.altDocx : altDocx
+    const platesNow = src && 'plates' in src ? src.plates : plates
+    const extrasNow = src && 'extras' in src ? src.extras ?? [] : extras
+    if (!pdfNow) return Promise.resolve(undefined)
+    return run('Loading the PDF reader…', async () => {
       const { pdfjs } = await import('./pdf.ts')
       const { analyzeUa } = await import('../engine/pdfua/index.ts')
       const inputs = {
-        main: pdf!.data,
-        plates: plates?.data,
-        extras: extras.map((x) => x.data),
-        cover: cover ? { data: cover.data, png: /\.png$/i.test(cover.name) } : undefined,
-        altDocx: altDocx?.data,
+        main: pdfNow.data,
+        plates: platesNow?.data,
+        extras: extrasNow.map((x) => x.data),
+        cover: coverNow ? { data: coverNow.data, png: /\.png$/i.test(coverNow.name) } : undefined,
+        altDocx: altDocxNow?.data,
       }
       const r = await analyzeUa(pdfjs, browserRaster, inputs, (done, total, stage) => {
         const name = stage ?? 'Reading the pages'
@@ -85,25 +115,45 @@ export function PdfUaFlow() {
       })
       const clientName = chosenClient(r.book.meta.publisher)
       const saved = remember<Record<string, UaRole>>('uaprofile', clientName)
-      setStyles(r.styles.map((s) => (saved?.[s.key] ? { ...s, role: saved[s.key], reason: 'from saved publisher profile' } : s)))
+      const stylesNow = r.styles.map((s) => (saved?.[s.key] ? { ...s, role: saved[s.key], reason: 'from saved publisher profile' } : s))
+      setStyles(stylesNow)
       setNotice(saved ? `Applied the saved settings for “${clientName}”.` : undefined)
       setMeta(r.meta)
-      setAlt(Object.fromEntries(r.figures.map((f) => [f.key, f.alt])))
+      const altNow = Object.fromEntries(r.figures.map((f) => [f.key, f.alt]))
+      setAlt(altNow)
       setDecorative({})
       setSpec({})
       setAi({})
       rn.clear()
       setA(r)
       setResult(undefined)
+      pending.current = { a: r, styles: stylesNow, meta: r.meta, pdf: pdfNow, cover: coverNow, altDocx: altDocxNow, plates: platesNow, extras: extrasNow, alt: altNow, decorative: {}, spec: {}, ai: {} }
+      return true
     })
+  }
 
   type Over = { meta?: UaAnalysis['meta']; alt?: Record<string, string>; decorative?: Record<string, boolean>; ai?: typeof ai }
-  const onBuild = (over?: Over) =>
-    run('Tagging the PDF…', async () => {
-      const metaNow = over?.meta ?? meta!
-      const altNow = over?.alt ?? alt
-      const decorativeNow = over?.decorative ?? decorative
-      const aiNow = over?.ai ?? ai
+  const onBuild = (over?: Over, then?: 1 | 2) => {
+    const snap = pending.current
+    pending.current = undefined
+    const analysed = snap?.a ?? a
+    const stylesNow = snap?.styles ?? styles
+    const pdfNow = snap?.pdf ?? pdf
+    const metaSnap = snap?.meta
+    const altSnap = snap?.alt
+    const decorativeSnap = snap?.decorative
+    const aiSnap = snap?.ai
+    const specFromState = spec
+    const specSnap = snap?.spec
+    return run('Tagging the PDF…', async () => {
+      const a = analysed
+      const styles = stylesNow
+      const pdf = pdfNow
+      const spec = specSnap ?? specFromState
+      const metaNow = over?.meta ?? metaSnap ?? meta!
+      const altNow = over?.alt ?? altSnap ?? alt
+      const decorativeNow = over?.decorative ?? decorativeSnap ?? decorative
+      const aiNow = over?.ai ?? aiSnap ?? ai
       const { buildUa } = await import('../engine/pdfua/index.ts')
       const { openSpec } = await import('../engine/spec/session.ts')
       const { uaOptionsFrom } = await import('../engine/pdfua/structure.ts')
@@ -130,7 +180,9 @@ export function PdfUaFlow() {
       setBusy('Checking the PDF…')
       setResult({ ...built, gate: collectPdfGate(await checkUa(built.pdf), built.review), client: clientName })
       if (clientName) remember('uaprofile', clientName, Object.fromEntries(styles.map((s) => [s.key, s.role])))
+      if (then === 2) setStep(2)
     })
+  }
 
   const pickExtras = async (files: FileList | null) =>
     setExtras(await Promise.all([...(files ?? [])].map(async (f) => ({ name: f.name, data: new Uint8Array(await f.arrayBuffer()) }))))
@@ -243,26 +295,64 @@ export function PdfUaFlow() {
     await onBuild(f.over)
   }
 
+  const ready = !!result
+  const onGo = (i: 0 | 1 | 2) => {
+    if (i === 0) {
+      onBackToAdd?.()
+      return
+    }
+    if (i === 2 && !result) {
+      void onBuild(undefined, 2)
+      return
+    }
+    setStep(i)
+  }
+  const kick = useRef<(src: { pdf: Picked; cover?: Picked; altDocx?: Picked; plates?: Picked; extras: Picked[] }) => Promise<void>>(async () => {})
+  kick.current = async (src) => {
+    const ok = await onAnalyse(src)
+    if (ok) await onBuild()
+  }
+  useEffect(() => {
+    if (!launch || seenLaunch.current === launch.id) return
+    seenLaunch.current = launch.id
+    const pdfNow = launchFile(launch.items, 'pdf')
+    const coverNow = launchFile(launch.items, 'cover')
+    const platesNow = launchFile(launch.items, 'plates')
+    const words = launchFile(launch.items, 'pictureWords')
+    const altNow = words && /\.docx$/i.test(words.name) ? words : undefined
+    const extrasNow = launchFiles(launch.items, 'extra')
+    setPdf(pdfNow)
+    setCover(coverNow)
+    setPlates(platesNow)
+    setAltDocx(altNow)
+    setExtras(extrasNow)
+    setA(undefined)
+    setMeta(undefined)
+    setResult(undefined)
+    setError(undefined)
+    setNotice(undefined)
+    setStep(1)
+    setRulesOpen(false)
+    if (pdfNow) void kick.current({ pdf: pdfNow, cover: coverNow, altDocx: altNow, plates: platesNow, extras: extrasNow })
+  }, [launch])
+
   return (
     <div className="flow">
+      <SimpleSteps at={step} canCheck={!!ready} canDownload={!!ready} onGo={onGo} />
       <Status busy={busy} error={error} notice={notice} progress={progress} />
-      <section className="card">
-        <h2>1. Files</h2>
-        <p className="muted">
-          Makes the print PDF readable with a screen reader: every piece of text gets a tag (heading, paragraph, list, note…) in reading order, pictures get
-          descriptions, and decoration is hidden. The result follows PDF/UA, the standard that the PAC checker tests.
-        </p>
-        <div className="drops">
-          <FileDrop label="Print PDF" hint="the final PDF of the book" accept="application/pdf" value={pdf} onPick={setPdf} required />
-          <FileDrop label="Cover image" hint="placed as page 1" accept="image/jpeg,image/png" value={cover} onPick={setCover} />
-          <FileDrop label="Picture words (Word)" hint="descriptions of the pictures" accept=".docx" value={altDocx} onPick={setAltDocx} />
-          <FileDrop label="Plates" hint="a separate plates PDF, added after the book" accept="application/pdf" value={plates} onPick={setPlates} />
-        </div>
-        <label className="alt">
-          <span>Other PDFs appended at the end (inserts) — optional</span>
-          <input type="file" accept="application/pdf" multiple onChange={(e) => pickExtras(e.target.files)} />
-        </label>
-        {extras.length > 0 && <p className="muted small">Appended in this order: {extras.map((x) => x.name).join(', ')}</p>}
+
+      {step === 1 && (
+        <section className="card">
+          <h2>2. Check and fix</h2>
+          <p className="muted">
+            Makes the print PDF readable with a screen reader: every piece of text gets a tag (heading, paragraph, list, note…) in reading order, pictures get
+            descriptions, and decoration is hidden. The result follows PDF/UA, the standard that the PAC checker tests.
+          </p>
+          {result ? (
+            <ReviewBoard pdf={{ stats: result.stats, review: result.review, left: leftNow() }} />
+          ) : (
+            <p className="muted">{busy ? 'Reading the PDF and building the first check…' : 'Add a book on step 1. The check will show up here.'}</p>
+          )}
         <Help title="What are these files for?">
           <ul>
             <li><strong>Print PDF</strong> — the book to make accessible.</li>
@@ -276,11 +366,12 @@ export function PdfUaFlow() {
             : 'Everything stays on this computer.'}{' '}
           At the end, open the result in PAC (PDF Accessibility Checker) for the official report.
         </Help>
-        <StepNav onNext={onAnalyse} next="Analyse" nextDisabled={!!busy} needs={pdf ? [] : [{ id: 'file:pdf', label: 'Add the print PDF', group: 'print PDF', kind: 'choice' }]} />
-      </section>
+        </section>
+      )}
 
-      {a && meta && (
-        <>
+      {step === 1 && a && meta && (
+        <details className="flow-fold">
+          <summary>Book details</summary>
           <section className="card">
             <h2>Book details</h2>
             <p className="muted">Pre-filled from the title pages. The title is shown in the reader’s window bar; the language tells screen readers how to pronounce the text.</p>
@@ -305,7 +396,30 @@ export function PdfUaFlow() {
               <input type="checkbox" checked={crop} onChange={(e) => setCrop(e.target.checked)} /> Hide the printer’s marks (crop pages to the trimmed size)
             </label>
           </section>
+        </details>
+      )}
 
+      {step === 1 && a && meta && (
+        <PublisherRules>
+          <div className="rules-drawer">
+            <button type="button" className="ghost" onClick={() => setRulesOpen((v) => !v)}>Change publisher rules</button>
+            {rulesOpen && (
+              <SpecStep
+                ctx={{ client: chosenClient(a.book.meta.publisher), series: '', book: meta.isbn || meta.title, kind: 'accessible-pdf' }}
+                spec={houseSpec}
+                onSpec={setHouseSpec}
+                onDecided={() => (setRulesOpen(false), onBuild())}
+                onBack={() => setRulesOpen(false)}
+                onNotes={rn.add}
+              />
+            )}
+          </div>
+        </PublisherRules>
+      )}
+
+      {step === 1 && a && (
+        <details className="flow-fold">
+          <summary>Text styles</summary>
           <section className="card">
             <h2>Text styles</h2>
             <p className="muted">
@@ -346,7 +460,12 @@ export function PdfUaFlow() {
               </table>
             </div>
           </section>
+        </details>
+      )}
 
+      {step === 1 && a && (
+        <details className="flow-fold">
+          <summary>Pictures</summary>
           <Figures
             a={a}
             alt={alt}
@@ -367,17 +486,27 @@ export function PdfUaFlow() {
             }}
             onSheet={(file) => loadSheet(file)}
           />
-
-          <InstructionCard book={meta!.isbn || meta!.title} pages={a.book.pages.length} actor={actorName()} applied={instruction ?? loadApplied(meta!.isbn || meta!.title)} onApplied={setInstruction} />
-
-          <section className="card">
-            <h2>Build</h2>
-            <StepNav onNext={() => onBuild()} next={result ? 'Rebuild accessible PDF' : 'Build accessible PDF'} nextDisabled={!!busy} {...rn.choices('Build', buildNeeds, fixBuild, (over) => onBuild(over))} />
-          </section>
-        </>
+        </details>
       )}
 
-      {result && <UaResult result={result} left={leftNow()} notes={notesText} onFix={fixAll} busy={!!busy} summary={<ReviewSummary notes={withLeft(rn.notes, leftNow())} build={{ file: result.fileName, kind: 'PDF' }} />} />}
+      {step === 1 && a && meta && (
+        <InstructionCard book={meta.isbn || meta.title} pages={a.book.pages.length} actor={actorName()} applied={instruction ?? loadApplied(meta.isbn || meta.title)} onApplied={setInstruction} />
+      )}
+
+      {step === 1 && a && meta && (
+        <section className="card">
+          <h2>Build</h2>
+          <StepNav onNext={() => onBuild()} next={result ? 'Rebuild accessible PDF' : 'Build accessible PDF'} nextDisabled={!!busy} {...rn.choices('Build', buildNeeds, fixBuild, (over) => onBuild(over))} />
+        </section>
+      )}
+
+      {step === 1 && (
+        <div className="stepnav-download">
+          <StepNav onNext={() => (result ? setStep(2) : onBuild(undefined, 2))} next="Next: Download →" nextDisabled={!!busy} />
+        </div>
+      )}
+
+      {step === 2 && result && <UaResult result={result} left={leftNow()} notes={notesText} onFix={fixAll} busy={!!busy} summary={<ReviewSummary notes={withLeft(rn.notes, leftNow())} build={{ file: result.fileName, kind: 'PDF' }} />} />}
     </div>
   )
 }

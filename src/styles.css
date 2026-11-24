@@ -192,6 +192,12 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .simple-steps li.on strong { color: var(--accent); }
 .simple-steps-right { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-left: 1px solid var(--rule); flex: none; }
 .step-hint { margin: 8px 2px 0; padding: 8px 12px; border-radius: 10px; background: var(--warn-soft); color: var(--warn); font-size: 13.5px; }
+.stepnav-download { margin: 18px 0 8px; }
+.stepnav-download .stepnav { margin-top: 0; padding-top: 0; border-top: 0; justify-content: flex-end; }
+.stepnav-download .primary { padding: 14px 22px; font-size: 17px; }
+.flow-fold { background: var(--sheet); border: 1px solid var(--rule); border-radius: 14px; padding: 2px 16px 12px; margin: 12px 0; }
+.flow-fold > summary { cursor: pointer; font-weight: 600; padding: 12px 0; }
+.rules-drawer { margin: 4px 0 8px; }
 
 /* ---- files ---------------------------------------------------------------------------------- */
 .drops { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-bottom: 14px; }

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { AdminOnly } from '../auth/AdminOnly.tsx'
 import { RuleList } from './SpecEditor.tsx'
 import { RequirementsImport } from './RequirementsImport.tsx'
 import { Help } from './wizard.tsx'
@@ -224,4 +225,10 @@ export function SpecStep({ ctx, spec, onSpec, onDecided, onBack, pictures, onPic
       </section>
     </>
   )
+}
+
+/** Publisher rules stay tucked away. Desktop operators and signed-in admins can open them. */
+export function PublisherRules({ children }: { children: ReactNode }) {
+  if (location.protocol === 'file:') return <>{children}</>
+  return <AdminOnly>{children}</AdminOnly>
 }

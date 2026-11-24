@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react'
-import { FileDrop, type Picked } from './FileDrop.tsx'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { type Picked } from './FileDrop.tsx'
 import { BookDetails, download, remember, useObjectUrls } from './shared.tsx'
-import { Steps, StepNav, Help, Status, Outline, EpubcheckBox, runEpubcheck, AccessibilityBox, runAccessibility, type A11yResult, ComparePrint, flaggedPages } from './wizard.tsx'
+import { StepNav, Help, Status, Outline, EpubcheckBox, runEpubcheck, AccessibilityBox, runAccessibility, type A11yResult, ComparePrint, flaggedPages } from './wizard.tsx'
+import { SimpleSteps } from './SimpleSteps.tsx'
 import type { ValidatorResult } from '../engine/check/gate.ts'
 import { unzip, text } from '../engine/zip.ts'
 import { analyzeSteps, build, usePdfPictures, type Analysis, type BuildResult, type ImageChoice } from '../engine/indesign/build.ts'
@@ -9,11 +10,10 @@ import { ALT_SOURCE_LABEL, decorativeReason, isPlaceholderAlt, matchSpecPicture,
 import { draftPictureAlts, mimeOf, visionConfig } from '../engine/epub/alt-ai.ts'
 import { ROLES, ROLE_HELP, type Profile, type Role, type StyleInfo } from '../engine/indesign/read.ts'
 import { checkEpub, type CheckReport } from '../engine/check/epub.ts'
-import { deliveryCounts } from '../engine/check/counts.ts'
 import { isbn13Valid, epubFileName, type BookMeta } from '../engine/epub/package.ts'
 import type { SectionType } from '../engine/epub/locale.ts'
 import type { PrintPage } from '../engine/pdf/pages.ts'
-import { SpecStep } from './SpecStep.tsx'
+import { PublisherRules, SpecStep } from './SpecStep.tsx'
 import { ReviewBoard } from './ReviewBoard.tsx'
 import { GatedDownload } from './GatedDownload.tsx'
 import { openSpec, applySpec, setRule, saveStyleRule, migrateProfile, applyBookDetailsToSpec, type Spec } from '../engine/spec/session.ts'
@@ -32,15 +32,31 @@ import { actorName } from './SpecStep.tsx'
 import { setSettings, houseSettings, settings } from '../engine/settings.ts'
 import { outputViolations } from '../engine/output/standards.ts'
 import { jobChoice, profileFor } from './job-choice.ts'
+import { launchFile, type FlowLaunch } from './smart-drop.ts'
 import { specHash } from '../engine/spec/layers.ts'
 import type { Decision } from '../engine/spec/store.ts'
 
 const toProfile = (styles: StyleInfo[]): Profile => Object.fromEntries(styles.map((s) => [s.key, { role: s.role, outClass: s.outClass }]))
 
-// InDesign EPUB export → finished, accessible EPUB 3, in six steps (the third is the client's spec).
+// InDesign EPUB export → finished, accessible EPUB 3. Three steps: Add book, Check & fix, Download.
 
-export function IndesignFlow() {
-  const [step, setStep] = useState(0)
+type InSnap = {
+  analysis: Analysis
+  styles: StyleInfo[]
+  meta: BookMeta
+  images: ImageChoice[]
+  printPages?: PrintPage[]
+  cover?: Picked
+  bookDetails?: Picked
+  types: Record<number, SectionType>
+  navs: Record<number, string>
+}
+
+export function IndesignFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackToAdd?: () => void }) {
+  const [step, setStep] = useState<0 | 1 | 2>(1)
+  const [rulesOpen, setRulesOpen] = useState(false)
+  const pending = useRef<InSnap | undefined>(undefined)
+  const seenLaunch = useRef(0)
   const [exp, setExp] = useState<Picked>()
   const [cover, setCover] = useState<Picked>()
   const [pdf, setPdf] = useState<Picked>()
@@ -87,9 +103,14 @@ export function IndesignFlow() {
     }
   }
 
-  const onAnalyse = () =>
+  const onAnalyse = (src?: { exp: Picked; cover?: Picked; pdf?: Picked; bookDetails?: Picked }) =>
     run('Reading the InDesign export…', async () => {
-      const files = unzip(exp!.data)
+      const expNow = src?.exp ?? exp
+      const pdfNow = src && 'pdf' in src ? src.pdf : pdf
+      const coverNow = src && 'cover' in src ? src.cover : cover
+      const detailsNow = src && 'bookDetails' in src ? src.bookDetails : bookDetails
+      if (!expNow) return
+      const files = unzip(expNow.data)
       let a = await analyzeSteps(files, {}, [], (label) => setBusy(label))
       // the publisher picked on Step 1 drives the client rules; the name in the book is the fallback
       const clientName = chosenClient(a.meta.publisher)
@@ -117,7 +138,8 @@ export function IndesignFlow() {
       setAnalysis(a)
       setStyles(a.styles)
       const chosen = profileFor(jobChoice()?.output)
-      setMeta(chosen ? { ...a.meta, profile: chosen } : a.meta)
+      const metaNow = chosen ? { ...a.meta, profile: chosen } : a.meta
+      setMeta(metaNow)
       setImages(a.images)
       setResult(undefined)
       setTypes({})
@@ -126,25 +148,27 @@ export function IndesignFlow() {
       rn.clear()
       setDecision(undefined)
       setStale(true)
-      if (pdf) {
+      let pagesNow: PrintPage[] | undefined
+      if (pdfNow) {
         setBusy('Reading the print PDF…')
         const { printPagesOf } = await import('./pdf.ts') // pdf.js is large: load it only when needed
-        const pp = await printPagesOf(pdf.data, (done, total) => {
+        const pp = await printPagesOf(pdfNow.data, (done, total) => {
           setBusy(`Reading the print PDF, page ${done} of ${total}…`)
           setProgress({ done, total })
         })
+        pagesNow = pp
         setPrintPages(pp)
         // pictures come from the print PDF, not from InDesign (client image spec); missing or grey-placeholder ones too (IMG-009)
         if (exportPictures(a.ex).length) {
           const { pdfjs } = await import('./pdf.ts')
           // page by page, each page released before the next: a 70 MB book is never in memory whole
-          const pics = await readPdfPictures(pdfjs, pdf.data, browserRaster, pp, (done, total) => {
+          const pics = await readPdfPictures(pdfjs, pdfNow.data, browserRaster, pp, (done, total) => {
             setBusy(`Taking the pictures from the print PDF, page ${done} of ${total}…`)
             setProgress({ done, total })
           })
           await usePdfPictures(a, pics, [], {
             printPages: pp,
-            render: pdfRenderer(pdfjs, pdf.data, browserRaster),
+            render: pdfRenderer(pdfjs, pdfNow.data, browserRaster),
             onRender: (done, total) => {
               setBusy(`Drawing the pictures the PDF has no file for, ${done} of ${total}…`)
               setProgress({ done, total })
@@ -163,18 +187,31 @@ export function IndesignFlow() {
           setAnalysis({ ...a })
         }
       }
-      setStep(1)
+      pending.current = { analysis: a, styles: a.styles, meta: metaNow, images: a.images, printPages: pagesNow, cover: coverNow, bookDetails: detailsNow, types: {}, navs: {} }
+      return true
     })
 
   /** builds the EPUB (fast) and runs the quality check on it */
-  const rebuild = (then?: number, over?: { images?: ImageChoice[]; spec?: Spec }) =>
-    run('Building the preview. Large books can take a minute or two; the page is working…', async () => {
-      // the rules the client set (or accepted) in the Spec step are the rules the build follows
-      let sp = over?.spec ?? spec ?? (await openSpec({ client: chosenClient(meta!.publisher), series: '', book: meta!.eisbn || meta!.title }))
+  const rebuild = (then?: number, over?: { images?: ImageChoice[]; spec?: Spec }) => {
+    const snap = pending.current
+    pending.current = undefined
+    const analysisNow = snap?.analysis ?? analysis
+    const stylesNow = snap?.styles ?? styles
+    const metaNow = snap?.meta ?? meta
+    const imagesNow = over?.images ?? snap?.images ?? images
+    const pagesNow = snap ? snap.printPages : printPages
+    const coverNow = snap ? snap.cover : cover
+    const detailsNow = snap ? snap.bookDetails : bookDetails
+    const typesNow = snap?.types ?? types
+    const navsNow = snap?.navs ?? navs
+    return run('Building the preview. Large books can take a minute or two; the page is working…', async () => {
+      if (!analysisNow || !metaNow) return
+      // the publisher picked on Step 1 is applied quietly; Change publisher rules can revise it
+      let sp = over?.spec ?? (snap ? undefined : spec) ?? (await openSpec({ client: chosenClient(metaNow.publisher), series: '', book: metaNow.eisbn || metaNow.title }))
       // the client's Book_Details file is a book-layer setting, read by the spec loader and recorded in the log
-      if (bookDetails && sp.layers.find((l) => l.level === 'book')?.bookDetails?.source !== bookDetails.name) {
-        const bd = readRequirements(bookDetails.name, bookDetails.data).bookDetails
-        if (!bd) throw new Error(`“${bookDetails.name}” is not a Book_Details file: it has no NAV-NCX sheet with a “Chapter Name” column.`)
+      if (detailsNow && sp.layers.find((l) => l.level === 'book')?.bookDetails?.source !== detailsNow.name) {
+        const bd = readRequirements(detailsNow.name, detailsNow.data).bookDetails
+        if (!bd) throw new Error(`“${detailsNow.name}” is not a Book_Details file: it has no NAV-NCX sheet with a “Chapter Name” column.`)
         sp = await applyBookDetailsToSpec(sp, 'book', bd, actorName() || 'reviewer')
       }
       if (sp !== spec) setSpec(sp)
@@ -183,7 +220,7 @@ export function IndesignFlow() {
       try {
         setProgress({ done: 0, total: 2 })
         await new Promise((r) => setTimeout(r, 30))
-        const r = build(analysis!, { styles, meta: meta!, images: over?.images ?? images, cover: cover ? { name: cover.name, data: cover.data } : undefined, printPages, sectionTypes: types, sectionNav: navs })
+        const r = build(analysisNow, { styles: stylesNow, meta: metaNow, images: imagesNow, cover: coverNow ? { name: coverNow.name, data: coverNow.data } : undefined, printPages: pagesNow, sectionTypes: typesNow, sectionNav: navsNow })
         setResult(r)
         setBusy('Checking the e-book…')
         setProgress({ done: 1, total: 2 })
@@ -202,9 +239,9 @@ export function IndesignFlow() {
         setSettings(houseSettings()) // other workflows keep building with the house settings
       }
       setStale(false)
-      if (then !== undefined) setStep(then)
+      if (then === 1 || then === 2) setStep(then)
     })
-  const go = (i: number) => (i >= 3 && (stale || !result) ? rebuild(i) : setStep(i))
+  }
   const changed = <T,>(set: (v: T) => void) => (v: T) => (set(v), setStale(true))
 
   const setStyle = (key: string, patch: Partial<StyleInfo>) => (setStyles((s) => s.map((x) => (x.key === key ? { ...x, ...patch, unsure: false, confidence: 1 } : x))), setStale(true))
@@ -374,34 +411,62 @@ export function IndesignFlow() {
     rn.add(p.notes)
     await rebuild(undefined, p.over)
   }
-  const errors = (report ? deliveryCounts(report, result?.review ?? []).errors : 0) + (ec?.errors.length ?? 0) + (a11y?.errors.length ?? 0)
-  const steps = [
-    { title: 'Files', hint: 'what you start from', enabled: true, done: !!analysis },
-    { title: 'Book details', hint: 'title, author, ISBN', enabled: !!analysis, done: !!meta && isbn13Valid(meta.eisbn) },
-    { title: 'House style', hint: 'your rules, accepted', enabled: !!analysis, done: !!decision },
-    { title: 'Structure', hint: 'chapters and pages', enabled: !!decision, done: !!result && step > 3 },
-    { title: 'Pictures', hint: 'descriptions', enabled: !!decision, done: !!analysis && needAlt.length === 0 },
-    { title: 'Check & download', hint: 'quality report', enabled: !!decision, done: !!report && !stale && errors === 0 },
-  ]
+  const ready = !!result
+  const onGo = (i: 0 | 1 | 2) => {
+    if (i === 0) {
+      onBackToAdd?.()
+      return
+    }
+    if (i === 2 && (stale || !result)) {
+      void rebuild(2)
+      return
+    }
+    setStep(i)
+  }
+  const kick = useRef<(src: { exp: Picked; cover?: Picked; pdf?: Picked; bookDetails?: Picked }) => Promise<void>>(async () => {})
+  kick.current = async (src) => {
+    const ok = await onAnalyse(src)
+    if (ok) await rebuild(1)
+  }
+  useEffect(() => {
+    if (!launch || seenLaunch.current === launch.id) return
+    seenLaunch.current = launch.id
+    const expNow = launchFile(launch.items, 'indesign')
+    const coverNow = launchFile(launch.items, 'cover')
+    const pdfNow = launchFile(launch.items, 'pdf')
+    const detailsNow = launchFile(launch.items, 'bookDetails')
+    setExp(expNow)
+    setCover(coverNow)
+    setPdf(pdfNow)
+    setBookDetails(detailsNow)
+    setAnalysis(undefined)
+    setMeta(undefined)
+    setResult(undefined)
+    setReport(undefined)
+    setGate(undefined)
+    setEc(undefined)
+    setA11y(undefined)
+    setError(undefined)
+    setNotice(undefined)
+    setStale(true)
+    setStep(1)
+    setRulesOpen(false)
+    if (expNow) void kick.current({ exp: expNow, cover: coverNow, pdf: pdfNow, bookDetails: detailsNow })
+  }, [launch])
 
   return (
     <div className="flow">
-      <Steps steps={steps} at={step} onGo={go} />
+      <SimpleSteps at={step} canCheck={!!ready} canDownload={!!ready} onGo={onGo} />
       <Status busy={busy} error={error} notice={notice} progress={progress} />
 
-      {step === 0 && (
+      {step === 1 && (
         <section className="card">
-          <h2>1. Add the files</h2>
-          <p className="muted">
-            Start from the EPUB that InDesign exports (<em>File › Export › EPUB (Reflowable)</em>). It holds the text and styles, but it is not ready to sell: this tool
-            cleans it up and makes it accessible.
-          </p>
-          <div className="drops">
-            <FileDrop label="InDesign EPUB export" hint="the .epub InDesign made, a .zip of it, or its unzipped folder (with a Links folder, if you have one)" accept=".zip,.epub" value={exp} onPick={setExp} required folder />
-            <FileDrop label="Cover image" hint="final front cover, JPG or PNG, 1600×2560 px ideal" accept="image/jpeg,image/png" value={cover} onPick={changed(setCover)} required />
-            <FileDrop label="Print PDF" hint="the printed book: used to check every page number" accept="application/pdf" value={pdf} onPick={setPdf} />
-            <FileDrop label="Book_Details" hint="the client’s .xlsx: file names, epub:type and roles" accept=".xlsx" value={bookDetails} onPick={changed(setBookDetails)} />
-          </div>
+          <h2>2. Check and fix</h2>
+          {result && report ? (
+            <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} />
+          ) : (
+            <p className="muted">{busy ? 'Reading the book and building the first check…' : 'Add a book on step 1. The check will show up here.'}</p>
+          )}
           <Help title="Why these files?">
             <ul>
               <li><strong>InDesign export</strong> — the book text. InDesign’s export has leftovers (file names as titles, empty links, unneeded bold/italic, missing page numbers) that people used to fix by hand.</li>
@@ -413,41 +478,46 @@ export function IndesignFlow() {
               ? 'Optional online helper is ON (see Settings): text or pictures are sent online only when you ask for a suggestion.'
               : 'Everything stays on this computer.'}
           </Help>
-          <StepNav onNext={onAnalyse} next="Read the files" nextDisabled={!!busy} needs={fileNeeds}>
-            {!exp ? 'Add the InDesign export to start.' : !cover ? 'You can add the cover later, before building.' : ''}
-          </StepNav>
         </section>
       )}
 
       {step === 1 && analysis && meta && (
-        <>
+        <details className="flow-fold">
+          <summary>Book details</summary>
           <BookDetails meta={meta} onChange={changed(setMeta)} sources={analysis.sources} certifyBlocked={images.some((i) => i.source === 'ai' && !i.approved)} note="Read from the book’s own title and copyright pages. Fields in red need a look. The e-book ISBN is never in the InDesign file — type it in." />
           <Help title="Where are these used?">
             Stores (Apple Books, Amazon, Google Play), library systems and reading apps show these details, and screen readers announce the title and language.
             The language decides the voice a screen reader uses. The print ISBN names the paper edition the page numbers come from.
           </Help>
-          <StepNav onBack={() => setStep(0)} onNext={() => setStep(2)} nextDisabled={!!busy} {...rn.choices('Book details', detailBlock, fixDetails, () => setStep(2))}>
+          <StepNav onNext={() => rebuild()} nextDisabled={!!busy} {...rn.choices('Book details', detailBlock, fixDetails, () => rebuild())}>
             {!isbn13Valid(meta.eisbn) ? 'The e-book ISBN is still missing — you can add it later.' : ''}
           </StepNav>
-        </>
+        </details>
       )}
 
-      {step === 2 && analysis && meta && (
-        <SpecStep
-          ctx={{ client: chosenClient(meta.publisher), series: spec?.ctx.series ?? '', book: meta.eisbn || meta.title }}
-          spec={spec}
-          pictures={images.map((im) => ({ file: im.src.split('/').pop()!, alt: im.decorative ? '' : im.alt, decorative: im.decorative, longDesc: im.longDesc }))}
-          onPictures={applyPictures}
-          onSpec={(s) => (setSpec(s), setStale(true))}
-          onNotes={rn.add}
-          onDecided={(d) => (setDecision(d), rebuild(3))}
-          onBack={() => setStep(1)}
-        />
+      {step === 1 && analysis && meta && (
+        <PublisherRules>
+          <div className="rules-drawer">
+            <button type="button" className="ghost" onClick={() => setRulesOpen((v) => !v)}>Change publisher rules</button>
+            {rulesOpen && (
+              <SpecStep
+                ctx={{ client: chosenClient(meta.publisher), series: spec?.ctx.series ?? '', book: meta.eisbn || meta.title }}
+                spec={spec}
+                pictures={images.map((im) => ({ file: im.src.split('/').pop()!, alt: im.decorative ? '' : im.alt, decorative: im.decorative, longDesc: im.longDesc }))}
+                onPictures={applyPictures}
+                onSpec={(s) => (setSpec(s), setStale(true))}
+                onNotes={rn.add}
+                onDecided={(d) => (setDecision(d), setRulesOpen(false), rebuild())}
+                onBack={() => setRulesOpen(false)}
+              />
+            )}
+          </div>
+        </PublisherRules>
       )}
 
-      {step === 3 && analysis && result && (
-        <section className="card">
-          <h2>4. Check the structure</h2>
+      {step === 1 && analysis && result && (
+        <details className="flow-fold">
+          <summary>Structure</summary>
           <p className="muted">
             This is the book as a reader will get it: each line is one part of the e-book, in reading order, with its printed pages. Click a line to see it. If a
             part has the wrong label (a dedication marked as a chapter), change it in its drop-down and update the preview. Also look for missing titles or chapters
@@ -488,13 +558,13 @@ export function IndesignFlow() {
               <button onClick={() => rebuild()} disabled={!!busy}>Update the preview</button>
             </div>
           </details>
-          <StepNav onBack={() => setStep(2)} onNext={() => go(4)} nextDisabled={!!busy} onAcceptAll={acceptAll} autoOpen {...rn.choices('Structure', structureBlock, fixStructure, () => go(4))} />
-        </section>
+          <StepNav onNext={() => rebuild()} nextDisabled={!!busy} onAcceptAll={acceptAll} autoOpen {...rn.choices('Structure', structureBlock, fixStructure, () => rebuild())} />
+        </details>
       )}
 
-      {step === 4 && analysis && (
-        <section className="card">
-          <h2>5. Describe the pictures</h2>
+      {step === 1 && analysis && (
+        <details className="flow-fold">
+          <summary>Pictures</summary>
           <p className="muted">
             People who cannot see the pictures hear this description instead (“alt text”). Say what the picture shows, in about {settings().altMaxChars} characters, and do not repeat the caption.
             Tick “decorative” only for ornaments that carry no information: those get an empty description so a screen reader skips them.
@@ -563,20 +633,26 @@ export function IndesignFlow() {
               ))}
             </ul>
           )}
-          <StepNav onBack={() => setStep(3)} onNext={() => rebuild(5)} next="Build and check" nextDisabled={!!busy} autoOpen={outputErrors.length > 0} {...rn.choices('Pictures', pictureNeeds, fixPictures, (over) => rebuild(5, over))}>
+          <StepNav onNext={() => rebuild()} next="Build and check" nextDisabled={!!busy} autoOpen={outputErrors.length > 0} {...rn.choices('Pictures', pictureNeeds, fixPictures, (over) => rebuild(undefined, over))}>
             {outputErrors.length ? 'Some settings do not fit this kind of e-book.' : needAlt.length ? `${needAlt.length} picture(s) still need a description.` : ''}
           </StepNav>
-        </section>
+        </details>
       )}
 
-      {step === 5 && analysis && result && report && meta && (
+      {step === 1 && (
+        <div className="stepnav-download">
+          <StepNav onNext={() => (stale || !result ? rebuild(2) : setStep(2))} next="Next: Download →" nextDisabled={!!busy} />
+        </div>
+      )}
+
+      {step === 2 && analysis && result && report && meta && (
         <section className="card">
-          <h2>6. Check and download</h2>
+          <h2>3. Download</h2>
           {decision && spec && (
             <p className={decision.action === 'accepted' && decision.specHash === specHash(spec.resolved.settings) ? 'note small' : 'note warnbox'}>
               Built with spec {specHash(spec.resolved.settings)}:{' '}
               {decision.action === 'accepted' ? `accepted by ${decision.actor} on ${new Date(decision.at).toLocaleString()}` : `not accepted (${decision.actor} continued without accepting)`}
-              {decision.specHash !== specHash(spec.resolved.settings) ? ' — the rules changed after that decision; go back to House style to accept them.' : '.'}
+              {decision.specHash !== specHash(spec.resolved.settings) ? ' — the rules changed after that decision; open Change publisher rules to accept them.' : '.'}
             </p>
           )}
           {!cover && <p className="err box">No cover uploaded: the placeholder from InDesign was used. Add the real cover in step 1.</p>}
