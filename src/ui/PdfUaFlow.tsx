@@ -8,7 +8,7 @@ import { SimpleSteps } from './SimpleSteps.tsx'
 import { PublisherRules, SpecStep } from './SpecStep.tsx'
 import { targetId, type Need } from './needs.ts'
 import { useReviewNotes, ReviewSummary } from './ReviewNotes.tsx'
-import { ReviewBoard } from './ReviewBoard.tsx'
+import { ReviewBoard, type PdfQcProps } from './ReviewBoard.tsx'
 import { headingRoleFor, matchStyleKey, samePicture, validateEisbnInput, type FixAction } from './fix-actions.ts'
 import { leftNote, reviewNotes, withLeft, type DecisionNote } from '../engine/review/decisions.ts'
 import type { GateOverride } from '../engine/check/exportgate.ts'
@@ -437,7 +437,7 @@ export function PdfUaFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
             descriptions, and decoration is hidden. The result follows PDF/UA, the standard that the PAC checker tests.
           </p>
           {result ? (
-            <ReviewBoard pdf={{ stats: result.stats, review: result.review, left: leftNow() }} ignoredIds={ignoredIds} onFixAction={onFixAction} />
+            <ReviewBoard pdf={{ stats: result.stats, review: result.review, left: leftNow(), pdfData: result.pdf, totalPages: a?.book.pages.length, pageLabels: a?.book.numbers, figures: a?.figures.map((f) => ({ key: f.key, page: f.page, box: f.box })) }} ignoredIds={ignoredIds} onFixAction={onFixAction} />
           ) : (
             <p className="muted">{busy ? 'Reading the PDF and building the first check…' : 'Add a book on step 1. The check will show up here.'}</p>
           )}
@@ -594,7 +594,7 @@ export function PdfUaFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
         </div>
       )}
 
-      {step === 2 && result && <UaResult result={result} left={leftNow()} notes={notesText} onFix={fixAll} busy={!!busy} ignoredIds={ignoredIds} onFixAction={onFixAction} summary={<ReviewSummary notes={withLeft(rn.notes, leftNow())} build={{ file: result.fileName, kind: 'PDF' }} />} />}
+      {step === 2 && result && <UaResult result={result} left={leftNow()} notes={notesText} onFix={fixAll} busy={!!busy} ignoredIds={ignoredIds} onFixAction={onFixAction} pdfPreview={{ pdfData: result.pdf, totalPages: a?.book.pages.length, pageLabels: a?.book.numbers, figures: a?.figures.map((f) => ({ key: f.key, page: f.page, box: f.box })) }} summary={<ReviewSummary notes={withLeft(rn.notes, leftNow())} build={{ file: result.fileName, kind: 'PDF' }} />} />}
     </div>
   )
 }
@@ -695,11 +695,11 @@ function Figures({ a, alt, setAlt, decorative, setDecorative, ai, busy, visionOn
   )
 }
 
-function UaResult({ result, left, notes, onFix, busy, summary, ignoredIds, onFixAction }: { result: Built; left: DecisionNote[]; notes: (o?: GateOverride) => string; onFix: () => Promise<void>; busy: boolean; summary: ReactNode; ignoredIds?: Set<string>; onFixAction?: (action: FixAction) => void }) {
+function UaResult({ result, left, notes, onFix, busy, summary, ignoredIds, onFixAction, pdfPreview }: { result: Built; left: DecisionNote[]; notes: (o?: GateOverride) => string; onFix: () => Promise<void>; busy: boolean; summary: ReactNode; ignoredIds?: Set<string>; onFixAction?: (action: FixAction) => void; pdfPreview?: Pick<PdfQcProps, 'pdfData' | 'totalPages' | 'pageLabels' | 'figures'> }) {
   return (
     <section className="card">
       <h2>Check and download</h2>
-      <ReviewBoard pdf={{ stats: result.stats, review: result.review, left }} ignoredIds={ignoredIds} onFixAction={onFixAction} />
+      <ReviewBoard pdf={{ stats: result.stats, review: result.review, left, pdfData: pdfPreview?.pdfData ?? result.pdf, totalPages: pdfPreview?.totalPages, pageLabels: pdfPreview?.pageLabels, figures: pdfPreview?.figures }} ignoredIds={ignoredIds} onFixAction={onFixAction} />
       <GatedDownload gate={result.gate} data={result.pdf} name={result.fileName} type="application/pdf" label={`Download ${result.fileName}`} notes={notes} onFix={onFix} busy={busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} ctx={{ client: result.client, book: result.fileName }} />
       {summary}
       <p className="muted small">Then run PAC (PDF Accessibility Checker) on it as the final check.</p>

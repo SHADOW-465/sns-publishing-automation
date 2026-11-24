@@ -474,6 +474,13 @@ table.req select { max-width: 240px; }
 .qc-pane .compare-grid { grid-template-columns: 1fr; }
 .qc-pane .compare-grid img,
 .qc-pane .compare .preview { height: 36vh; }
+.pdf-preview-wrap { display: grid; gap: 8px; min-width: 0; }
+.pdf-page-stage { position: relative; width: fit-content; max-width: 100%; }
+.pdf-page-stage img { display: block; max-width: 100%; max-height: 70vh; width: auto; height: auto; background: #fff; border: 1px solid var(--rule); border-radius: 8px; }
+.pdf-hl-box { position: absolute; z-index: 1; box-sizing: border-box; pointer-events: none; border-radius: 3px; }
+.pdf-hl-box.red { border: 3px solid #e10600; background: rgb(225 6 0 / 0.24); box-shadow: 0 0 0 2px rgb(255 255 255 / 0.85); }
+.pdf-hl-box.amber { border: 3px solid #f5a300; background: rgb(245 163 0 / 0.32); box-shadow: 0 0 0 2px rgb(255 255 255 / 0.85); }
+.pdf-hl-banner { position: absolute; z-index: 2; top: 8px; left: 8px; right: 8px; margin: 0; padding: 8px 10px; border-radius: 8px; border: 2px solid #e10600; background: #ffe1dc; color: #6d1208; font-size: 13.5px; font-weight: 600; line-height: 1.35; }
 
 /* Step 2: traffic light and one problem card per finding */
 .fix-list-wrap { display: grid; gap: 10px; }

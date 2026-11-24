@@ -14,6 +14,7 @@ import type { FixItem } from './fix-items.ts'
 import { jobChoice } from './job-choice.ts'
 import { plainLocation, plainMessage, splitTechCode } from './plain-words.ts'
 import { Preview, type PreviewHighlight } from './Preview.tsx'
+import { PdfPagePreview } from './PdfPagePreview.tsx'
 import { ComparePrint, flaggedPages } from './wizard.tsx'
 
 // Step 2: a traffic-light list of problems, red first. "Group by 7 check areas" keeps the old headings.
@@ -21,10 +22,40 @@ import { ComparePrint, flaggedPages } from './wizard.tsx'
 
 const SHOWN = 25 // per sub-group; a book with 1,500 index links does not paint them all at once
 
+type PdfBox = { x0: number; y0: number; x1: number; y1: number }
+
 export interface PdfQcProps {
   stats: Record<string, number>
   review: ReviewItem[]
   left?: DecisionNote[]
+  pdfData?: Uint8Array
+  totalPages?: number
+  pageLabels?: (string | number)[]
+  figures?: { key: string; page: number; box: PdfBox }[]
+  printPdf?: Uint8Array
+}
+
+/** "page 5" in a PDF/UA finding is the 5th PDF page. A printed label (iv, or a folio past the file) is the fallback. */
+function pdfPageIndex(token: string | undefined, labels: (string | number)[] | undefined, total: number): number {
+  if (!token || total <= 0) return 0
+  const n = Number(token)
+  if (Number.isInteger(n) && n >= 1 && n <= total) return n - 1
+  const byLabel = labels?.findIndex((p) => String(p).toLowerCase() === token.toLowerCase()) ?? -1
+  if (byLabel >= 0) return byLabel
+  return 0
+}
+
+function pdfSpot(i: QcItem, box: PdfBox | undefined, pdf: PdfQcProps): { page: number; box?: PdfBox; banner?: string; tone: 'red' | 'amber' } {
+  const total = pdf.totalPages && pdf.totalPages > 0 ? pdf.totalPages : (pdf.pageLabels?.length ?? 0)
+  const token = i.page ?? i.msg.match(/\bpages?\s+([A-Za-z0-9]+)/i)?.[1]
+  const page = pdfPageIndex(token, pdf.pageLabels, total)
+  const blob = `${i.kind}\n${i.msg}`
+  const onPage = (pdf.figures ?? []).filter((f) => f.page === page)
+  const keyed = onPage.find((f) => blob.includes(f.key))?.box
+  const picture = /picture|figure|image|chart|diagram|\balt\b/i.test(blob)
+  const matched = box ?? keyed ?? (token && picture && onPage.length === 1 ? onPage[0].box : undefined)
+  const pageWide = !matched && /language|reading order/i.test(blob)
+  return { page, box: matched, banner: pageWide ? plainMessage(i.msg) : undefined, tone: i.level === 'error' ? 'red' : 'amber' }
 }
 
 export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, left, pdf, sections, clientWritesAlt, ignoredIds, onFixAction, printPdf, printPages, onAddPrintPdf }: {
@@ -56,6 +87,8 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
   const [showTech, setShowTech] = useState(false)
   const [grouped, setGrouped] = useState(false)
   const [at, setAt] = useState<QcItem>()
+  const [pdfAt, setPdfAt] = useState(0)
+  const [spot, setSpot] = useState<{ page: number; box?: PdfBox; banner?: string; tone: 'red' | 'amber' }>()
   const [view, setView] = useState<'book' | 'print'>('book')
   const writesAlt = clientWritesAlt ?? jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt
   const pane = useRef<HTMLElement>(null)
@@ -67,8 +100,13 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
     h?.scrollIntoView({ block: 'start', behavior: 'smooth' })
     h?.focus({ preventScroll: true })
   }
-  const show = (i: QcItem) => {
+  const show = (i: QcItem, box?: PdfBox) => {
     setAt(i)
+    if (pdf?.pdfData) {
+      const next = pdfSpot(i, box, pdf)
+      setSpot(next)
+      setPdfAt(next.page)
+    }
     const r = pane.current?.getBoundingClientRect()
     if (r && (r.top < 0 || r.top > window.innerHeight * 0.6)) pane.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })
   }
@@ -93,7 +131,7 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
       page: base.page ?? item.preview?.page,
       snippet: base.snippet ?? item.preview?.snippet,
       imgSrc: base.imgSrc ?? item.preview?.imgSrc,
-    })
+    }, item.preview?.box)
   }
   const defaultFile = useMemo(() => {
     for (const s of headings) for (const i of s.items) if (i.file) return i.file
@@ -168,36 +206,50 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
   )
   return (
     <div className="qc">
-      {pdf ? (
+      <div className="qc-grid">
         <div className="qc-sections">{list}</div>
-      ) : (
-        <div className="qc-grid">
-          <div className="qc-sections">{list}</div>
-          <aside className="qc-pane" ref={pane} aria-label="Preview of the spot">
-            <div className="pane-toggle" role="group" aria-label="How to look at this page">
-              <button type="button" className={view === 'book' ? 'on' : ''} aria-pressed={view === 'book'} onClick={() => setView('book')}>Book page</button>
-              <button type="button" className={view === 'print' ? 'on' : ''} aria-pressed={view === 'print'} onClick={() => setView('print')}>Compare with print</button>
-            </div>
-            {view === 'print' ? (
-              printPdf && printPages && files ? (
-                <ComparePrint files={files} pages={printPages} pdf={printPdf} flagged={report ? flaggedPages(report) : []} page={at?.page} />
+        <aside className="qc-pane" ref={pane} aria-label="Preview of the spot">
+          {pdf?.pdfData ? (
+            <>
+              <p className="small" role="status">{at ? 'This page has the problem you picked. The coloured box is the spot.' : 'Click a problem. Its page opens here.'}</p>
+              <PdfPagePreview
+                pdfData={pdf.pdfData}
+                pageIndex={pdfAt}
+                totalPages={pdf.totalPages ?? pdf.pageLabels?.length ?? 0}
+                pageLabels={pdf.pageLabels}
+                highlightBox={spot?.box && spot.page === pdfAt ? spot.box : undefined}
+                highlightTone={spot?.tone}
+                pageBanner={spot?.banner && spot.page === pdfAt ? spot.banner : undefined}
+                onPageChange={setPdfAt}
+              />
+            </>
+          ) : (
+            <>
+              <div className="pane-toggle" role="group" aria-label="How to look at this page">
+                <button type="button" className={view === 'book' ? 'on' : ''} aria-pressed={view === 'book'} onClick={() => setView('book')}>Book page</button>
+                <button type="button" className={view === 'print' ? 'on' : ''} aria-pressed={view === 'print'} onClick={() => setView('print')}>Compare with print</button>
+              </div>
+              {view === 'print' ? (
+                printPdf && printPages && files ? (
+                  <ComparePrint files={files} pages={printPages} pdf={printPdf} flagged={report ? flaggedPages(report) : []} page={at?.page} />
+                ) : (
+                  <div className="pane-empty">
+                    <p>Add the print PDF in Step 1 to compare pages side by side.</p>
+                    <button type="button" onClick={() => onAddPrintPdf?.()}>Add the print PDF</button>
+                  </div>
+                )
               ) : (
-                <div className="pane-empty">
-                  <p>Add the print PDF in Step 1 to compare pages side by side.</p>
-                  <button type="button" onClick={() => onAddPrintPdf?.()}>Add the print PDF</button>
-                </div>
-              )
-            ) : (
-              <>
-                <p className="small" role="status">
-                  {at?.file ? <>Showing {plainLocation(at.file, at.page, sections)}{showTech && <> <code>{at.file}</code></>}</> : file ? <>Book page. Click a problem to mark it.</> : <span className="muted">Click a problem to see its page.</span>}
-                </p>
-                {files && file && <Preview files={files} base={base} file={file} anchor={at?.anchor} highlight={highlight} />}
-              </>
-            )}
-          </aside>
-        </div>
-      )}
+                <>
+                  <p className="small" role="status">
+                    {at?.file ? <>Showing {plainLocation(at.file, at.page, sections)}{showTech && <> <code>{at.file}</code></>}</> : file ? <>Book page. Click a problem to mark it.</> : <span className="muted">Click a problem to see its page.</span>}
+                  </p>
+                  {files && file && <Preview files={files} base={base} file={file} anchor={at?.anchor} highlight={highlight} />}
+                </>
+              )}
+            </>
+          )}
+        </aside>
+      </div>
     </div>
   )
 }
@@ -237,7 +289,7 @@ function Heading({ s, at, onShow, showTech, sections }: { s: QcSection; at?: QcI
                       {plainLocation(i.file, i.page, sections)}
                       {showTech && i.file && <> <code className="tech-meta">{i.file}</code></>}
                       {showTech && i.source && <> <span className="tech-meta">{i.source}</span></>}
-                      {i.file && (
+                      {(i.file || i.page) && (
                         <button className="chip" onClick={() => onShow(i)} aria-label={`Show in preview: ${plainMessage(split.text).slice(0, 60)}`}>
                           Show in preview
                         </button>
