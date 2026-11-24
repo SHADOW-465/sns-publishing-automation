@@ -178,8 +178,8 @@ export function PdfUaFlow() {
   const pendingFigs = a ? a.figures.filter((f) => ai[f.key] && !ai[f.key].approved && !todoFigs.includes(f)) : []
   const buildNeeds: Need[] = meta
     ? [
-        ...(!meta.title.trim() ? [{ id: 'meta:title', label: 'The title is missing', group: 'book title', kind: 'choice' as const, target: 'ua-meta-title', where: 'Document details › Title' }] : []),
-        ...(!meta.lang.trim() ? [{ id: 'meta:lang', label: 'The language is missing', group: 'language', kind: 'choice' as const, target: 'ua-meta-lang', where: 'Document details › Language' }] : []),
+        ...(!meta.title.trim() ? [{ id: 'meta:title', label: 'The title is missing', group: 'book title', kind: 'choice' as const, target: 'ua-meta-title', where: 'Book details › Title' }] : []),
+        ...(!meta.lang.trim() ? [{ id: 'meta:lang', label: 'The language is missing', group: 'language', kind: 'choice' as const, target: 'ua-meta-lang', where: 'Book details › Language' }] : []),
         ...todoFigs.map((f) => figNeed(f, noAlt)),
         ...pendingFigs.map((f) => figNeed(f, unapproved)),
       ]
@@ -193,12 +193,12 @@ export function PdfUaFlow() {
       if (!m.title.trim()) {
         const t = pdf!.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim()
         m = { ...m, title: t }
-        notes.push({ step: 'Build', item: 'The title is missing', chosen: `Used the file name: “${t}”`, how: 'guess', where: 'Document details › Title' })
+        notes.push({ step: 'Build', item: 'The title is missing', chosen: `Used the file name: “${t}”`, how: 'guess', where: 'Book details › Title' })
       }
       if (!m.lang.trim()) {
         const l = a!.book.meta.language || 'en'
         m = { ...m, lang: l }
-        notes.push({ step: 'Build', item: 'The language is missing', chosen: `Set to “${l}”${a!.book.meta.language ? ', the language the text is in' : ', the default'}`, how: 'guess', where: 'Document details › Language' })
+        notes.push({ step: 'Build', item: 'The language is missing', chosen: `Set to “${l}”${a!.book.meta.language ? ', the language the text is in' : ', the default'}`, how: 'guess', where: 'Book details › Language' })
       }
       let next = { ...ai }
       if (visionOn && todoFigs.length) {
@@ -252,7 +252,7 @@ export function PdfUaFlow() {
         <div className="drops">
           <FileDrop label="Print PDF" hint="the final PDF of the book" accept="application/pdf" value={pdf} onPick={setPdf} required />
           <FileDrop label="Cover image" hint="placed as page 1" accept="image/jpeg,image/png" value={cover} onPick={setCover} />
-          <FileDrop label="Alt text (Word)" hint="descriptions of the pictures" accept=".docx" value={altDocx} onPick={setAltDocx} />
+          <FileDrop label="Picture words (Word)" hint="descriptions of the pictures" accept=".docx" value={altDocx} onPick={setAltDocx} />
           <FileDrop label="Plates" hint="a separate plates PDF, added after the book" accept="application/pdf" value={plates} onPick={setPlates} />
         </div>
         <label className="alt">
@@ -264,7 +264,7 @@ export function PdfUaFlow() {
           <ul>
             <li><strong>Print PDF</strong> — the book to make accessible.</li>
             <li><strong>Cover image</strong> — added as page 1, as publishers deliver it.</li>
-            <li><strong>Alt text (Word)</strong> — descriptions of the pictures, if someone wrote them; they are matched to the pictures by label (“Abb. 3”) or order.</li>
+            <li><strong>Picture words (Word)</strong> — descriptions of the pictures, if someone wrote them; they are matched to the pictures by label (“Abb. 3”) or order.</li>
             <li><strong>Plates</strong> — the plate section when it is a PDF of its own: it is added after the book, tagged with it and gets a “Plate” bookmark.</li>
             <li><strong>Extra PDFs</strong> — plates or inserts printed separately, appended at the end.</li>
           </ul>
@@ -276,7 +276,7 @@ export function PdfUaFlow() {
       {a && meta && (
         <>
           <section className="card">
-            <h2>Document details</h2>
+            <h2>Book details</h2>
             <p className="muted">Pre-filled from the title pages. The title is shown in the reader’s window bar; the language tells screen readers how to pronounce the text.</p>
             <div className="form">
               {(
@@ -286,7 +286,7 @@ export function PdfUaFlow() {
                   ['lang', 'Language', 'e.g. en, de, en-GB'],
                   ['subject', 'Subject'],
                   ['keywords', 'Keywords'],
-                  ['isbn', 'E-ISBN', 'optional — added to the file name'],
+                  ['isbn', 'E-book ISBN', 'optional — added to the file name'],
                 ] as [keyof UaAnalysis['meta'], string, string?][]
               ).map(([k, label, hint]) => (
                 <label key={k} id={`ua-meta-${k}`} className={(k === 'title' || k === 'lang') && !meta[k] ? 'bad' : ''}>
@@ -397,7 +397,7 @@ function Figures({ a, alt, setAlt, decorative, setDecorative, ai, busy, visionOn
   const label = (page: number) => a.book.numbers[page] ?? `PDF page ${page + 1}`
   return (
     <section className="card">
-      <h2>Pictures (alt text)</h2>
+      <h2>Pictures</h2>
       <p className="muted">
         PDF/UA needs a description for every picture and chart. {a.figures.length - todo.length} of {a.figures.length} were filled in from the Word file or marked as decoration
         {a.altUnused.length ? `; ${a.altUnused.length} description(s) from it matched no picture (listed below)` : ''}. A typed description wins over the spec sheet.
@@ -444,10 +444,10 @@ function Figures({ a, alt, setAlt, decorative, setDecorative, ai, busy, visionOn
                   checked={!!decorative[f.key]}
                   onChange={(e) => setDecorative({ ...decorative, [f.key]: e.target.checked })}
                 />{' '}
-                Decoration — hide from the reading order
+                Decoration (skip)
               </label>
               <label className="alt">
-                <span>Alt text</span>
+                <span>Picture words</span>
                 <textarea rows={2} disabled={!!decorative[f.key]} value={alt[f.key] ?? ''} onChange={(e) => setAlt({ ...alt, [f.key]: e.target.value })} />
               </label>
               {visionOn && <button className="ghost" onClick={() => onDraftOne(f.key)} disabled={busy}>Draft again</button>}
@@ -475,7 +475,7 @@ function Figures({ a, alt, setAlt, decorative, setDecorative, ai, busy, visionOn
 function UaResult({ result, left, notes, onFix, busy, summary }: { result: Built; left: DecisionNote[]; notes: (o?: GateOverride) => string; onFix: () => Promise<void>; busy: boolean; summary: ReactNode }) {
   return (
     <section className="card">
-      <h2>Review and download</h2>
+      <h2>Check and download</h2>
       <ReviewBoard pdf={{ stats: result.stats, review: result.review, left }} />
       {summary}
       <div className="row">

@@ -527,7 +527,7 @@ export function IndesignFlow() {
                     <>
                       {im.caption && <p className="caption-note"><span className="muted">Caption: </span>{im.caption}</p>}
                       <label className="alt">
-                        <span>Description</span>
+                        <span>Picture words</span>
                         <textarea rows={2} value={im.alt} disabled={im.decorative} placeholder="e.g. Black-and-white photo of … at …, 1968" onChange={(e) => setImage(im, { alt: e.target.value, userSet: true, source: 'typed', approved: true, decorative: false })} />
                       </label>
                       {!im.decorative && im.alt.trim().length > settings().altMaxChars && <p className="muted small">About {settings().altMaxChars} characters is easier to follow. This one is {im.alt.trim().length}.</p>}
@@ -536,7 +536,7 @@ export function IndesignFlow() {
                         <textarea rows={chart ? 4 : 2} value={im.longDesc} disabled={im.decorative} placeholder="Only when the short description is not enough" onChange={(e) => setImage(im, { longDesc: e.target.value, userSet: true, source: 'typed', approved: true })} />
                       </label>
                       <label className="small">
-                        <input type="checkbox" checked={!!im.decorative} onChange={(e) => setImage(im, { decorative: e.target.checked, userSet: true, source: 'typed', approved: true, alt: e.target.checked ? '' : im.alt })} /> Decorative only (screen readers skip it)
+                        <input type="checkbox" checked={!!im.decorative} onChange={(e) => setImage(im, { decorative: e.target.checked, userSet: true, source: 'typed', approved: true, alt: e.target.checked ? '' : im.alt })} /> Decoration (skip)
                       </label>
                       {im.source === 'decorative' && (
                         <p className="muted small">{decorativeReason({ name: im.src, width: im.width, height: im.height }) ?? 'Suggested as decorative.'} Untick this if the picture carries information.</p>

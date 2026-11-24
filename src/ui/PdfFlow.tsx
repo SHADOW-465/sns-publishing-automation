@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { FileDrop, type Picked } from './FileDrop.tsx'
 import { BookDetails, remember, useObjectUrls } from './shared.tsx'
+import { plainError } from './plain-words.ts'
 import { Steps, StepNav, Help, Status, Outline, EpubcheckBox, runEpubcheck, AccessibilityBox, runAccessibility, type A11yResult, ComparePrint, flaggedPages } from './wizard.tsx'
 import type { ValidatorResult } from '../engine/check/gate.ts'
 import { reviewList, blockingItems, acceptable } from '../engine/review/confidence.ts'
@@ -93,7 +94,7 @@ export function PdfFlow() {
       return await fn()
     } catch (e) {
       console.error(label, e)
-      setError(` stopped: ${(e as Error).message}. You can choose Continue anyway to go on with what was built, or try again.`)
+      setError(plainError((e as Error).message, label.replace(/…$/, '')))
       return undefined
     } finally {
       setBusy(undefined)
@@ -707,7 +708,7 @@ function Pictures({ result, alt, setAlt, onBack, onNext, choices, busy, todo, pe
                   <div className="why">A screen reader skips this picture. Type a description below to treat it as content instead.</div>
                 ) : null}
                 <label className="alt">
-                  <span>Description</span>
+                  <span>Picture words</span>
                   <textarea rows={2} value={shownDescription(p, alt)} placeholder={p.decorative ? '(decorative — leave empty)' : ''} onChange={(e) => setAlt({ ...alt, [p.path]: e.target.value })} />
                 </label>
                 {openDraft && <button onClick={() => onApprove(p.path)} disabled={busy}>Approve</button>}
