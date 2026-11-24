@@ -211,6 +211,16 @@ textarea.mono { font: 12.5px/1.5 var(--mono); }
 .checks label { display: grid; grid-template-columns: 24px 1fr; column-gap: 6px; font-size: 14.5px; font-weight: 500; }
 .checks small { grid-column: 2; color: var(--ink-3); font-size: 13px; font-weight: 400; }
 
+.settings-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.settings-tabs [role='tab'][aria-selected='true'] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.basic-switches { display: grid; gap: 18px; max-width: 640px; margin-top: 4px; }
+.basic-switches > label { display: grid; gap: 6px; }
+.basic-switches > label > span { font-weight: 600; font-size: 15px; color: var(--ink); }
+.basic-switches select { width: 100%; max-width: 420px; }
+.basic-switches label.check { display: grid; grid-template-columns: 18px 1fr; column-gap: 10px; row-gap: 2px; align-items: start; font-weight: 600; font-size: 15px; }
+.basic-switches label.check small { grid-column: 2; font-weight: 400; color: var(--ink-2); font-size: 13.5px; line-height: 1.45; }
+.side-foot > span { min-width: 0; line-height: 1.35; }
+
 /* ---- help, notices -------------------------------------------------------------------------- */
 .help { margin-top: 14px; font-size: 14px; }
 .help summary { cursor: pointer; color: var(--accent); font-weight: 500; width: fit-content; list-style: none; display: inline-flex; gap: 6px; align-items: center; }

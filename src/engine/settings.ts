@@ -112,6 +112,8 @@ const SCHEMA = {
   verseLines: { def: true, bool: true },
   /** the kind of e-book offered first for a new book (changeable per book in Book details) */
   defaultProfile: { def: 'accessible', choices: ['accessible', 'standard'] },
+  /** language used when a book does not declare one */
+  defaultLanguage: { def: 'en', choices: ['es', 'en', 'de', 'fr', 'it', 'pt', 'ca', 'nl', 'pl', 'sv', 'da', 'tr', 'ru', 'el', 'ar', 'he'] },
   /** language attributes on <html>: the reference writes xml:lang only ("duplicated language should be removed") */
   htmlLang: { def: 'xml:lang', choices: ['xml:lang', 'both', 'lang'] },
   /** a paragraph whose own InDesign overrides change its look: 'own' = one class of its own
@@ -261,6 +263,8 @@ const SCHEMA = {
   minCoverPx: { def: 1400, min: 0, max: 10000 },
   /** % of source words missing that counts as an error (below: a warning) */
   lostWordsErrorPct: { def: 1, min: 0, max: 100 },
+  /** missing picture-word alerts stay hidden: the client supplies descriptions separately */
+  clientWritesAlt: { def: false, bool: true },
   /** optional online fix (sends page text and pictures to an online service; off by default) */
   cloudFix: { def: false, bool: true },
 } as const satisfies Record<string, Field>

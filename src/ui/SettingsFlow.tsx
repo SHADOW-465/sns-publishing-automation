@@ -39,7 +39,7 @@ const LABEL_HELP: Record<string, string> = {
 const LANGS: [string, string][] = [['es', 'Spanish'], ['en', 'English'], ['de', 'German'], ['fr', 'French'], ['it', 'Italian'], ['pt', 'Portuguese'], ['ca', 'Catalan'], ['nl', 'Dutch'], ['pl', 'Polish'], ['sv', 'Swedish'], ['da', 'Danish'], ['tr', 'Turkish'], ['ru', 'Russian'], ['el', 'Greek'], ['ar', 'Arabic'], ['he', 'Hebrew']]
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
-export function SettingsFlow() {
+export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
   const [s, setS] = useState<HouseSettings>(houseSettings())
   const [lang, setLang] = useState('es')
   const [saved, setSaved] = useState('')
@@ -49,6 +49,7 @@ export function SettingsFlow() {
   const [clients, setClients] = useState<Layer[]>([])
   const [log, setLog] = useState<Decision[]>([])
   const [confirmReset, setConfirmReset] = useState(false)
+  const [pane, setPane] = useState<'basic' | 'admin'>('basic')
   useEffect(() => {
     store().listLayers().then((ls) => setClients(ls.filter((l) => l.level !== 'house')))
     store().listDecisions().then(setLog)
@@ -64,6 +65,7 @@ export function SettingsFlow() {
     } catch {
       setSaved('Could not save in this browser: settings apply until the page is closed. Use “Save to a file”.')
     }
+    onSaved?.()
   }
   const toggleCloudFix = (want: boolean) => {
     if (want && !s.cloudFix) {
@@ -91,8 +93,57 @@ export function SettingsFlow() {
   // house settings shown as the house layer over the built-in defaults
   const resolved = resolve([layerFromSettings('house', '', s)])
 
+  const headingSpaceKnown = s.headingSpaceAboveEm === 2 || s.headingSpaceAboveEm === 3 || s.headingSpaceAboveEm === 4.5
   return (
     <div className="flow">
+      <div className="settings-tabs" role="tablist" aria-label="Settings">
+        <button role="tab" aria-selected={pane === 'basic'} onClick={() => setPane('basic')}>Basic</button>
+        <button role="tab" aria-selected={pane === 'admin'} onClick={() => setPane('admin')}>Admin</button>
+      </div>
+      {pane === 'basic' && (
+        <section className="card">
+          <h2>Settings</h2>
+          <p className="muted">These apply to every new book on this computer.</p>
+          <div className="basic-switches">
+            <label>
+              <span>Default output</span>
+              <select value={s.defaultProfile} onChange={(e) => update({ defaultProfile: e.target.value as HouseSettings['defaultProfile'] })}>
+                <option value="accessible">Accessible e-book</option>
+                <option value="standard">Standard e-book</option>
+              </select>
+            </label>
+            <label>
+              <span>Default book language</span>
+              <select value={s.defaultLanguage} onChange={(e) => update({ defaultLanguage: e.target.value as HouseSettings['defaultLanguage'] })}>
+                {LANGS.map(([code, name]) => (
+                  <option key={code} value={code}>{name}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span>Space above chapter titles</span>
+              <select value={String(s.headingSpaceAboveEm)} onChange={(e) => update({ headingSpaceAboveEm: Number(e.target.value) })}>
+                {!headingSpaceKnown && <option value={String(s.headingSpaceAboveEm)}>{s.headingSpaceAboveEm} em</option>}
+                <option value="2">Compact (2 em)</option>
+                <option value="3">Normal (3 em)</option>
+                <option value="4.5">Large (4.5 em)</option>
+              </select>
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={s.clientWritesAlt} onChange={(e) => update({ clientWritesAlt: e.target.checked })} />
+              <span>Client writes picture words</span>
+              <small>Hide missing picture-word alerts when the client supplies descriptions separately</small>
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={s.cloudFix} onChange={(e) => toggleCloudFix(e.target.checked)} />
+              <span>Allow optional online helper</span>
+              <small>Off = everything stays on this computer. On = sends page text or pictures online only when you ask for an online suggestion.</small>
+            </label>
+          </div>
+        </section>
+      )}
+      {pane === 'admin' && (
+      <>
       <section className="card">
         <h2>Settings</h2>
         <p className="muted">
@@ -304,6 +355,8 @@ export function SettingsFlow() {
           </details>
         )}
       </section>
+      </>
+      )}
       {confirmReset && (
         <ConfirmDialog
           title="Are you sure?"

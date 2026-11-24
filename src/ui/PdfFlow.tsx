@@ -435,7 +435,9 @@ export function PdfFlow() {
               <li><strong>Print PDF</strong> — used when there is no Word file. Text, fonts, pictures and page numbers are read from the published pages. Attach it beside a Word file only to compare those pages afterwards.</li>
               <li><strong>Cover</strong> — a JPG or PNG. The manuscript does not include the final cover.</li>
             </ul>
-            Nothing is uploaded: the files are read in this browser.
+            {settings().cloudFix
+              ? 'Optional online helper is ON (see Settings): text or pictures are sent online only when you ask for a suggestion.'
+              : 'Everything stays on this computer.'}
           </Help>
           <StepNav onNext={onAnalyse} next={docx ? 'Read the Word file' : 'Read the PDF'} nextDisabled={!!busy} needs={!pdf && !docx ? [{ id: 'file:source', label: 'Add the print PDF or the Word manuscript', group: 'source file', kind: 'choice' }] : []} />
         </section>

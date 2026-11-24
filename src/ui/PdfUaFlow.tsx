@@ -268,7 +268,10 @@ export function PdfUaFlow() {
             <li><strong>Plates</strong> — the plate section when it is a PDF of its own: it is added after the book, tagged with it and gets a “Plate” bookmark.</li>
             <li><strong>Extra PDFs</strong> — plates or inserts printed separately, appended at the end.</li>
           </ul>
-          Files stay on this computer. The optional online helper is off unless you switch it on in Settings. At the end, open the result in PAC (PDF Accessibility Checker) for the official report.
+          {settings().cloudFix
+            ? 'Optional online helper is ON (see Settings): text or pictures are sent online only when you ask for a suggestion.'
+            : 'Everything stays on this computer.'}{' '}
+          At the end, open the result in PAC (PDF Accessibility Checker) for the official report.
         </Help>
         <StepNav onNext={onAnalyse} next="Analyse" nextDisabled={!!busy} needs={pdf ? [] : [{ id: 'file:pdf', label: 'Add the print PDF', group: 'print PDF', kind: 'choice' }]} />
       </section>

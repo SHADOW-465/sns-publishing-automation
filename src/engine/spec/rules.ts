@@ -77,6 +77,13 @@ export const RULES: Rule[] = [
     origin: 'V2 row 4',
   },
   {
+    id: 'DOC-03', group: 'Pages and language', title: 'Default book language', kind: 'free', type: 'choice', key: 'defaultLanguage',
+    help: 'The language used when a book does not declare one.',
+    choices: [['es', 'Spanish'], ['en', 'English'], ['de', 'German'], ['fr', 'French'], ['it', 'Italian'], ['pt', 'Portuguese'], ['ca', 'Catalan'], ['nl', 'Dutch'], ['pl', 'Polish'], ['sv', 'Swedish'], ['da', 'Danish'], ['tr', 'Turkish'], ['ru', 'Russian'], ['el', 'Greek'], ['ar', 'Arabic'], ['he', 'Hebrew']],
+    keywords: ['default book language', 'idioma por defecto del libro'],
+    origin: 'Settings',
+  },
+  {
     id: 'PG-01', group: 'Pages and language', title: 'Where page markers go', kind: 'locked', type: 'fixed',
     help: 'Each printed page number is marked exactly where that page starts in the text, also on contents pages.',
     keywords: ['page number placement', 'pagebreak', 'page marker', 'número de página', 'salto de página'],
@@ -409,6 +416,13 @@ export const RULES: Rule[] = [
     choices: [['error', 'Must be fixed before download'], ['warn', 'Only a warning']],
     keywords: ['alt text', 'texto alternativo', 'image description', 'descripción de imagen'],
     origin: 'EPUB Accessibility 1.1',
+  },
+  {
+    id: 'A11Y-02', group: 'Quality check', title: 'Client writes picture words', kind: 'free', type: 'bool', key: 'clientWritesAlt',
+    help: 'When this is on, missing picture-word alerts stay hidden, because the client supplies the descriptions separately.',
+    choices: onOff,
+    keywords: ['client writes picture words', 'el cliente escribe las descripciones'],
+    origin: 'Settings',
   },
   {
     id: 'IMG-002', group: 'Quality check', title: 'Length of a short picture description', kind: 'free', type: 'number', key: 'altMaxChars', unit: 'characters', min: 40, max: 500,

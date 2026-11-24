@@ -405,7 +405,9 @@ export function IndesignFlow() {
               <li><strong>Book_Details</strong> — the client’s workbook for this book. Each file takes the name, epub:type and role of its row; a row that matches nothing is reported.</li>
               <li><strong>Print PDF</strong> — e-books carry the printed page numbers (“go to page 45”), so classes and citations match the paper book. The PDF lets the tool put back any InDesign dropped and check all of them.</li>
             </ul>
-            Nothing is uploaded: the files are read in this browser.
+            {settings().cloudFix
+              ? 'Optional online helper is ON (see Settings): text or pictures are sent online only when you ask for a suggestion.'
+              : 'Everything stays on this computer.'}
           </Help>
           <StepNav onNext={onAnalyse} next="Read the files" nextDisabled={!!busy} needs={fileNeeds}>
             {!exp ? 'Add the InDesign export to start.' : !cover ? 'You can add the cover later, before building.' : ''}

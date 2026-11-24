@@ -12,6 +12,7 @@ import { OUTPUT_KINDS, type OutputKind } from './engine/output/standards.ts'
 import { CLIENT_FILES } from './clients/index.ts'
 import { store } from './engine/spec/store.ts'
 import { setJobChoice } from './ui/job-choice.ts'
+import { settings } from './engine/settings.ts'
 
 loadSettings() // house settings saved in this browser apply from the first build
 
@@ -67,6 +68,10 @@ const TITLES: Record<Tab, [string, string]> = {
 
 export function App() {
   const [tab, setTab] = useState<Tab>('home')
+  const [, setHouseRev] = useState(0)
+  const privacy = settings().cloudFix
+    ? 'Optional online helper is ON (see Settings): text or pictures are sent online only when you ask for a suggestion.'
+    : 'Everything stays on this computer.'
   const nav = (id: Tab, label: string, icon: IconName) => (
     <button key={id} className={tab === id ? 'nav-item on' : 'nav-item'} onClick={() => setTab(id)} aria-current={tab === id ? 'page' : undefined}>
       <Icon name={icon} /> <span>{label}</span>
@@ -99,7 +104,7 @@ export function App() {
           </div>
         )}
         <p className="side-foot">
-          <Icon name="lock" size={15} /> Files stay on this computer. The optional online helper is off unless you switch it on in Settings.
+          <Icon name="lock" size={15} /> <span>{privacy}</span>
         </p>
       </aside>
       <main className="main">
@@ -126,7 +131,7 @@ export function App() {
           <CheckFlow />
         </div>
         <div hidden={tab !== 'settings'}>
-          <SettingsFlow />
+          <SettingsFlow onSaved={() => setHouseRev((n) => n + 1)} />
         </div>
         {location.protocol !== 'file:' && (
           <div hidden={tab !== 'invites'}>
