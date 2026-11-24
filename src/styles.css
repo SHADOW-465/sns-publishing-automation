@@ -175,6 +175,24 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .stepnav { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--rule); min-width: 0; }
 .stepnav > :last-child { margin-left: auto; }
 
+/* ---- shared 3-step bar ---------------------------------------------------------------------- */
+.simple-steps { margin: 0 0 16px; }
+.simple-steps-row { display: flex; align-items: stretch; background: var(--sheet); border: 1px solid var(--rule); border-radius: 14px; box-shadow: var(--shadow); overflow: hidden; }
+.simple-steps ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); flex: 1; min-width: 0; }
+.simple-steps li { min-width: 0; }
+.simple-steps li + li { border-left: 1px solid var(--rule); }
+.simple-steps ol button { width: 100%; height: 100%; display: flex; gap: 10px; align-items: center; text-align: left; border: 0; border-radius: 0; padding: 12px 14px; background: none; position: relative; }
+.simple-steps ol button:hover { background: var(--sunk); }
+.simple-steps strong { display: block; font-size: 14px; font-weight: 600; }
+.simple-steps .n { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; border: 1.5px solid var(--rule-2); font-weight: 600; font-size: 12.5px; color: var(--ink-3); background: var(--sheet); }
+.simple-steps li.done .n { background: var(--ok); color: var(--sheet); border-color: var(--ok); }
+.simple-steps li.on button { background: var(--accent-soft); }
+.simple-steps li.on button::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--accent); }
+.simple-steps li.on .n { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.simple-steps li.on strong { color: var(--accent); }
+.simple-steps-right { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-left: 1px solid var(--rule); flex: none; }
+.step-hint { margin: 8px 2px 0; padding: 8px 12px; border-radius: 10px; background: var(--warn-soft); color: var(--warn); font-size: 13.5px; }
+
 /* ---- files ---------------------------------------------------------------------------------- */
 .drops { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-bottom: 14px; }
 .drop { position: relative; border: 1.5px dashed var(--rule-2); border-radius: 12px; background: var(--paper); transition: border-color 160ms var(--ease), background 160ms var(--ease); }
