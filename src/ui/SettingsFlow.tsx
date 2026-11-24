@@ -194,7 +194,7 @@ export function SettingsFlow() {
       <section className="card">
         <h2>Online fix</h2>
         <p className="muted">
-          Files stay on this computer. The optional online fix (off by default) sends page text and pictures to an online service when you choose “Fix with AI” or draft picture descriptions without your own API key.
+          Files stay on this computer. The optional online helper is off unless you switch it on in Settings. When it is on, “Fix with AI” and picture drafting send page text and pictures to an online service. A saved API key does not send anything while this is off.
         </p>
         <label className="row small">
           <input type="checkbox" checked={s.cloudFix} onChange={(e) => toggleCloudFix(e.target.checked)} />
@@ -205,7 +205,7 @@ export function SettingsFlow() {
       <section className="card">
         <h2>Picture descriptions</h2>
         <p className="muted">
-          Optional. A vision model drafts a short description of each picture that does not have one yet. The picture and its caption are sent to the address below.
+          Optional. A vision model drafts a short description of each picture that does not have one yet. The picture and its caption are sent to the address below only when the online helper above is switched on.
           Groq is the default. OpenRouter, or any other OpenAI-compatible address, works too. The key stays in this browser and is never written into the book.
         </p>
         <div className="form">
@@ -237,13 +237,13 @@ export function SettingsFlow() {
             <input type="password" autoComplete="off" value={vision.apiKey} placeholder="Stored in this browser only" onChange={(e) => (setVision({ ...vision, apiKey: e.target.value }), saveVisionConfig({ ...vision, apiKey: e.target.value }))} />
           </label>
         </div>
-        {!vision.apiKey.trim() && (
-          <p className="muted">
-            {s.cloudFix
-              ? 'With no key here, picture descriptions use the optional online fix enabled above. Add a key here to call your own provider straight from this browser.'
-              : 'With no key here and the optional online fix off, no pictures are sent online. Enable Online fix above or add an API key here to draft descriptions.'}
-          </p>
-        )}
+        <p className="muted">
+          {s.cloudFix
+            ? vision.apiKey.trim()
+              ? 'The online helper is on. Picture descriptions are sent to the address above with the key saved in this browser.'
+              : 'The online helper is on. With no key here, picture descriptions use the app’s online service.'
+            : 'The optional online helper is off, so no pictures are sent, even with a key saved here. Switch it on under Online fix.'}
+        </p>
       </section>
 
       <section className="card">

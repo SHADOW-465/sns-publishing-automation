@@ -1,7 +1,7 @@
 // Optional picture descriptions from a vision model, through any OpenAI-compatible chat API.
-// Off unless a key is typed in Settings or the optional online fix is switched on in Settings. The key stays in this browser (localStorage) and is never
-// written into a book, a spec, or the repository. Groq is the default; OpenRouter or any other
-// base URL works the same way.
+// Off unless the optional online fix is switched on in Settings. A saved API key does not turn it on.
+// The key stays in this browser (localStorage) and is never written into a book, a spec, or the repository.
+// Groq is the default; OpenRouter or any other base URL works the same way.
 
 import { ALT_AIM, fitAlt, repeatsCaption } from './alt.ts'
 import { extOf, mediaType } from './image.ts'
@@ -187,7 +187,7 @@ export interface AltDraftResult {
 }
 
 const NO_SERVER = 'The picture AI did not answer (the app’s own AI route is not reachable or is not set up).'
-const CLOUD_OFF = 'Online fix is off (enable it in Settings, or add an API key).'
+const CLOUD_OFF = 'Online fix is off. Switch it on in Settings.'
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 type Fetch = typeof fetch
@@ -232,8 +232,9 @@ async function once(cfg: VisionConfig, prompt: string, image: string, doFetch: F
 }
 
 /**
- * Draft a description for each picture. Without a key, nothing is sent.
- * A draft that only repeats the caption is returned empty. One refused key stops the batch.
+ * Draft a description for each picture. Nothing is sent unless the optional online fix is on.
+ * A saved API key does not bypass that switch. A draft that only repeats the caption is returned empty.
+ * One refused key stops the batch.
  */
 export async function draftPictureAlts(
   items: AltDraftRequest[],
@@ -242,14 +243,12 @@ export async function draftPictureAlts(
   onProgress?: (done: number, total: number) => void,
   doFetch: Fetch = fetch,
 ): Promise<AltDraftResult[]> {
-  // no key typed in Settings: only use the app's own server route when the optional online fix is enabled
-  if (!cfg.apiKey.trim()) {
-    if (!settings().cloudFix) {
-      onProgress?.(items.length, items.length)
-      return items.map((item) => ({ id: item.id, alt: '', longDesc: '', decorative: false, kind: '', error: CLOUD_OFF }))
-    }
-    return draftViaServer(items, lang, onProgress, doFetch)
+  if (!settings().cloudFix) {
+    onProgress?.(items.length, items.length)
+    return items.map((item) => ({ id: item.id, alt: '', longDesc: '', decorative: false, kind: '', error: CLOUD_OFF }))
   }
+  // no key typed in Settings: the app's own server route, still only because the switch above is on
+  if (!cfg.apiKey.trim()) return draftViaServer(items, lang, onProgress, doFetch)
   const out: AltDraftResult[] = []
   for (let i = 0; i < items.length; i++) {
     onProgress?.(i, items.length)

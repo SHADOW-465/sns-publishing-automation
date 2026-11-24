@@ -48,6 +48,8 @@ test('JSON classifies decoration, a chart, and a text picture; plain text still 
 })
 
 test('a mocked model returns the three classes and drops a caption repeat', async () => {
+  setSettings({ cloudFix: true })
+  try {
   const replies = [
     '{"kind":"decorative","decorative":true,"alt":"flourish","longdesc":""}',
     '{"kind":"diagram","decorative":false,"alt":"The airfield drainage","longdesc":"North ditch 2 m, south ditch 4 m."}',
@@ -71,6 +73,9 @@ test('a mocked model returns the three classes and drops a caption repeat', asyn
   assert.equal(out[2].alt, 'A Dark History of Birmingham')
   assert.equal(out[3].alt, '')
   assert.match(out[3].error ?? '', /caption/)
+  } finally {
+    setSettings(DEFAULT_SETTINGS)
+  }
 })
 
 test('a decorative draft is an unapproved empty alt, and a chart keeps its long description', () => {

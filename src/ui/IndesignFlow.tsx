@@ -267,16 +267,17 @@ export function IndesignFlow() {
   const inline = images.filter((i) => i.placement !== 'drop')
   const needAlt = inline.filter((i) => !i.decorative && (!i.alt.trim() || isPlaceholderAlt(i.alt)))
   const pendingAi = inline.filter((i) => i.source === 'ai' && !i.approved)
-  // the picture AI is always there: the key typed in Settings, else the app's own server route (api/ai-fix)
-  const visionOn = true
+  // picture drafting uses the same switch as the online fix. A saved key does not turn it on.
+  const visionOn = settings().cloudFix
   const fileOf = (im: ImageChoice) => im.src.split('/').pop()!
   const pictureNeed = (im: ImageChoice, why: string): Need => ({ id: 'alt:' + im.src, label: `Picture ${fileOf(im)}: ${why}`, group: 'picture', kind: 'choice', target: targetId('alt:' + im.src), where: `picture file ${fileOf(im)}` })
   const outputNeed = (p: { message: string; ruleId?: string }, i: number): Need => ({ id: 'output:' + i, label: p.message, group: 'setting', kind: 'choice', where: p.ruleId ? `rule ${p.ruleId}` : undefined })
   const noAlt = 'no description yet'
   const unapproved = 'AI description not approved yet'
   const pictureNeeds: Need[] = [...outputErrors.map(outputNeed), ...needAlt.map((im) => pictureNeed(im, noAlt)), ...pendingAi.filter((im) => !needAlt.includes(im)).map((im) => pictureNeed(im, unapproved))]
-  /** asks the vision model for the pictures given; returns the new list (nothing is set here) and what happened to each */
+  /** asks the vision model for the pictures given; returns the new list (nothing is set here) and what happened to each. With the switch off, no request is made. */
   const draftFor = async (targets: ImageChoice[], list: ImageChoice[]) => {
+    if (!settings().cloudFix) return undefined
     const drafted = await draftPictureAlts(
       targets.map((im) => {
         const bytes = analysis!.ex.images.get(im.src) ?? new Uint8Array()
@@ -296,24 +297,31 @@ export function IndesignFlow() {
   }
   const draftImages = (targets: ImageChoice[]) =>
     run(targets.length === 1 ? 'Drafting a description…' : 'Drafting picture descriptions…', async () => {
-      const { next, drafted } = await draftFor(targets, images)
+      const draftedNow = await draftFor(targets, images)
+      if (!draftedNow) {
+        setNotice('The optional online helper is off. Switch it on in Settings.')
+        return
+      }
+      const { next, drafted } = draftedNow
       setImages(next)
       setStale(true)
       const failed = drafted.filter((d) => d.error)
       const kept = drafted.filter((d) => d.alt || d.decorative).length
       setNotice(failed[0]?.error ?? `Drafted ${kept} description(s). Each one needs approval.`)
     })
-  /** Fix with AI on the pictures: the vision model describes the ones without a description (when a key is set), every AI draft is
+  /** Fix with AI on the pictures: the vision model describes the ones without a description only when the online helper is on, every AI draft is
    *  approved, and a setting that breaks the chosen kind of e-book takes the standard's own value. What cannot be decided is written as left. */
   const fixPictures = (): Promise<{ notes: DecisionNote[]; over: { images: ImageChoice[]; spec?: Spec } } | undefined> =>
     run('Deciding the pictures…', async () => {
       const notes: DecisionNote[] = []
       let list = images
       if (visionOn && needAlt.length) {
-        const { next, drafted } = await draftFor(needAlt, list)
-        list = next
-        const failed = drafted.find((d) => d.error)
-        if (failed) setNotice(failed.error)
+        const draftedNow = await draftFor(needAlt, list)
+        if (draftedNow) {
+          list = draftedNow.next
+          const failed = draftedNow.drafted.find((d) => d.error)
+          if (failed) setNotice(failed.error)
+        }
       }
       list = list.map((im) => (im.placement !== 'drop' && im.source === 'ai' && !im.approved ? { ...im, approved: true } : im))
       for (const before of inline) {
@@ -491,9 +499,13 @@ export function IndesignFlow() {
             </p>
           )}
           <div className="row">
-            <button onClick={() => draftImages(needAlt)} disabled={!!busy || !visionOn || needAlt.length === 0} title={visionOn ? 'Asks the vision model only for pictures that have no description' : 'Add an API key in Settings'}>
-              Draft the missing descriptions
-            </button>
+            {visionOn ? (
+              <button onClick={() => draftImages(needAlt)} disabled={!!busy || !visionOn || needAlt.length === 0} title="Asks the vision model only for pictures that have no description">
+                Draft the missing descriptions
+              </button>
+            ) : (
+              <p className="muted">The optional online helper is off. Switch it on in Settings to draft picture descriptions.</p>
+            )}
             {pendingAi.length > 0 && <button onClick={() => (setImages(images.map((im) => (im.source === 'ai' && !im.approved ? { ...im, approved: true } : im))), setStale(true))}>Approve all reviewed</button>}
           </div>
           {images.length === 0 && <p className="muted">This book has no pictures besides the cover.</p>}

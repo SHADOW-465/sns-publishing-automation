@@ -59,9 +59,21 @@ test('without a key and with online fix enabled, the picture goes to the app’s
   }
 })
 
+test('a saved API key does not send pictures when the online fix is off', async () => {
+  setSettings(DEFAULT_SETTINGS)
+  let calls = 0
+  const spy = (async () => { calls++; return Response.json({ choices: [{ message: { content: 'should not happen' } }] }) }) as typeof fetch
+  const out = await draftPictureAlts([item], 'en', { ...cfg, apiKey: 'sk-stored' }, undefined, spy)
+  assert.equal(calls, 0)
+  assert.equal(out[0].alt, '')
+  assert.match(out[0].error ?? '', /Online fix is off/i)
+})
+
 test('the request uses the configured model and retries after a rate limit', async () => {
+  setSettings({ cloudFix: true })
   const seen: { url: string; auth: string; model: string; prompt: string; image: string }[] = []
   let n = 0
+  try {
   const out = await draftPictureAlts([item], 'de-DE', cfg, undefined, async (url, init) => {
     n++
     const body = JSON.parse(String(init?.body))
@@ -79,9 +91,14 @@ test('the request uses the configured model and retries after a rate limit', asy
   assert.match(seen[0].image, /^data:image\/jpeg;base64,/)
   assert.equal(out[0].alt, 'Eine rote Halle am Rand des Feldes.')
   assert.equal(out[0].error, undefined)
+  } finally {
+    setSettings(DEFAULT_SETTINGS)
+  }
 })
 
 test('a draft that repeats the caption is not kept, and a refused key stops the batch', async () => {
+  setSettings({ cloudFix: true })
+  try {
   const same = await draftPictureAlts([item], 'de', cfg, undefined, async () => Response.json({ choices: [{ message: { content: 'Die alte Halle' } }] }))
   assert.equal(same[0].alt, '')
   assert.match(same[0].error ?? '', /caption/)
@@ -94,6 +111,9 @@ test('a draft that repeats the caption is not kept, and a refused key stops the 
     /refused/,
   )
   assert.equal(n, 1)
+  } finally {
+    setSettings(DEFAULT_SETTINGS)
+  }
 })
 
 test('the key stays in localStorage under its own name', () => {

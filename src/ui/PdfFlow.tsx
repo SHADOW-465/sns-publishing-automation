@@ -268,8 +268,8 @@ export function PdfFlow() {
   }
   const todo = result ? result.pictures.filter((p) => needsPictureDescription(p, alt)) : []
   const pendingAi = result ? result.pictures.filter((p) => p.source === 'ai' && !p.approved && (p.decorative || (!!p.alt.trim() && !isPlaceholderAlt(p.alt)))) : []
-  // the picture AI is always there: the key typed in Settings, else the app's own server route (api/ai-fix)
-  const visionOn = true
+  // picture drafting uses the same switch as the online fix. A saved key does not turn it on.
+  const visionOn = settings().cloudFix
   const errors = (report ? deliveryCounts(report, result?.review ?? []).errors : 0) + (ec?.errors.length ?? 0) + (a11y?.errors.length ?? 0)
   const outputKind = (meta?.profile ?? settings().defaultProfile) === 'standard' ? 'standard-epub' as const : 'accessible-epub' as const
   const outputProblems = meta ? outputViolations(outputKind, { ...settings(), ...fixedSettings }) : []
@@ -302,8 +302,9 @@ export function PdfFlow() {
     if (!cover) notes.push({ step: 'Book details', item: coverNeed.label, chosen: 'A plain placeholder cover was used. Add the real cover before publishing.', how: 'guess', where: coverNeed.where })
     return { notes, over: { meta: d.meta, fix } }
   }
-  /** asks the vision model for the pictures given; nothing is set here */
+  /** asks the vision model for the pictures given; nothing is set here. With the switch off, no request is made. */
   const draftNext = async (paths: string[]) => {
+    if (!settings().cloudFix) return undefined
     const targets = result!.pictures.filter((p) => paths.includes(p.path))
     const drafted = await draftPictureAlts(
       targets.map((p) => {
@@ -318,16 +319,18 @@ export function PdfFlow() {
     for (const d of drafted) if (d.alt || d.longDesc || d.decorative) next[d.id] = { alt: d.alt, longDesc: d.longDesc, decorative: d.decorative, approved: false }
     return { next, drafted }
   }
-  /** Fix with AI on the pictures: the vision model describes the ones without a description (when a key is set) and every AI draft is approved. */
+  /** Fix with AI on the pictures: the vision model describes the ones without a description only when the online helper is on, and every AI draft is approved. */
   const fixPictures = (): Promise<{ notes: DecisionNote[]; over: Over } | undefined> =>
     run('Deciding the pictures…', async () => {
       if (!result) return { notes: [], over: {} }
       let next = { ...ai }
       if (visionOn && todo.length) {
         const r = await draftNext(todo.map((p) => p.path))
-        next = r.next
-        const failed = r.drafted.find((d) => d.error)
-        if (failed) setNotice(failed.error)
+        if (r) {
+          next = r.next
+          const failed = r.drafted.find((d) => d.error)
+          if (failed) setNotice(failed.error)
+        }
       }
       const notes: DecisionNote[] = []
       for (const p of result.pictures.filter((x) => todo.includes(x) || pendingAi.includes(x))) {
@@ -372,7 +375,12 @@ export function PdfFlow() {
   const draftPictures = (paths: string[]) =>
     run(paths.length === 1 ? 'Drafting a description…' : 'Drafting picture descriptions…', async () => {
       if (!result) return
-      const { next, drafted } = await draftNext(paths)
+      const draftedNow = await draftNext(paths)
+      if (!draftedNow) {
+        setNotice('The optional online helper is off. Switch it on in Settings.')
+        return
+      }
+      const { next, drafted } = draftedNow
       setAi(next)
       const failed = drafted.filter((d) => d.error)
       setNotice(failed[0]?.error ?? `Drafted ${drafted.filter((d) => d.alt || d.decorative).length} description(s). Each one needs approval.`)
@@ -665,9 +673,13 @@ function Pictures({ result, alt, setAlt, onBack, onNext, choices, busy, todo, pe
         </p>
       )}
       <div className="row">
-        <button onClick={onDraft} disabled={busy || !visionOn || todo === 0} title={visionOn ? 'Asks the vision model only for pictures that have no description' : 'Add an API key in Settings'}>
-          Draft the missing descriptions
-        </button>
+        {visionOn ? (
+          <button onClick={onDraft} disabled={busy || !visionOn || todo === 0} title="Asks the vision model only for pictures that have no description">
+            Draft the missing descriptions
+          </button>
+        ) : (
+          <p className="muted">The optional online helper is off. Switch it on in Settings to draft picture descriptions.</p>
+        )}
         {pending > 0 && <button onClick={onApproveAll} disabled={busy}>Approve all reviewed</button>}
         <label className="button">
           Load picture descriptions

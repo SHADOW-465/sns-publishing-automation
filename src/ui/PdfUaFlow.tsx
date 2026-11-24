@@ -12,7 +12,8 @@ import type { GateOverride } from '../engine/check/exportgate.ts'
 import { browserRaster } from './raster-browser.ts'
 import { UA_ROLES, UA_ROLE_HELP, type UaRole, type UaStyle } from '../engine/pdfua/structure.ts'
 import { specForFigures, type UaAnalysis } from '../engine/pdfua/index.ts'
-import { draftPictureAlts, mimeOf, visionConfig } from '../engine/epub/alt-ai.ts'
+import { settings } from '../engine/settings.ts'
+import { draftUaPictures } from './ua-draft.ts'
 import { readRequirements } from '../engine/spec/requirements.ts'
 import { jobChoice } from './job-choice.ts'
 import { InstructionCard, loadApplied } from './InstructionCard.tsx'
@@ -146,28 +147,22 @@ export function PdfUaFlow() {
       setNotice(`Loaded ${pictures.length} picture description${pictures.length === 1 ? '' : 's'}. ${n} match a caption on this PDF. A typed description still wins.`)
     })
 
-  // the picture AI is always there: the key typed in Settings, else the app's own server route (api/ai-fix)
-  const visionOn = true
-  /** asks the vision model for the pictures given; nothing is set here */
+  // picture drafting uses the same switch as the online fix. A saved key does not turn it on.
+  const visionOn = settings().cloudFix
+  /** asks the vision model for the pictures given; nothing is set here. With the switch off, no request is made. */
   const draftNext = async (keys: string[]) => {
-    const targets = a!.figures.filter((f) => keys.includes(f.key) && f.thumb && f.thumb.length)
-    if (!targets.length) return undefined
-    const drafted = await draftPictureAlts(
-      targets.map((f) => ({ id: f.key, bytes: f.thumb!, mime: mimeOf('picture.jpg', f.thumb!), caption: f.caption, nearby: '' })),
-      meta?.lang || 'en',
-      visionConfig(),
-      (done, total) => setProgress({ done, total }),
-    )
+    const r = await draftUaPictures(a!.figures, keys, meta?.lang || 'en', (done, total) => setProgress({ done, total }))
+    if (!r.ok) return r
     const next = { ...ai }
-    for (const d of drafted) if (d.alt || d.longDesc || d.decorative) next[d.id] = { alt: d.alt, longDesc: d.longDesc, decorative: d.decorative, approved: false }
-    return { next, drafted }
+    for (const d of r.drafted) if (d.alt || d.longDesc || d.decorative) next[d.id] = { alt: d.alt, longDesc: d.longDesc, decorative: d.decorative, approved: false }
+    return { ok: true as const, next, drafted: r.drafted }
   }
   const draftFigures = (keys: string[]) =>
     run(keys.length === 1 ? 'Drafting a description…' : 'Drafting picture descriptions…', async () => {
       if (!a) return
       const r = await draftNext(keys)
-      if (!r) {
-        setNotice('Those pictures have no preview to send to the vision model.')
+      if (!r.ok) {
+        setNotice(r.reason === 'off' ? 'The optional online helper is off. Switch it on in Settings.' : 'Those pictures have no preview to send to the vision model.')
         return
       }
       setAi(r.next)
@@ -190,7 +185,7 @@ export function PdfUaFlow() {
       ]
     : []
   /** Fix with AI: a missing title takes the file name and a missing language the one the text is in (or English); the vision model describes the pictures
-   *  without a description (when a key is set); every AI draft is approved. What cannot be decided is written as left. */
+   *  without a description only when the online helper is on; every AI draft is approved. What cannot be decided is written as left. */
   const fixBuild = (): Promise<{ notes: DecisionNote[]; over: Over } | undefined> =>
     run('Deciding the open items…', async () => {
       const notes: DecisionNote[] = []
@@ -208,7 +203,7 @@ export function PdfUaFlow() {
       let next = { ...ai }
       if (visionOn && todoFigs.length) {
         const r = await draftNext(todoFigs.map((f) => f.key))
-        if (r) {
+        if (r.ok) {
           next = r.next
           const failed = r.drafted.find((d) => d.error)
           if (failed) setNotice(failed.error)
@@ -273,7 +268,7 @@ export function PdfUaFlow() {
             <li><strong>Plates</strong> — the plate section when it is a PDF of its own: it is added after the book, tagged with it and gets a “Plate” bookmark.</li>
             <li><strong>Extra PDFs</strong> — plates or inserts printed separately, appended at the end.</li>
           </ul>
-          Everything runs in this browser; nothing is uploaded. At the end, open the result in PAC (PDF Accessibility Checker) for the official report.
+          Files stay on this computer. The optional online helper is off unless you switch it on in Settings. At the end, open the result in PAC (PDF Accessibility Checker) for the official report.
         </Help>
         <StepNav onNext={onAnalyse} next="Analyse" nextDisabled={!!busy} needs={pdf ? [] : [{ id: 'file:pdf', label: 'Add the print PDF', group: 'print PDF', kind: 'choice' }]} />
       </section>
@@ -412,7 +407,11 @@ function Figures({ a, alt, setAlt, decorative, setDecorative, ai, busy, visionOn
         <input type="file" accept=".xlsx,.xls,.csv" onChange={(e) => { const f = e.target.files?.[0]; if (f) onSheet(f); e.target.value = '' }} />
       </label>
             <div className="row">
-        <button onClick={onDraft} disabled={busy || !visionOn || todo.length === 0}>Draft the missing descriptions</button>
+        {visionOn ? (
+          <button onClick={onDraft} disabled={busy || !visionOn || todo.length === 0}>Draft the missing descriptions</button>
+        ) : (
+          <p className="muted">The optional online helper is off. Switch it on in Settings to draft picture descriptions.</p>
+        )}
         <label>
           <input type="radio" checked={filter === 'todo'} onChange={() => setFilter('todo')} /> Needs a description ({todo.length})
         </label>
