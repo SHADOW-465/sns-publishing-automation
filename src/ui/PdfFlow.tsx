@@ -4,6 +4,7 @@ import { BookDetails, remember, useObjectUrls } from './shared.tsx'
 import { plainError } from './plain-words.ts'
 import { StepNav, Help, Status, Outline, runEpubcheck, runAccessibility, type A11yResult } from './wizard.tsx'
 import { SimpleSteps } from './SimpleSteps.tsx'
+import { useUndo } from './use-undo.ts'
 import { PublisherRules, SpecStep } from './SpecStep.tsx'
 import type { ValidatorResult } from '../engine/check/gate.ts'
 import { reviewList, blockingItems, acceptable } from '../engine/review/confidence.ts'
@@ -71,6 +72,19 @@ type PdfSnap = {
   navs: Record<number, string>
 }
 
+type PdfEdit = {
+  meta?: BookMeta
+  styles: PdfStyleInfo[]
+  alt: Record<string, string>
+  ai: Record<string, AiDraft>
+  navs: Record<number, string>
+  types: Record<number, SectionType>
+  ignored: Set<string>
+  result?: PdfBuildResult
+  report?: CheckReport
+  gate?: ExportGate
+}
+
 export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackToAdd?: () => void }) {
   const [step, setStep] = useState<0 | 1 | 2>(1)
   const [rulesOpen, setRulesOpen] = useState(false)
@@ -108,6 +122,36 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
   const [spec, setSpec] = useState<Spec>()
   const rn = useReviewNotes()
   const chosenClient = (fallback: string) => jobChoice()?.client?.trim() || fallback
+  const undo = useUndo<PdfEdit>()
+  const burst = useRef<{ label: string; at: number } | undefined>(undefined)
+  // One burst of typing is a single undo step, so a word does not fill the stack.
+  const pushUndo = (label: string) => {
+    const now = Date.now()
+    if (burst.current?.label === label && now - burst.current.at < 1500) {
+      burst.current = { label, at: now }
+      return
+    }
+    burst.current = { label, at: now }
+    undo.push(label, { meta, styles, alt, ai, navs, types, ignored: ignoredIds, result, report, gate })
+  }
+  const onUndo = () => {
+    const entry = undo.undo()
+    if (!entry) return
+    burst.current = undefined
+    const s = entry.state
+    setMeta(s.meta)
+    setStyles(s.styles)
+    setAlt(s.alt)
+    setAi(s.ai)
+    setNavs(s.navs)
+    setTypes(s.types)
+    setIgnoredIds(new Set(s.ignored))
+    setResult(s.result)
+    setReport(s.report)
+    setGate(s.gate)
+    setNotice('Undid: ' + entry.label)
+    setStale(true)
+  }
   const scCache = useRef<{ key: string; words: string[] } | undefined>(undefined)
 
   /** a failed job shows its error and returns undefined: the person can try again or go on anyway */
@@ -305,7 +349,7 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
     if (then === 1 || then === 2) setStep(then)
   }
   const buildAnd = (then?: number, over?: Over) => run('Building the e-book…', () => rebuild(then, over))
-  const setRole = (key: string, role: PdfRole) => (setStyles((s) => s.map((x) => (x.key === key ? { ...x, role, unsure: false } : x))), setStale(true))
+  const setRole = (key: string, role: PdfRole) => (pushUndo('Changed heading'), setStyles((s) => s.map((x) => (x.key === key ? { ...x, role, unsure: false } : x))), setStale(true))
 
   const ready = !!book || !!wordBook
   const structureReview = result && meta
@@ -419,6 +463,7 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
   /** Fix with AI at the end: the structure and the pictures are decided, then the file is built and checked again */
   const onFixAction = (action: FixAction) => {
     if (action.type === 'ignore') {
+      pushUndo('Kept as it is')
       setIgnoredIds((s) => new Set(s).add(action.item.id))
       setNotice('Kept as it is.')
       return
@@ -434,6 +479,7 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
         setNotice(fixed.note)
         return
       }
+      pushUndo(action.type === 'join-word' ? 'Joined split word' : 'Removed hidden dash')
       const built = result
       void run('Checking the e-book…', async () => {
         const epub = repackEpub(fixed.files)
@@ -453,6 +499,7 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
         return
       }
       const next = { ...meta, ...patch.patch }
+      pushUndo('Changed book details')
       setMeta(next)
       setNotice('Book details saved. Updating the check…')
       void buildAnd(undefined, { meta: next })
@@ -466,6 +513,7 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
         return
       }
       const next = styles.map((s) => (s.key === key ? { ...s, role: role as PdfRole, unsure: false } : s))
+      pushUndo('Changed heading')
       setStyles(next)
       setNotice(`“${key}” is now ${action.role}. Updating the check…`)
       void buildAnd(undefined, { styles: next })
@@ -478,6 +526,7 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
         return
       }
       const next = { ...types, [i]: action.sectionType as SectionType }
+      pushUndo('Changed section type')
       setTypes(next)
       setNotice('Section updated. Updating the check…')
       void buildAnd(undefined, { types: next })
@@ -495,12 +544,14 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
     }
     if (action.type === 'mark-decorative') {
       const next = { ...ai, [pic.path]: { alt: '', decorative: true, approved: true } }
+      pushUndo('Marked picture as decoration')
       setAi(next)
       setNotice('Marked as decoration. Updating the check…')
       void buildAnd(undefined, { ai: next })
       return
     }
     const nextAlt = { ...alt, [pic.path]: action.text.trim() }
+    pushUndo('Changed picture words')
     setAlt(nextAlt)
     setNotice('Picture words saved. Updating the check…')
     void buildAnd(undefined, { alt: nextAlt })
@@ -571,6 +622,8 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
   useEffect(() => {
     if (!launch || seenLaunch.current === launch.id) return
     seenLaunch.current = launch.id
+    undo.clear()
+    burst.current = undefined
     const docxNow = launchFile(launch.items, 'word')
     const pdfNow = launchFile(launch.items, 'pdf')
     const coverNow = launchFile(launch.items, 'cover')
@@ -598,7 +651,7 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
 
   return (
     <div className="flow">
-      <SimpleSteps at={step} canCheck={!!ready} canDownload={!!ready} onGo={onGo} />
+      <SimpleSteps at={step} canCheck={!!ready} canDownload={!!ready} onGo={onGo} undoCount={undo.count} undoLabel={undo.lastLabel} onUndo={onUndo} />
       <Status busy={busy} error={error} notice={notice} progress={progress} />
 
       {step === 1 && (
@@ -627,7 +680,7 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
           <summary>Edit all book details</summary>
           <BookDetails
             meta={meta}
-            onChange={(m) => (setMeta(m), setStale(true))}
+            onChange={(m) => (pushUndo('Changed book details'), setMeta(m), setStale(true))}
             certifyBlocked={pendingAi.length > 0}
             note={wordBook ? 'Title and author are read from the Word file. The e-book ISBN is not in the manuscript — type it in.' : 'Read from the title pages and the imprint. Fields in red need a look. Type in the e-book ISBN.'}
           />
@@ -716,7 +769,7 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
               </ol>
             </section>
           )}
-          <Outline sections={result.sections} files={result.files} titles={navs} onTitle={(i, t) => (setNavs({ ...navs, [i]: t }), setStale(true))} />
+          <Outline sections={result.sections} files={result.files} titles={navs} onTitle={(i, t) => (pushUndo('Changed section title'), setNavs({ ...navs, [i]: t }), setStale(true))} />
           {book && (
             <details className="advanced">
               <summary>Advanced: what each font and size is used for ({styles.filter((s) => s.unsure).length} guesses to confirm)</summary>
@@ -773,7 +826,7 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
         <Pictures
           result={result}
           alt={alt}
-          setAlt={(a) => (setAlt(a), setStale(true))}
+          setAlt={(a) => (pushUndo('Changed picture words'), setAlt(a), setStale(true))}
           onBack={() => onBackToAdd?.()}
           onNext={() => buildAnd()}
           choices={rn.choices('Pictures', pictureNeeds, fixPictures, (over) => buildAnd(undefined, over))}

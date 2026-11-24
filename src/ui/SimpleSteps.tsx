@@ -1,17 +1,38 @@
-import { useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Icon } from './icons.tsx'
+import { useUndoShortcut } from './use-undo.ts'
 
 const LABELS = ['Add book', 'Check & fix', 'Download'] as const
 const BLOCKED = 'Add your book files and press Start checking first.'
 
-export function SimpleSteps({ at, canCheck, canDownload, onGo, right }: {
+export function SimpleSteps({ at, canCheck, canDownload, onGo, right, undoCount = 0, undoLabel, onUndo }: {
   at: 0 | 1 | 2
   canCheck: boolean
   canDownload: boolean
   onGo: (step: 0 | 1 | 2) => void
   right?: ReactNode
+  undoCount?: number
+  undoLabel?: string
+  onUndo?: () => void
 }) {
   const [hint, setHint] = useState('')
+  const [undoNote, setUndoNote] = useState('')
+  const noteTimer = useRef(0)
+  const bar = useRef<HTMLDivElement>(null)
+  useEffect(() => () => window.clearTimeout(noteTimer.current), [])
+  const handleUndo = useCallback(() => {
+    // Home and the other flows stay mounted. Only the bar on screen should answer.
+    if (bar.current?.closest('[hidden]')) return
+    if (!undoCount) {
+      setUndoNote('Nothing to undo yet.')
+      window.clearTimeout(noteTimer.current)
+      noteTimer.current = window.setTimeout(() => setUndoNote(''), 2500)
+      return
+    }
+    setUndoNote('')
+    onUndo?.()
+  }, [undoCount, onUndo])
+  useUndoShortcut(handleUndo, true)
   const go = (step: 0 | 1 | 2) => {
     if ((step === 1 && !canCheck) || (step === 2 && !canDownload)) {
       setHint(BLOCKED)
@@ -21,7 +42,7 @@ export function SimpleSteps({ at, canCheck, canDownload, onGo, right }: {
     onGo(step)
   }
   return (
-    <div className="simple-steps">
+    <div className="simple-steps" ref={bar}>
       <div className="simple-steps-row">
         <ol aria-label="Steps">
           {LABELS.map((label, i) => {
@@ -37,8 +58,12 @@ export function SimpleSteps({ at, canCheck, canDownload, onGo, right }: {
             )
           })}
         </ol>
-        {right ? <div className="simple-steps-right">{right}</div> : null}
+        <div className="simple-steps-right">
+          <button type="button" className="ghost undo-btn" onClick={handleUndo} title={undoLabel ? `Undo: ${undoLabel}` : 'Undo last change'}><Icon name="undo" size={16} /> Undo{undoCount ? ` (${undoCount})` : ''}</button>
+          {right}
+        </div>
       </div>
+      {undoNote ? <p className="undo-note" role="status">{undoNote}</p> : null}
       {hint ? <p className="step-hint" role="status">{hint}</p> : null}
     </div>
   )

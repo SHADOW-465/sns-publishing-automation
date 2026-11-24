@@ -5,6 +5,7 @@ import { GatedDownload } from './GatedDownload.tsx'
 import { collectPdfGate, type ExportGate } from '../engine/check/exportgate.ts'
 import { Help, Status, StepNav } from './wizard.tsx'
 import { SimpleSteps } from './SimpleSteps.tsx'
+import { useUndo } from './use-undo.ts'
 import { PublisherRules, SpecStep } from './SpecStep.tsx'
 import { targetId, type Need } from './needs.ts'
 import { useReviewNotes, ReviewSummary } from './ReviewNotes.tsx'
@@ -47,6 +48,16 @@ type UaSnap = {
   ai: Record<string, { alt: string; longDesc?: string; approved?: boolean; decorative?: boolean }>
 }
 
+type UaEdit = {
+  meta?: UaAnalysis['meta']
+  styles: UaStyle[]
+  alt: Record<string, string>
+  decorative: Record<string, boolean>
+  ai: UaSnap['ai']
+  ignored: Set<string>
+  result?: Built
+}
+
 export function PdfUaFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackToAdd?: () => void }) {
   const [step, setStep] = useState<0 | 1 | 2>(1)
   const [rulesOpen, setRulesOpen] = useState(false)
@@ -72,9 +83,37 @@ export function PdfUaFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
   const [crop, setCrop] = useState(true)
   const [result, setResult] = useState<Built>()
   const [notice, setNotice] = useState<string>()
+  const [stale, setStale] = useState(false)
   const rn = useReviewNotes()
   const [instruction, setInstruction] = useState<AppliedInstruction>()
   const chosenClient = (fallback: string) => jobChoice()?.client?.trim() || fallback
+  const undo = useUndo<UaEdit>()
+  const burst = useRef<{ label: string; at: number } | undefined>(undefined)
+  // One burst of typing is a single undo step, so a word does not fill the stack.
+  const pushUndo = (label: string) => {
+    const now = Date.now()
+    if (burst.current?.label === label && now - burst.current.at < 1500) {
+      burst.current = { label, at: now }
+      return
+    }
+    burst.current = { label, at: now }
+    undo.push(label, { meta, styles, alt, decorative, ai, ignored: ignoredIds, result })
+  }
+  const onUndo = () => {
+    const entry = undo.undo()
+    if (!entry) return
+    burst.current = undefined
+    const s = entry.state
+    setMeta(s.meta)
+    setStyles(s.styles)
+    setAlt(s.alt)
+    setDecorative(s.decorative)
+    setAi(s.ai)
+    setIgnoredIds(new Set(s.ignored))
+    setResult(s.result)
+    setNotice('Undid: ' + entry.label)
+    setStale(true)
+  }
 
   /** a failed job shows its error and returns undefined: the person can try again or go on anyway */
   const run = async <T,>(label: string, fn: () => Promise<T>): Promise<T | undefined> => {
@@ -182,6 +221,7 @@ export function PdfUaFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
       const { checkUa } = await import('../engine/pdfua/check.ts')
       setBusy('Checking the PDF…')
       setResult({ ...built, gate: collectPdfGate(await checkUa(built.pdf), built.review), client: clientName })
+      setStale(false)
       if (clientName) remember('uaprofile', clientName, Object.fromEntries(styles.map((s) => [s.key, s.role])))
       if (then === 2) setStep(2)
     })
@@ -189,8 +229,8 @@ export function PdfUaFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
 
   const pickExtras = async (files: FileList | null) =>
     setExtras(await Promise.all([...(files ?? [])].map(async (f) => ({ name: f.name, data: new Uint8Array(await f.arrayBuffer()) }))))
-  const setRole = (key: string, role: UaRole) => setStyles((s) => s.map((x) => (x.key === key ? { ...x, role } : x)))
-  const set = (k: keyof UaAnalysis['meta'], v: string) => setMeta({ ...meta!, [k]: v })
+  const setRole = (key: string, role: UaRole) => (pushUndo('Changed heading'), setStyles((s) => s.map((x) => (x.key === key ? { ...x, role } : x))))
+  const set = (k: keyof UaAnalysis['meta'], v: string) => (pushUndo('Changed book details'), setMeta({ ...meta!, [k]: v }))
   const loadSheet = (file: File) =>
     run('Reading the picture sheet…', async () => {
       if (!a) return
@@ -293,6 +333,7 @@ export function PdfUaFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
   /** Fix with AI on the finished PDF: decide what can be decided, then tag the PDF again */
   const onFixAction = (action: FixAction) => {
     if (action.type === 'ignore') {
+      pushUndo('Kept as it is')
       setIgnoredIds((s) => new Set(s).add(action.item.id))
       setNotice('Kept as it is.')
       return
@@ -311,6 +352,7 @@ export function PdfUaFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
           return
         }
         const next = { ...meta, isbn: action.value.trim() }
+        pushUndo('Changed book details')
         setMeta(next)
         setNotice('Book details saved. Updating the check…')
         void onBuild({ meta: next })
@@ -323,6 +365,7 @@ export function PdfUaFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
       }
       const key = field === 'author' || field === 'authors' ? 'author' : field === 'language' || field === 'lang' ? 'lang' : 'title'
       const next = { ...meta, [key]: value }
+      pushUndo('Changed book details')
       setMeta(next)
       setNotice('Book details saved. Updating the check…')
       void onBuild({ meta: next })
@@ -343,6 +386,7 @@ export function PdfUaFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
         return
       }
       const next = styles.map((s) => (s.key === key ? { ...s, role: role as UaRole } : s))
+      pushUndo(action.type === 'set-heading' ? 'Changed heading' : 'Changed section type')
       setStyles(next)
       setNotice(`“${key}” is now ${plain}. Updating the check…`)
       void onBuild({ styles: next })
@@ -361,6 +405,7 @@ export function PdfUaFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
     }
     if (action.type === 'mark-decorative') {
       const next = { ...decorative, [fig.key]: true }
+      pushUndo('Marked picture as decoration')
       setDecorative(next)
       setNotice('Marked as decoration. Updating the check…')
       void onBuild({ decorative: next })
@@ -371,6 +416,7 @@ export function PdfUaFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
       return
     }
     const next = { ...alt, [fig.key]: action.text.trim() }
+    pushUndo('Changed picture words')
     setAlt(next)
     setNotice('Picture words saved. Updating the check…')
     void onBuild({ alt: next })
@@ -402,6 +448,9 @@ export function PdfUaFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
   useEffect(() => {
     if (!launch || seenLaunch.current === launch.id) return
     seenLaunch.current = launch.id
+    undo.clear()
+    burst.current = undefined
+    setStale(false)
     const pdfNow = launchFile(launch.items, 'pdf')
     const coverNow = launchFile(launch.items, 'cover')
     const platesNow = launchFile(launch.items, 'plates')
@@ -426,7 +475,7 @@ export function PdfUaFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
 
   return (
     <div className="flow">
-      <SimpleSteps at={step} canCheck={!!ready} canDownload={!!ready} onGo={onGo} />
+      <SimpleSteps at={step} canCheck={!!ready} canDownload={!!ready} onGo={onGo} undoCount={undo.count} undoLabel={undo.lastLabel} onUndo={onUndo} />
       <Status busy={busy} error={error} notice={notice} progress={progress} />
 
       {step === 1 && (
@@ -557,9 +606,9 @@ export function PdfUaFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
           <Figures
             a={a}
             alt={alt}
-            setAlt={setAlt}
+            setAlt={(next) => (pushUndo('Changed picture words'), setAlt(next))}
             decorative={decorative}
-            setDecorative={setDecorative}
+            setDecorative={(next) => (pushUndo(Object.keys(next).some((k) => next[k] && !decorative[k]) ? 'Marked picture as decoration' : 'Changed picture decoration'), setDecorative(next))}
             ai={ai}
             busy={!!busy}
             visionOn={visionOn}
@@ -568,6 +617,7 @@ export function PdfUaFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
             onAccept={(key) => {
               const d = ai[key]
               if (!d) return
+              pushUndo(d.decorative ? 'Marked picture as decoration' : 'Changed picture words')
               if (d.decorative) setDecorative({ ...decorative, [key]: true })
               else if (d.alt) setAlt({ ...alt, [key]: d.alt })
               setAi({ ...ai, [key]: { ...d, approved: true } })
@@ -594,7 +644,7 @@ export function PdfUaFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
         </div>
       )}
 
-      {step === 2 && result && <UaResult result={result} left={leftNow()} notes={notesText} onFix={fixAll} busy={!!busy} ignoredIds={ignoredIds} onFixAction={onFixAction} pdfPreview={{ pdfData: result.pdf, totalPages: a?.book.pages.length, pageLabels: a?.book.numbers, figures: a?.figures.map((f) => ({ key: f.key, page: f.page, box: f.box })) }} summary={<ReviewSummary notes={withLeft(rn.notes, leftNow())} build={{ file: result.fileName, kind: 'PDF' }} />} />}
+      {step === 2 && result && <UaResult result={result} left={leftNow()} notes={notesText} onFix={fixAll} busy={!!busy} ignoredIds={ignoredIds} onFixAction={onFixAction} stale={stale} onRebuild={() => void onBuild()} pdfPreview={{ pdfData: result.pdf, totalPages: a?.book.pages.length, pageLabels: a?.book.numbers, figures: a?.figures.map((f) => ({ key: f.key, page: f.page, box: f.box })) }} summary={<ReviewSummary notes={withLeft(rn.notes, leftNow())} build={{ file: result.fileName, kind: 'PDF' }} />} />}
     </div>
   )
 }
@@ -695,12 +745,17 @@ function Figures({ a, alt, setAlt, decorative, setDecorative, ai, busy, visionOn
   )
 }
 
-function UaResult({ result, left, notes, onFix, busy, summary, ignoredIds, onFixAction, pdfPreview }: { result: Built; left: DecisionNote[]; notes: (o?: GateOverride) => string; onFix: () => Promise<void>; busy: boolean; summary: ReactNode; ignoredIds?: Set<string>; onFixAction?: (action: FixAction) => void; pdfPreview?: Pick<PdfQcProps, 'pdfData' | 'totalPages' | 'pageLabels' | 'figures'> }) {
+function UaResult({ result, left, notes, onFix, busy, summary, ignoredIds, onFixAction, pdfPreview, stale, onRebuild }: { result: Built; left: DecisionNote[]; notes: (o?: GateOverride) => string; onFix: () => Promise<void>; busy: boolean; summary: ReactNode; ignoredIds?: Set<string>; onFixAction?: (action: FixAction) => void; pdfPreview?: Pick<PdfQcProps, 'pdfData' | 'totalPages' | 'pageLabels' | 'figures'>; stale?: boolean; onRebuild?: () => void }) {
   return (
     <section className="card">
       <h2>Check and download</h2>
+      {stale && onRebuild ? (
+        <p className="note warnbox">
+          Settings changed since this check. <button type="button" onClick={onRebuild}>Build and check again</button>
+        </p>
+      ) : null}
       <ReviewBoard pdf={{ stats: result.stats, review: result.review, left, pdfData: pdfPreview?.pdfData ?? result.pdf, totalPages: pdfPreview?.totalPages, pageLabels: pdfPreview?.pageLabels, figures: pdfPreview?.figures }} ignoredIds={ignoredIds} onFixAction={onFixAction} />
-      <GatedDownload gate={result.gate} data={result.pdf} name={result.fileName} type="application/pdf" label={`Download ${result.fileName}`} notes={notes} onFix={onFix} busy={busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} ctx={{ client: result.client, book: result.fileName }} />
+      <GatedDownload gate={stale ? undefined : result.gate} data={result.pdf} name={result.fileName} type="application/pdf" label={`Download ${result.fileName}`} notes={notes} onFix={onFix} busy={busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} ctx={{ client: result.client, book: result.fileName }} />
       {summary}
       <p className="muted small">Then run PAC (PDF Accessibility Checker) on it as the final check.</p>
     </section>

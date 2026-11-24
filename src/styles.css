@@ -199,6 +199,8 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .simple-steps li.on .n { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .simple-steps li.on strong { color: var(--accent); }
 .simple-steps-right { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-left: 1px solid var(--rule); flex: none; }
+.undo-btn { white-space: nowrap; font-weight: 600; }
+.undo-note { margin: 8px 2px 0; padding: 8px 12px; border-radius: 10px; background: var(--sunk); color: var(--ink-2); font-size: 13.5px; }
 .step-hint { margin: 8px 2px 0; padding: 8px 12px; border-radius: 10px; background: var(--warn-soft); color: var(--warn); font-size: 13.5px; }
 .stepnav-download { margin: 18px 0 8px; }
 .stepnav-download .stepnav { margin-top: 0; padding-top: 0; border-top: 0; justify-content: flex-end; }

@@ -3,6 +3,7 @@ import { type Picked } from './FileDrop.tsx'
 import { BookDetails, download, remember, useObjectUrls } from './shared.tsx'
 import { StepNav, Help, Status, Outline, runEpubcheck, runAccessibility, type A11yResult } from './wizard.tsx'
 import { SimpleSteps } from './SimpleSteps.tsx'
+import { useUndo } from './use-undo.ts'
 import type { ValidatorResult } from '../engine/check/gate.ts'
 import { unzip, text } from '../engine/zip.ts'
 import { analyzeSteps, build, usePdfPictures, type Analysis, type BuildResult, type ImageChoice } from '../engine/indesign/build.ts'
@@ -53,6 +54,18 @@ type InSnap = {
   navs: Record<number, string>
 }
 
+type InEdit = {
+  meta?: BookMeta
+  styles: StyleInfo[]
+  images: ImageChoice[]
+  types: Record<number, SectionType>
+  navs: Record<number, string>
+  ignored: Set<string>
+  result?: BuildResult
+  report?: CheckReport
+  gate?: ExportGate
+}
+
 export function IndesignFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackToAdd?: () => void }) {
   const [step, setStep] = useState<0 | 1 | 2>(1)
   const [rulesOpen, setRulesOpen] = useState(false)
@@ -85,6 +98,35 @@ export function IndesignFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onB
   const [decision, setDecision] = useState<Decision>()
   const rn = useReviewNotes()
   const chosenClient = (fallback: string) => jobChoice()?.client?.trim() || fallback
+  const undo = useUndo<InEdit>()
+  const burst = useRef<{ label: string; at: number } | undefined>(undefined)
+  // One burst of typing is a single undo step, so a word does not fill the stack.
+  const pushUndo = (label: string) => {
+    const now = Date.now()
+    if (burst.current?.label === label && now - burst.current.at < 1500) {
+      burst.current = { label, at: now }
+      return
+    }
+    burst.current = { label, at: now }
+    undo.push(label, { meta, styles, images, types, navs, ignored: ignoredIds, result, report, gate })
+  }
+  const onUndo = () => {
+    const entry = undo.undo()
+    if (!entry) return
+    burst.current = undefined
+    const s = entry.state
+    setMeta(s.meta)
+    setStyles(s.styles)
+    setImages(s.images)
+    setTypes(s.types)
+    setNavs(s.navs)
+    setIgnoredIds(new Set(s.ignored))
+    setResult(s.result)
+    setReport(s.report)
+    setGate(s.gate)
+    setNotice('Undid: ' + entry.label)
+    setStale(true)
+  }
 
   const thumbs = useObjectUrls(useMemo(() => [...(analysis?.ex.images ?? [])], [analysis]))
 
@@ -245,9 +287,9 @@ export function IndesignFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onB
       if (then === 1 || then === 2) setStep(then)
     })
   }
-  const changed = <T,>(set: (v: T) => void) => (v: T) => (set(v), setStale(true))
+  const changed = <T,>(set: (v: T) => void) => (v: T) => (pushUndo('Changed book details'), set(v), setStale(true))
 
-  const setStyle = (key: string, patch: Partial<StyleInfo>) => (setStyles((s) => s.map((x) => (x.key === key ? { ...x, ...patch, unsure: false, confidence: 1 } : x))), setStale(true))
+  const setStyle = (key: string, patch: Partial<StyleInfo>) => (pushUndo(patch.role ? 'Changed heading' : 'Changed style'), setStyles((s) => s.map((x) => (x.key === key ? { ...x, ...patch, unsure: false, confidence: 1 } : x))), setStale(true))
   /** "for this client": write the decision to the client layer so the next book of the publisher needs no review */
   const rememberFor = async (key: string, scope: 'book' | 'client') => {
     const st = styles.find((x) => x.key === key)
@@ -257,7 +299,7 @@ export function IndesignFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onB
     setSpec(await saveStyleRule(sp, scope, key, st.role, st.outClass, actorName()))
     setNotice(`“${key}” is remembered for ${scope === 'client' ? `every ${clientName} book` : 'this book'}.`)
   }
-  const setImage = (im: ImageChoice, patch: Partial<ImageChoice>) => (setImages(images.map((x) => (x === im ? { ...x, ...patch } : x))), setStale(true))
+  const setImage = (im: ImageChoice, patch: Partial<ImageChoice>) => (pushUndo(patch.decorative === true ? 'Marked picture as decoration' : patch.decorative === false ? 'Changed picture decoration' : patch.alt !== undefined || patch.longDesc !== undefined ? 'Changed picture words' : 'Changed picture'), setImages(images.map((x) => (x === im ? { ...x, ...patch } : x))), setStale(true))
   const applyPictures = (pics: { file: string; alt: string; decorative: boolean; longDesc: string }[]) => {
     setImages(images.map((im) => settleAlt({ ...im, spec: matchSpecPicture(im.src, pics) ?? im.spec })))
     setNotice(`Filled picture descriptions from the spec where the file name matched.`)
@@ -416,6 +458,7 @@ export function IndesignFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onB
   }
   const onFixAction = (action: FixAction) => {
     if (action.type === 'ignore') {
+      pushUndo('Kept as it is')
       setIgnoredIds((s) => new Set(s).add(action.item.id))
       setNotice('Kept as it is.')
       return
@@ -431,6 +474,7 @@ export function IndesignFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onB
         setNotice(fixed.note)
         return
       }
+      pushUndo(action.type === 'join-word' ? 'Joined split word' : 'Removed hidden dash')
       const built = result
       void run('Checking the e-book…', async () => {
         const epub = repackEpub(fixed.files)
@@ -450,6 +494,7 @@ export function IndesignFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onB
         return
       }
       const next = { ...meta, ...patch.patch }
+      pushUndo('Changed book details')
       setMeta(next)
       setNotice('Book details saved. Updating the check…')
       void rebuild(undefined, { meta: next })
@@ -463,6 +508,7 @@ export function IndesignFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onB
         return
       }
       const next = styles.map((s) => (s.key === key ? { ...s, role: role as Role, unsure: false, confidence: 1 } : s))
+      pushUndo('Changed heading')
       setStyles(next)
       setNotice(`“${key}” is now ${action.role}. Updating the check…`)
       void rebuild(undefined, { styles: next })
@@ -475,6 +521,7 @@ export function IndesignFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onB
         return
       }
       const next = { ...types, [i]: action.sectionType as SectionType }
+      pushUndo('Changed section type')
       setTypes(next)
       setNotice('Section updated. Updating the check…')
       void rebuild(undefined, { types: next })
@@ -495,6 +542,7 @@ export function IndesignFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onB
         ? { ...x, decorative: true, alt: '', userSet: true, source: 'typed' as const, approved: true }
         : { ...x, alt: action.text.trim(), decorative: false, userSet: true, source: 'typed' as const, approved: true }
       : x))
+    pushUndo(action.type === 'mark-decorative' ? 'Marked picture as decoration' : 'Changed picture words')
     setImages(next)
     setNotice(action.type === 'mark-decorative' ? 'Marked as decoration. Updating the check…' : 'Picture words saved. Updating the check…')
     void rebuild(undefined, { images: next })
@@ -519,6 +567,8 @@ export function IndesignFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onB
   useEffect(() => {
     if (!launch || seenLaunch.current === launch.id) return
     seenLaunch.current = launch.id
+    undo.clear()
+    burst.current = undefined
     const expNow = launchFile(launch.items, 'indesign')
     const coverNow = launchFile(launch.items, 'cover')
     const pdfNow = launchFile(launch.items, 'pdf')
@@ -545,7 +595,7 @@ export function IndesignFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onB
 
   return (
     <div className="flow">
-      <SimpleSteps at={step} canCheck={!!ready} canDownload={!!ready} onGo={onGo} />
+      <SimpleSteps at={step} canCheck={!!ready} canDownload={!!ready} onGo={onGo} undoCount={undo.count} undoLabel={undo.lastLabel} onUndo={onUndo} />
       <Status busy={busy} error={error} notice={notice} progress={progress} />
 
       {step === 1 && (
@@ -622,7 +672,7 @@ export function IndesignFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onB
             input={structureInput}
             review={structureReview}
             setStyle={setStyle}
-            onType={(i, t) => (setTypes({ ...types, [i]: t as SectionType }), setStale(true))}
+            onType={(i, t) => (pushUndo('Changed section type'), setTypes({ ...types, [i]: t as SectionType }), setStale(true))}
             onMeta={() => setStep(1)}
             spec={spec}
             onRule={onRule}
@@ -631,7 +681,7 @@ export function IndesignFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onB
             onAck={(id) => setAcked((s) => new Set([...s, id]))}
           />
           )}
-          <Outline sections={result.sections.map((s, i) => ({ ...s, type: types[i] ?? s.type }))} files={result.files} titles={navs} onTitle={(i, t) => (setNavs({ ...navs, [i]: t }), setStale(true))} onType={(i, t) => (setTypes({ ...types, [i]: t as SectionType }), setStale(true))} />
+          <Outline sections={result.sections.map((s, i) => ({ ...s, type: types[i] ?? s.type }))} files={result.files} titles={navs} onTitle={(i, t) => (pushUndo('Changed section title'), setNavs({ ...navs, [i]: t }), setStale(true))} onType={(i, t) => (pushUndo('Changed section type'), setTypes({ ...types, [i]: t as SectionType }), setStale(true))} />
           <details className="advanced">
             <summary>Advanced: how the InDesign styles are read ({styles.filter((s) => s.unsure).length} guesses to confirm)</summary>
             <p className="muted small">
