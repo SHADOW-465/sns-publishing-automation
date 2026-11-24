@@ -1,19 +1,21 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import type { QcSection } from '../engine/review/qc.ts'
+import { HEADING_CHOICES, SECTION_CHOICES, bookFieldLabel, validateEisbnInput, type FixAction } from './fix-actions.ts'
 import { buildFixItems, type FixItem } from './fix-items.ts'
 
 // Step 2 list: a traffic light, then the problems in plain words. Red first. Nothing here is greyed out.
 
 type Band = 'all' | 'red' | 'amber'
 
-export function FixList({ sections, bookSections, clientWritesAlt, ignoredIds, selectedId, onSelect, renderActions }: {
+export function FixList({ sections, bookSections, clientWritesAlt, ignoredIds, selectedId, onSelect, onFixAction, renderActions }: {
   sections: QcSection[]
   bookSections?: { file: string; nav?: string; type?: string }[]
   clientWritesAlt?: boolean
   ignoredIds?: Set<string>
   selectedId?: string
   onSelect: (item: FixItem) => void
-  /** One-click fixes (UI-12) render here. Absent until a fix is wired. */
+  /** One-click fixes. Absent on a read-only list. */
+  onFixAction?: (action: FixAction) => void
   renderActions?: (item: FixItem) => ReactNode
 }) {
   const [band, setBand] = useState<Band>('all')
@@ -54,7 +56,12 @@ export function FixList({ sections, bookSections, clientWritesAlt, ignoredIds, s
                   {item.where && <span className="fix-where">{item.where}</span>}
                   {item.detail && item.detail !== item.title && <span className="fix-detail">{item.detail}</span>}
                 </button>
-                {renderActions && <div className="fix-actions">{renderActions(item)}</div>}
+                {(onFixAction || renderActions) && (
+                  <div className="fix-actions">
+                    {onFixAction && <FixControls item={item} onFix={onFixAction} />}
+                    {renderActions?.(item)}
+                  </div>
+                )}
                 {showTech && item.tech && (
                   <p className="fix-tech">
                     {[item.tech.rule, item.tech.file, item.tech.source].filter(Boolean).join(' · ')}
@@ -66,5 +73,71 @@ export function FixList({ sections, bookSections, clientWritesAlt, ignoredIds, s
         </ul>
       )}
     </div>
+  )
+}
+
+function FixControls({ item, onFix }: { item: FixItem; onFix: (action: FixAction) => void }) {
+  const [text, setText] = useState('')
+  const [hint, setHint] = useState('')
+  const skip = (item.severity === 'amber' || item.fixKind === 'accept-guess') && (
+    <button type="button" className="link fix-skip" onClick={() => onFix({ type: 'ignore', item })}>Skip / Keep as is</button>
+  )
+  if (item.fixKind === 'info-only' || item.fixKind === 'accept-guess') return skip || null
+  const broken = String(item.payload?.broken ?? item.preview?.snippet ?? '')
+  const joined = broken.replace(/-\s+/u, '')
+  return (
+    <>
+      {item.fixKind === 'join-word' && broken && joined !== broken && (
+        <button type="button" onClick={() => onFix({ type: 'join-word', item, broken })}>Join to "{joined}"</button>
+      )}
+      {item.fixKind === 'strip-soft-hyphen' && (
+        <button type="button" onClick={() => onFix({ type: 'strip-soft-hyphen', item })}>Remove hidden dashes</button>
+      )}
+      {item.fixKind === 'heading' && (
+        <>
+          <button type="button" onClick={() => onFix({ type: 'set-heading', item, role: 'Chapter title' })}>Make Chapter title</button>
+          <select aria-label="Heading" defaultValue="" onChange={(e) => {
+            const role = e.target.value
+            e.target.value = ''
+            if (role) onFix({ type: 'set-heading', item, role })
+          }}>
+            <option value="">Change heading…</option>
+            {HEADING_CHOICES.map((role) => <option key={role} value={role}>{role}</option>)}
+          </select>
+        </>
+      )}
+      {item.fixKind === 'section-type' && (
+        <select aria-label="Section" defaultValue="" onChange={(e) => {
+          const sectionType = e.target.value
+          e.target.value = ''
+          if (sectionType) onFix({ type: 'set-section-type', item, sectionType })
+        }}>
+          <option value="">Choose a section…</option>
+          {SECTION_CHOICES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+        </select>
+      )}
+      {item.fixKind === 'picture-words' && (
+        <>
+          <input type="text" aria-label="Picture words" value={text} placeholder="What the picture shows" onChange={(e) => setText(e.target.value)} />
+          <button type="button" onClick={() => onFix({ type: 'set-picture-words', item, text })}>Save</button>
+          <button type="button" onClick={() => onFix({ type: 'mark-decorative', item })}>Decoration (skip)</button>
+        </>
+      )}
+      {item.fixKind === 'book-detail' && (
+        <>
+          <input type="text" aria-label={bookFieldLabel(String(item.payload?.field ?? 'title'))} value={text} placeholder={bookFieldLabel(String(item.payload?.field ?? 'title'))} onChange={(e) => { setText(e.target.value); setHint('') }} />
+          <button type="button" onClick={() => {
+            const field = String(item.payload?.field ?? 'title')
+            if (field === 'isbn' || field === 'eisbn') {
+              const v = validateEisbnInput(text)
+              if (!v.valid) { setHint(v.message ?? ''); return }
+            }
+            onFix({ type: 'set-book-detail', item, field, value: text })
+          }}>Save</button>
+          {hint && <p className="fix-hint" role="status">{hint}</p>}
+        </>
+      )}
+      {skip}
+    </>
   )
 }

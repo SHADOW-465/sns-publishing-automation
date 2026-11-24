@@ -15,6 +15,7 @@ import type { SectionType } from '../engine/epub/locale.ts'
 import type { PrintPage } from '../engine/pdf/pages.ts'
 import { PublisherRules, SpecStep } from './SpecStep.tsx'
 import { ReviewBoard } from './ReviewBoard.tsx'
+import { applyHtmlFix, bookMetaPatch, headingRoleFor, matchStyleKey, repackEpub, sectionIndexFor, samePicture, type FixAction } from './fix-actions.ts'
 import { GatedDownload } from './GatedDownload.tsx'
 import { openSpec, applySpec, setRule, saveStyleRule, migrateProfile, applyBookDetailsToSpec, type Spec } from '../engine/spec/session.ts'
 import { readRequirements } from '../engine/spec/requirements.ts'
@@ -79,6 +80,7 @@ export function IndesignFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onB
   const [stale, setStale] = useState(true)
   const [types, setTypes] = useState<Record<number, SectionType>>({})
   const [navs, setNavs] = useState<Record<number, string>>({})
+  const [ignoredIds, setIgnoredIds] = useState<Set<string>>(() => new Set())
   const [spec, setSpec] = useState<Spec>()
   const [decision, setDecision] = useState<Decision>()
   const rn = useReviewNotes()
@@ -144,6 +146,7 @@ export function IndesignFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onB
       setResult(undefined)
       setTypes({})
       setNavs({})
+      setIgnoredIds(new Set())
       setSpec(undefined) // a new book: its spec is opened (and decided) again
       rn.clear()
       setDecision(undefined)
@@ -192,17 +195,17 @@ export function IndesignFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onB
     })
 
   /** builds the EPUB (fast) and runs the quality check on it */
-  const rebuild = (then?: number, over?: { images?: ImageChoice[]; spec?: Spec }) => {
+  const rebuild = (then?: number, over?: { images?: ImageChoice[]; spec?: Spec; styles?: StyleInfo[]; meta?: BookMeta; types?: Record<number, SectionType> }) => {
     const snap = pending.current
     pending.current = undefined
     const analysisNow = snap?.analysis ?? analysis
-    const stylesNow = snap?.styles ?? styles
-    const metaNow = snap?.meta ?? meta
+    const stylesNow = over?.styles ?? snap?.styles ?? styles
+    const metaNow = over?.meta ?? snap?.meta ?? meta
     const imagesNow = over?.images ?? snap?.images ?? images
     const pagesNow = snap ? snap.printPages : printPages
     const coverNow = snap ? snap.cover : cover
     const detailsNow = snap ? snap.bookDetails : bookDetails
-    const typesNow = snap?.types ?? types
+    const typesNow = over?.types ?? snap?.types ?? types
     const navsNow = snap?.navs ?? navs
     return run('Building the preview. Large books can take a minute or two; the page is working…', async () => {
       if (!analysisNow || !metaNow) return
@@ -411,6 +414,91 @@ export function IndesignFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onB
     rn.add(p.notes)
     await rebuild(undefined, p.over)
   }
+  const onFixAction = (action: FixAction) => {
+    if (action.type === 'ignore') {
+      setIgnoredIds((s) => new Set(s).add(action.item.id))
+      setNotice('Kept as it is.')
+      return
+    }
+    if (action.type === 'join-word' || action.type === 'strip-soft-hyphen') {
+      const file = action.item.preview?.file
+      if (!result || !file) {
+        setNotice('This problem does not name a page, so nothing was changed.')
+        return
+      }
+      const fixed = applyHtmlFix(result.files, 'OEBPS/', file, action)
+      if (!fixed.changed) {
+        setNotice(fixed.note)
+        return
+      }
+      const built = result
+      void run('Checking the e-book…', async () => {
+        const epub = repackEpub(fixed.files)
+        setResult({ ...built, files: fixed.files, epub })
+        const rep = checkEpub(fixed.files, built.source)
+        setReport(rep)
+        setGate(collectGate({ report: rep, review: built.review, stages: uiStages(fixed.files, settings(), ec, a11y) }))
+        setNotice(fixed.note)
+      })
+      return
+    }
+    if (!meta) return
+    if (action.type === 'set-book-detail') {
+      const patch = bookMetaPatch(action.field, action.value)
+      if (!patch.ok) {
+        setNotice(patch.message)
+        return
+      }
+      const next = { ...meta, ...patch.patch }
+      setMeta(next)
+      setNotice('Book details saved. Updating the check…')
+      void rebuild(undefined, { meta: next })
+      return
+    }
+    if (action.type === 'set-heading') {
+      const role = headingRoleFor('indesign', action.role)
+      const key = matchStyleKey(action.item, styles)
+      if (!key || !(ROLES as readonly string[]).includes(role)) {
+        setNotice('This card does not name a style. Set it in the Structure list under this check.')
+        return
+      }
+      const next = styles.map((s) => (s.key === key ? { ...s, role: role as Role, unsure: false, confidence: 1 } : s))
+      setStyles(next)
+      setNotice(`“${key}” is now ${action.role}. Updating the check…`)
+      void rebuild(undefined, { styles: next })
+      return
+    }
+    if (action.type === 'set-section-type') {
+      const i = sectionIndexFor(action.item, liveSections)
+      if (i < 0) {
+        setNotice('This card does not name a part. Choose it in the Structure list under this check.')
+        return
+      }
+      const next = { ...types, [i]: action.sectionType as SectionType }
+      setTypes(next)
+      setNotice('Section updated. Updating the check…')
+      void rebuild(undefined, { types: next })
+      return
+    }
+    const src = String(action.item.payload?.src ?? action.item.preview?.imgSrc ?? '')
+    const im = images.find((x) => samePicture(x.src, src))
+    if (!im) {
+      setNotice('That picture is not in this book. Open All pictures under this check.')
+      return
+    }
+    if (action.type === 'set-picture-words' && !action.text.trim()) {
+      setNotice('Type what the picture shows, or choose Decoration (skip).')
+      return
+    }
+    const next = images.map((x) => (x.src === im.src
+      ? action.type === 'mark-decorative'
+        ? { ...x, decorative: true, alt: '', userSet: true, source: 'typed' as const, approved: true }
+        : { ...x, alt: action.text.trim(), decorative: false, userSet: true, source: 'typed' as const, approved: true }
+      : x))
+    setImages(next)
+    setNotice(action.type === 'mark-decorative' ? 'Marked as decoration. Updating the check…' : 'Picture words saved. Updating the check…')
+    void rebuild(undefined, { images: next })
+  }
   const ready = !!result
   const onGo = (i: 0 | 1 | 2) => {
     if (i === 0) {
@@ -449,6 +537,7 @@ export function IndesignFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onB
     setError(undefined)
     setNotice(undefined)
     setStale(true)
+    setIgnoredIds(new Set())
     setStep(1)
     setRulesOpen(false)
     if (expNow) void kick.current({ exp: expNow, cover: coverNow, pdf: pdfNow, bookDetails: detailsNow })
@@ -463,7 +552,7 @@ export function IndesignFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onB
         <section className="card">
           <h2>2. Check and fix</h2>
           {result && report ? (
-            <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} />
+            <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={liveSections} ignoredIds={ignoredIds} onFixAction={onFixAction} />
           ) : (
             <p className="muted">{busy ? 'Reading the book and building the first check…' : 'Add a book on step 1. The check will show up here.'}</p>
           )}
@@ -482,8 +571,8 @@ export function IndesignFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onB
       )}
 
       {step === 1 && analysis && meta && (
-        <details className="flow-fold">
-          <summary>Book details</summary>
+        <details className="flow-fold bulk-drawer">
+          <summary>Edit all book details</summary>
           <BookDetails meta={meta} onChange={changed(setMeta)} sources={analysis.sources} certifyBlocked={images.some((i) => i.source === 'ai' && !i.approved)} note="Read from the book’s own title and copyright pages. Fields in red need a look. The e-book ISBN is never in the InDesign file — type it in." />
           <Help title="Where are these used?">
             Stores (Apple Books, Amazon, Google Play), library systems and reading apps show these details, and screen readers announce the title and language.
@@ -497,7 +586,8 @@ export function IndesignFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onB
 
       {step === 1 && analysis && meta && (
         <PublisherRules>
-          <div className="rules-drawer">
+          {/* collapsed until the person asks; the one-click fixes live on the cards above */}
+          <div className="rules-drawer bulk-drawer">
             <button type="button" className="ghost" onClick={() => setRulesOpen((v) => !v)}>Change publisher rules</button>
             {rulesOpen && (
               <SpecStep
@@ -563,8 +653,8 @@ export function IndesignFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onB
       )}
 
       {step === 1 && analysis && (
-        <details className="flow-fold">
-          <summary>Pictures</summary>
+        <details className="flow-fold bulk-drawer">
+          <summary>All pictures</summary>
           <p className="muted">
             People who cannot see the pictures hear this description instead (“alt text”). Say what the picture shows, in about {settings().altMaxChars} characters, and do not repeat the caption.
             Tick “decorative” only for ornaments that carry no information: those get an empty description so a screen reader skips them.
@@ -661,7 +751,7 @@ export function IndesignFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onB
               Settings changed since this check. <button onClick={() => rebuild()}>Build and check again</button>
             </p>
           )}
-          <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} />
+          <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={liveSections} ignoredIds={ignoredIds} onFixAction={onFixAction} />
           <div className="row">
             <GatedDownload gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} busy={!!busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} ctx={{ client: chosenClient(meta.publisher), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
             <button onClick={() => rebuild()} disabled={!!busy}>Build and check again</button>

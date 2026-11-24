@@ -9,6 +9,7 @@ import { PublisherRules, SpecStep } from './SpecStep.tsx'
 import { targetId, type Need } from './needs.ts'
 import { useReviewNotes, ReviewSummary } from './ReviewNotes.tsx'
 import { ReviewBoard } from './ReviewBoard.tsx'
+import { headingRoleFor, matchStyleKey, samePicture, validateEisbnInput, type FixAction } from './fix-actions.ts'
 import { leftNote, reviewNotes, withLeft, type DecisionNote } from '../engine/review/decisions.ts'
 import type { GateOverride } from '../engine/check/exportgate.ts'
 import { browserRaster } from './raster-browser.ts'
@@ -67,6 +68,7 @@ export function PdfUaFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
   const [decorative, setDecorative] = useState<Record<string, boolean>>({})
   const [spec, setSpec] = useState<Record<string, { alt: string; longDesc?: string; decorative?: boolean }>>({})
   const [ai, setAi] = useState<Record<string, { alt: string; longDesc?: string; approved?: boolean; decorative?: boolean }>>({})
+  const [ignoredIds, setIgnoredIds] = useState<Set<string>>(() => new Set())
   const [crop, setCrop] = useState(true)
   const [result, setResult] = useState<Built>()
   const [notice, setNotice] = useState<string>()
@@ -122,6 +124,7 @@ export function PdfUaFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
       const altNow = Object.fromEntries(r.figures.map((f) => [f.key, f.alt]))
       setAlt(altNow)
       setDecorative({})
+      setIgnoredIds(new Set())
       setSpec({})
       setAi({})
       rn.clear()
@@ -132,12 +135,12 @@ export function PdfUaFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
     })
   }
 
-  type Over = { meta?: UaAnalysis['meta']; alt?: Record<string, string>; decorative?: Record<string, boolean>; ai?: typeof ai }
+  type Over = { meta?: UaAnalysis['meta']; alt?: Record<string, string>; decorative?: Record<string, boolean>; ai?: typeof ai; styles?: UaStyle[] }
   const onBuild = (over?: Over, then?: 1 | 2) => {
     const snap = pending.current
     pending.current = undefined
     const analysed = snap?.a ?? a
-    const stylesNow = snap?.styles ?? styles
+    const stylesNow = over?.styles ?? snap?.styles ?? styles
     const pdfNow = snap?.pdf ?? pdf
     const metaSnap = snap?.meta
     const altSnap = snap?.alt
@@ -288,6 +291,90 @@ export function PdfUaFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
   const notesText = (o?: GateOverride) =>
     reviewNotes({ file: result!.fileName, kind: 'Accessible PDF', notes: withLeft(rn.notes, leftNow()), missing: [...(meta?.title.trim() ? [] : ['Title: not given.']), ...(meta?.lang.trim() ? [] : ['Language: not given.'])], gate: result!.gate, override: o })
   /** Fix with AI on the finished PDF: decide what can be decided, then tag the PDF again */
+  const onFixAction = (action: FixAction) => {
+    if (action.type === 'ignore') {
+      setIgnoredIds((s) => new Set(s).add(action.item.id))
+      setNotice('Kept as it is.')
+      return
+    }
+    if (action.type === 'join-word' || action.type === 'strip-soft-hyphen') {
+      setNotice('Split words and hidden dashes are fixed on the e-book pages. This PDF keeps the printed line. Use Skip / Keep as is if it can stay.')
+      return
+    }
+    if (action.type === 'set-book-detail') {
+      if (!meta) return
+      const field = action.field
+      if (field === 'isbn' || field === 'eisbn') {
+        const v = validateEisbnInput(action.value)
+        if (!v.valid) {
+          setNotice(v.message)
+          return
+        }
+        const next = { ...meta, isbn: action.value.trim() }
+        setMeta(next)
+        setNotice('Book details saved. Updating the check…')
+        void onBuild({ meta: next })
+        return
+      }
+      const value = action.value.trim()
+      if (!value) {
+        setNotice('Type the new text, then press Save.')
+        return
+      }
+      const key = field === 'author' || field === 'authors' ? 'author' : field === 'language' || field === 'lang' ? 'lang' : 'title'
+      const next = { ...meta, [key]: value }
+      setMeta(next)
+      setNotice('Book details saved. Updating the check…')
+      void onBuild({ meta: next })
+      return
+    }
+    if (action.type === 'set-heading' || action.type === 'set-section-type') {
+      const plain = action.type === 'set-heading'
+        ? action.role
+        : action.sectionType === 'chapter' || action.sectionType === 'title'
+          ? 'Chapter title'
+          : action.sectionType === 'other'
+            ? 'Normal text'
+            : 'Sub-heading'
+      const role = headingRoleFor('ua', plain)
+      const key = matchStyleKey(action.item, styles)
+      if (!key || !(UA_ROLES as readonly string[]).includes(role)) {
+        setNotice('This card does not name a style. Set it in the Text styles list under this check.')
+        return
+      }
+      const next = styles.map((s) => (s.key === key ? { ...s, role: role as UaRole } : s))
+      setStyles(next)
+      setNotice(`“${key}” is now ${plain}. Updating the check…`)
+      void onBuild({ styles: next })
+      return
+    }
+    const src = String(action.item.payload?.src ?? action.item.preview?.imgSrc ?? '')
+    const figs = a?.figures ?? []
+    const page = action.item.preview?.page
+    const todo = figs.filter((f) => !decorative[f.key] && !alt[f.key]?.trim())
+    const fig = figs.find((f) => samePicture(f.key, src) || (!!src && f.caption.includes(src)))
+      ?? (page ? figs.find((f) => String(a!.book.numbers[f.page] ?? f.page + 1) === page) : undefined)
+      ?? (todo.length === 1 ? todo[0] : undefined)
+    if (!fig) {
+      setNotice('That picture is not in this book. Open All pictures under this check.')
+      return
+    }
+    if (action.type === 'mark-decorative') {
+      const next = { ...decorative, [fig.key]: true }
+      setDecorative(next)
+      setNotice('Marked as decoration. Updating the check…')
+      void onBuild({ decorative: next })
+      return
+    }
+    if (!action.text.trim()) {
+      setNotice('Type what the picture shows, or choose Decoration (skip).')
+      return
+    }
+    const next = { ...alt, [fig.key]: action.text.trim() }
+    setAlt(next)
+    setNotice('Picture words saved. Updating the check…')
+    void onBuild({ alt: next })
+  }
   const fixAll = async () => {
     const f = await fixBuild()
     if (!f) return
@@ -331,6 +418,7 @@ export function PdfUaFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
     setResult(undefined)
     setError(undefined)
     setNotice(undefined)
+    setIgnoredIds(new Set())
     setStep(1)
     setRulesOpen(false)
     if (pdfNow) void kick.current({ pdf: pdfNow, cover: coverNow, altDocx: altNow, plates: platesNow, extras: extrasNow })
@@ -349,7 +437,7 @@ export function PdfUaFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
             descriptions, and decoration is hidden. The result follows PDF/UA, the standard that the PAC checker tests.
           </p>
           {result ? (
-            <ReviewBoard pdf={{ stats: result.stats, review: result.review, left: leftNow() }} />
+            <ReviewBoard pdf={{ stats: result.stats, review: result.review, left: leftNow() }} ignoredIds={ignoredIds} onFixAction={onFixAction} />
           ) : (
             <p className="muted">{busy ? 'Reading the PDF and building the first check…' : 'Add a book on step 1. The check will show up here.'}</p>
           )}
@@ -370,8 +458,8 @@ export function PdfUaFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
       )}
 
       {step === 1 && a && meta && (
-        <details className="flow-fold">
-          <summary>Book details</summary>
+        <details className="flow-fold bulk-drawer">
+          <summary>Edit all book details</summary>
           <section className="card">
             <h2>Book details</h2>
             <p className="muted">Pre-filled from the title pages. The title is shown in the reader’s window bar; the language tells screen readers how to pronounce the text.</p>
@@ -401,7 +489,7 @@ export function PdfUaFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
 
       {step === 1 && a && meta && (
         <PublisherRules>
-          <div className="rules-drawer">
+          <div className="rules-drawer bulk-drawer">
             <button type="button" className="ghost" onClick={() => setRulesOpen((v) => !v)}>Change publisher rules</button>
             {rulesOpen && (
               <SpecStep
@@ -464,8 +552,8 @@ export function PdfUaFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
       )}
 
       {step === 1 && a && (
-        <details className="flow-fold">
-          <summary>Pictures</summary>
+        <details className="flow-fold bulk-drawer">
+          <summary>All pictures</summary>
           <Figures
             a={a}
             alt={alt}
@@ -506,7 +594,7 @@ export function PdfUaFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
         </div>
       )}
 
-      {step === 2 && result && <UaResult result={result} left={leftNow()} notes={notesText} onFix={fixAll} busy={!!busy} summary={<ReviewSummary notes={withLeft(rn.notes, leftNow())} build={{ file: result.fileName, kind: 'PDF' }} />} />}
+      {step === 2 && result && <UaResult result={result} left={leftNow()} notes={notesText} onFix={fixAll} busy={!!busy} ignoredIds={ignoredIds} onFixAction={onFixAction} summary={<ReviewSummary notes={withLeft(rn.notes, leftNow())} build={{ file: result.fileName, kind: 'PDF' }} />} />}
     </div>
   )
 }
@@ -607,11 +695,11 @@ function Figures({ a, alt, setAlt, decorative, setDecorative, ai, busy, visionOn
   )
 }
 
-function UaResult({ result, left, notes, onFix, busy, summary }: { result: Built; left: DecisionNote[]; notes: (o?: GateOverride) => string; onFix: () => Promise<void>; busy: boolean; summary: ReactNode }) {
+function UaResult({ result, left, notes, onFix, busy, summary, ignoredIds, onFixAction }: { result: Built; left: DecisionNote[]; notes: (o?: GateOverride) => string; onFix: () => Promise<void>; busy: boolean; summary: ReactNode; ignoredIds?: Set<string>; onFixAction?: (action: FixAction) => void }) {
   return (
     <section className="card">
       <h2>Check and download</h2>
-      <ReviewBoard pdf={{ stats: result.stats, review: result.review, left }} />
+      <ReviewBoard pdf={{ stats: result.stats, review: result.review, left }} ignoredIds={ignoredIds} onFixAction={onFixAction} />
       <GatedDownload gate={result.gate} data={result.pdf} name={result.fileName} type="application/pdf" label={`Download ${result.fileName}`} notes={notes} onFix={onFix} busy={busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} ctx={{ client: result.client, book: result.fileName }} />
       {summary}
       <p className="muted small">Then run PAC (PDF Accessibility Checker) on it as the final check.</p>

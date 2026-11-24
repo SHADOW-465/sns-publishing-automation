@@ -14,6 +14,7 @@ import type { PdfBuildResult } from '../engine/pdfepub/build.ts'
 import { rulesFor, type CopyrightRules } from '../engine/epub/imprint.ts'
 import { checkEpub, type CheckReport } from '../engine/check/epub.ts'
 import { epubFileName, type BookMeta } from '../engine/epub/package.ts'
+import type { SectionType } from '../engine/epub/locale.ts'
 import { ALT_SOURCE_LABEL, isPlaceholderAlt, type SpecPicture } from '../engine/epub/alt.ts'
 import { draftPictureAlts, mimeOf, visionConfig } from '../engine/epub/alt-ai.ts'
 import { readRequirements } from '../engine/spec/requirements.ts'
@@ -22,6 +23,7 @@ import { jobChoice, profileFor } from './job-choice.ts'
 import { launchFile, type FlowLaunch } from './smart-drop.ts'
 import { settings, setSettings, houseSettings } from '../engine/settings.ts'
 import { ReviewBoard } from './ReviewBoard.tsx'
+import { applyHtmlFix, bookMetaPatch, headingRoleFor, matchStyleKey, repackEpub, samePicture, sectionIndexFor, stampSectionTypes, type FixAction } from './fix-actions.ts'
 import { GatedDownload } from './GatedDownload.tsx'
 import { openSpec, applyBookDetailsToSpec, applySpec, type Spec } from '../engine/spec/session.ts'
 import { specHash } from '../engine/spec/layers.ts'
@@ -40,7 +42,7 @@ import type { GateOverride } from '../engine/check/exportgate.ts'
 
 type AiDraft = { alt: string; longDesc?: string; approved: boolean; decorative?: boolean }
 /** values for the next build that were set a moment ago (state set in the same click is not seen by the build yet) */
-type Over = { alt?: Record<string, string>; ai?: Record<string, AiDraft>; pictures?: SpecPicture[]; meta?: BookMeta; fix?: Record<string, unknown> }
+type Over = { alt?: Record<string, string>; ai?: Record<string, AiDraft>; pictures?: SpecPicture[]; meta?: BookMeta; fix?: Record<string, unknown>; styles?: PdfStyleInfo[]; types?: Record<number, SectionType> }
 
 const emptyMeta = (b: { title: string; authors: string; publisher: string; language: string }): BookMeta => ({
   title: b.title,
@@ -98,6 +100,8 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
   const [stale, setStale] = useState(true)
   const [layout, setLayout] = useState<PrintPage[]>()
   const [navs, setNavs] = useState<Record<number, string>>({})
+  const [types, setTypes] = useState<Record<number, SectionType>>({})
+  const [ignoredIds, setIgnoredIds] = useState<Set<string>>(() => new Set())
   const [acked, setAcked] = useState<Set<string>>(new Set())
   /** settings the tool set to fit the kind of e-book chosen (Fix with AI); they apply to this book's builds only */
   const [fixedSettings, setFixedSettings] = useState<Record<string, unknown>>({})
@@ -136,6 +140,8 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
       setAi({})
       setSpecPictures([])
       setNavs({})
+      setTypes({})
+      setIgnoredIds(new Set())
       setAcked(new Set())
       setFixedSettings({})
       rn.clear()
@@ -217,7 +223,7 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
     const metaNow = over?.meta ?? bag?.meta ?? meta!
     const wordBookNow = bag ? bag.wordBook : wordBook
     const bookNow = bag ? bag.book : book
-    const stylesNow = bag?.styles ?? styles
+    const stylesNow = over?.styles ?? bag?.styles ?? styles
     const rulesNow = bag?.rules ?? rules
     const pdfNow = bag ? bag.pdf : pdf
     const coverNow = bag ? bag.cover : cover
@@ -264,7 +270,15 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
       const { buildPdfEpub } = await import('../engine/pdfepub/build.ts')
       r = await buildPdfEpub(bookNow!, { styles: stylesNow, meta: metaNow, rules: rulesNow, cover: coverImg, alt: altNow, pictures: picsNow, ai: aiNow, sectionNav: navsNow }, browserRaster)
     }
-    setResult(r)
+    const typeNow = over?.types ?? types
+    let built = r
+    if (Object.keys(typeNow).length) {
+      const files = stampSectionTypes(r.files, 'OEBPS/', r.sections, typeNow)
+      const touched = [...files.keys()].some((k) => files.get(k) !== r.files.get(k))
+      const sections = r.sections.map((s, i) => (typeNow[i] ? { ...s, type: typeNow[i] } : s))
+      built = touched ? { ...r, files, sections, epub: repackEpub(files) } : { ...r, sections }
+    }
+    setResult(built)
     // `alt` stays the reviewer's own text. Copying the resolved description in here would make the
     // next build treat a spec row, an image-file text, or an AI draft as something the reviewer typed.
     setProgress({ done: 1, total: 2 })
@@ -277,14 +291,14 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
     }
     setBusy('Checking the e-book…')
     setProgress({ done: 2, total: 2 })
-    const rep = checkEpub(r.files, { ...r.source, printLayout: lay })
+    const rep = checkEpub(built.files, { ...built.source, printLayout: lay })
     setReport(rep)
-    const ecNow = await runEpubcheck(r.epub)
+    const ecNow = await runEpubcheck(built.epub)
     setEc(ecNow)
-    const a11yNow = await runAccessibility(r.epub)
+    const a11yNow = await runAccessibility(built.epub)
     setA11y(a11yNow)
     // VAL-001: every guard and EPUBCheck, before any download
-    setGate(collectGate({ report: rep, review: r.review, stages: uiStages(r.files, settings(), ecNow, a11yNow) }))
+    setGate(collectGate({ report: rep, review: built.review, stages: uiStages(built.files, settings(), ecNow, a11yNow) }))
     setStale(false)
     if (bookNow) remember('pdfprofile', chosenClient(metaNow.publisher), Object.fromEntries(stylesNow.map((s) => [s.key, s.role])))
     remember('copyright', chosenClient(metaNow.publisher), rulesNow)
@@ -299,13 +313,13 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
         styles: styles.map((s) => ({ ...s, outClass: '', role: 'p' as const, unsure: s.unsure, reason: s.reason, evidence: undefined, action: undefined })),
         sources: {},
         meta,
-        sections: result.sections.map((s, i) => ({ type: s.type, nav: (navs[i] ?? '').trim() || s.nav })),
+        sections: result.sections.map((s, i) => ({ type: types[i] ?? s.type, nav: (navs[i] ?? '').trim() || s.nav })),
         notes: [],
         noteFindings: book?.notes,
       })
     : undefined
   const blocking = structureReview ? blockingItems(structureReview.items, acked) : []
-  const sectionsNow = (result?.sections ?? []).map((s, i) => ({ nav: (navs[i] ?? '').trim() || s.nav, file: s.file }))
+  const sectionsNow = (result?.sections ?? []).map((s, i) => ({ nav: (navs[i] ?? '').trim() || s.nav, file: s.file, type: types[i] ?? s.type }))
   const structureBlock = structureNeeds(blocking, acceptable, (it) => whereOfItem(it, sectionsNow))
   /** Fix with AI on the Structure step: keep the tool's best reading of every unsure item. Nothing changes in the book. */
   const fixStructure = () => {
@@ -403,6 +417,94 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
   ]
   const notesText = (o?: GateOverride) => reviewNotes({ file: epubFileName(meta!), kind: outputKind === 'standard-epub' ? 'Standard EPUB' : 'Accessible EPUB', notes: withLeft(rn.notes, leftNow()), missing: missingDetails(meta!), gate, override: o })
   /** Fix with AI at the end: the structure and the pictures are decided, then the file is built and checked again */
+  const onFixAction = (action: FixAction) => {
+    if (action.type === 'ignore') {
+      setIgnoredIds((s) => new Set(s).add(action.item.id))
+      setNotice('Kept as it is.')
+      return
+    }
+    if (action.type === 'join-word' || action.type === 'strip-soft-hyphen') {
+      const file = action.item.preview?.file
+      if (!result || !file) {
+        setNotice('This problem does not name a page, so nothing was changed.')
+        return
+      }
+      const fixed = applyHtmlFix(result.files, 'OEBPS/', file, action)
+      if (!fixed.changed) {
+        setNotice(fixed.note)
+        return
+      }
+      const built = result
+      void run('Checking the e-book…', async () => {
+        const epub = repackEpub(fixed.files)
+        setResult({ ...built, files: fixed.files, epub })
+        const rep = checkEpub(fixed.files, { ...built.source, printLayout: layout })
+        setReport(rep)
+        setGate(collectGate({ report: rep, review: built.review, stages: uiStages(fixed.files, settings(), ec, a11y) }))
+        setNotice(fixed.note)
+      })
+      return
+    }
+    if (!meta) return
+    if (action.type === 'set-book-detail') {
+      const patch = bookMetaPatch(action.field, action.value)
+      if (!patch.ok) {
+        setNotice(patch.message)
+        return
+      }
+      const next = { ...meta, ...patch.patch }
+      setMeta(next)
+      setNotice('Book details saved. Updating the check…')
+      void buildAnd(undefined, { meta: next })
+      return
+    }
+    if (action.type === 'set-heading') {
+      const role = headingRoleFor('pdf', action.role)
+      const key = matchStyleKey(action.item, styles)
+      if (!key || !(PDF_ROLES as readonly string[]).includes(role)) {
+        setNotice('This card does not name a style. Set it in the Structure list under this check.')
+        return
+      }
+      const next = styles.map((s) => (s.key === key ? { ...s, role: role as PdfRole, unsure: false } : s))
+      setStyles(next)
+      setNotice(`“${key}” is now ${action.role}. Updating the check…`)
+      void buildAnd(undefined, { styles: next })
+      return
+    }
+    if (action.type === 'set-section-type') {
+      const i = sectionIndexFor(action.item, sectionsNow)
+      if (i < 0 || !result) {
+        setNotice('This card does not name a part. Choose it in the Structure list under this check.')
+        return
+      }
+      const next = { ...types, [i]: action.sectionType as SectionType }
+      setTypes(next)
+      setNotice('Section updated. Updating the check…')
+      void buildAnd(undefined, { types: next })
+      return
+    }
+    const src = String(action.item.payload?.src ?? action.item.preview?.imgSrc ?? '')
+    const pic = result?.pictures.find((p) => samePicture(p.path, src))
+    if (!pic) {
+      setNotice('That picture is not in this book. Open All pictures under this check.')
+      return
+    }
+    if (action.type === 'set-picture-words' && !action.text.trim()) {
+      setNotice('Type what the picture shows, or choose Decoration (skip).')
+      return
+    }
+    if (action.type === 'mark-decorative') {
+      const next = { ...ai, [pic.path]: { alt: '', decorative: true, approved: true } }
+      setAi(next)
+      setNotice('Marked as decoration. Updating the check…')
+      void buildAnd(undefined, { ai: next })
+      return
+    }
+    const nextAlt = { ...alt, [pic.path]: action.text.trim() }
+    setAlt(nextAlt)
+    setNotice('Picture words saved. Updating the check…')
+    void buildAnd(undefined, { alt: nextAlt })
+  }
   const fixAll = async () => {
     rn.add(fixStructure().notes)
     const p = await fixPictures()
@@ -488,6 +590,7 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
     setError(undefined)
     setNotice(undefined)
     setStale(true)
+    setIgnoredIds(new Set())
     setStep(1)
     setRulesOpen(false)
     if (docxNow || pdfNow) void kick.current({ pdf: pdfNow, docx: docxNow, cover: coverNow, bookDetails: detailsNow })
@@ -502,7 +605,7 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
         <section className="card">
           <h2>2. Check and fix</h2>
           {result && report ? (
-            <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} />
+            <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={sectionsNow} ignoredIds={ignoredIds} onFixAction={onFixAction} />
           ) : (
             <p className="muted">{busy ? 'Reading the book and building the first check…' : 'Add a book on step 1. The check will show up here.'}</p>
           )}
@@ -520,8 +623,8 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
       )}
 
       {step === 1 && ready && meta && (
-        <details className="flow-fold">
-          <summary>Book details</summary>
+        <details className="flow-fold bulk-drawer">
+          <summary>Edit all book details</summary>
           <BookDetails
             meta={meta}
             onChange={(m) => (setMeta(m), setStale(true))}
@@ -572,7 +675,7 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
 
       {step === 1 && meta && (
         <PublisherRules>
-          <div className="rules-drawer">
+          <div className="rules-drawer bulk-drawer">
             <button type="button" className="ghost" onClick={() => setRulesOpen((v) => !v)}>Change publisher rules</button>
             {rulesOpen && (
               <SpecStep
@@ -665,8 +768,8 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
       )}
 
       {step === 1 && result && (
-        <details className="flow-fold">
-          <summary>Pictures</summary>
+        <details className="flow-fold bulk-drawer">
+          <summary>All pictures</summary>
         <Pictures
           result={result}
           alt={alt}
@@ -701,7 +804,7 @@ export function PdfFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackTo
               Settings changed since this check. <button onClick={() => buildAnd()}>Build and check again</button>
             </p>
           )}
-          <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} />
+          <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={sectionsNow} ignoredIds={ignoredIds} onFixAction={onFixAction} />
           <div className="row">
             <GatedDownload gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} busy={!!busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} ctx={{ client: chosenClient(meta.publisher), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
           </div>

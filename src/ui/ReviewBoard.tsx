@@ -8,13 +8,14 @@ import { buildQc, buildPdfQc, stateOf, type QcItem, type QcSection } from '../en
 import { settings } from '../engine/settings.ts'
 import { Icon } from './icons.tsx'
 import { FixList } from './FixList.tsx'
+import type { FixAction } from './fix-actions.ts'
 import type { FixItem } from './fix-items.ts'
 import { jobChoice } from './job-choice.ts'
 import { plainLocation, plainMessage, splitTechCode } from './plain-words.ts'
 import { Preview } from './Preview.tsx'
 
 // Step 2: a traffic-light list of problems, red first. "Group by 7 check areas" keeps the old headings.
-// Clicking a problem opens its page. Nothing here edits the book.
+// Clicking a problem opens its page. A fix button edits only when the route wires one.
 
 const SHOWN = 25 // per sub-group; a book with 1,500 index links does not paint them all at once
 
@@ -24,7 +25,7 @@ export interface PdfQcProps {
   left?: DecisionNote[]
 }
 
-export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, left, pdf, sections, clientWritesAlt, ignoredIds }: {
+export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, left, pdf, sections, clientWritesAlt, ignoredIds, onFixAction }: {
   files?: Files
   base?: string
   report?: CheckReport
@@ -38,6 +39,8 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
   /** when the client will write picture words, those alerts stay out of the list until Show anyway */
   clientWritesAlt?: boolean
   ignoredIds?: Set<string>
+  /** One-click fixes on each problem card. Omitted on a read-only check. */
+  onFixAction?: (action: FixAction) => void
 }) {
   const headings = useMemo(
     () => (pdf ? buildPdfQc({ review: pdf.review, left: pdf.left ?? left }) : buildQc({ files: files!, base, report: report!, review, ec, a11y, left })),
@@ -131,7 +134,7 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
         <button type="button" className={`chip${grouped ? ' on' : ''}`} aria-pressed={grouped} onClick={() => setGrouped((v) => !v)}>Group by 7 check areas</button>
       </div>
       {grouped ? areas : (
-        <FixList sections={headings} bookSections={sections} clientWritesAlt={writesAlt} ignoredIds={ignoredIds} selectedId={at?.id} onSelect={pick} />
+        <FixList sections={headings} bookSections={sections} clientWritesAlt={writesAlt} ignoredIds={ignoredIds} selectedId={at?.id} onSelect={pick} onFixAction={onFixAction} />
       )}
       {doneBlock}
     </>
