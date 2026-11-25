@@ -2,6 +2,8 @@
 // Node strips types in .ts files but not JSX, so the screens are loaded through Vite (no extra toolchain).
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { JSDOM } from 'jsdom'
 import { createServer, type ViteDevServer } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -120,4 +122,53 @@ test('rule list and check-first keep rule codes behind Tech details', async () =
   assert.ok(visibleText(check.host).includes('TXT-01'))
   await act(async () => check.root.unmount())
   check.host.remove()
+})
+
+test('the check report banner is one plain sentence; checker names stay in Tech details', async () => {
+  const { GateBanner } = await server.ssrLoadModule('/src/ui/gate-banner.tsx') as typeof import('../src/ui/gate-banner.tsx')
+  const notes = [
+    'EPUBCheck could not run here, so this file is not cleared for delivery.',
+    'Ace by DAISY did not run here, so the pages were checked with axe-core, the engine inside Ace; run the full Ace before an accessibility certification.',
+  ]
+  const tools = /EPUBCheck|Ace by DAISY|axe-core/
+  const amber = await render(h(GateBanner, { verdict: 'amber', problems: 0, notes }))
+  const bar = amber.host.querySelector('[role="status"]')!
+  assert.equal(bar.textContent, 'No errors found. A final official check still needs to run before delivery.')
+  assert.match(bar.className, /\bwarn\b/)
+  assert.match(bar.className, /\bamber\b/)
+  assert.doesNotMatch(bar.className, /\b(bad|err|box|meh)\b/)
+  assert.equal(tools.test(visibleText(amber.host)), false)
+  const tech = [...amber.host.querySelectorAll('button')].find((b) => b.textContent === 'Tech details')!
+  assert.equal(tech.getAttribute('aria-expanded'), 'false')
+  await click(tech)
+  const open = visibleText(amber.host)
+  assert.match(open, /EPUBCheck could not run here/)
+  assert.match(open, /Ace by DAISY/)
+  assert.match(open, /axe-core, the engine inside Ace/)
+  assert.equal(tools.test(bar.textContent ?? ''), false)
+  await act(async () => amber.root.unmount())
+  amber.host.remove()
+
+  const green = await render(h(GateBanner, { verdict: 'green', problems: 0, notes: [] }))
+  assert.equal(green.host.querySelector('[role="status"]')?.textContent, 'No errors found. Ready to download.')
+  assert.match(green.host.querySelector('[role="status"]')!.className, /\bgood\b/)
+  assert.equal(green.host.querySelector('button'), null)
+  await act(async () => green.root.unmount())
+  green.host.remove()
+
+  const red = await render(h(GateBanner, { verdict: 'red', problems: 3, notes }))
+  const redBar = red.host.querySelector('[role="status"]')!
+  assert.equal(redBar.textContent, '3 problems need fixing before download.')
+  assert.match(redBar.className, /\bbad\b/)
+  assert.doesNotMatch(redBar.className, /\b(warn|amber)\b/)
+  assert.equal(tools.test(visibleText(red.host)), false)
+  await act(async () => red.root.unmount())
+  red.host.remove()
+
+  const css = readFileSync(join(import.meta.dirname, '..', 'src', 'styles.css'), 'utf8')
+  assert.match(css, /\.verdict\.warn,\s*\.verdict\.amber \{[^}]*var\(--warn\)/)
+  const check = readFileSync(join(import.meta.dirname, '..', 'src', 'ui', 'CheckFlow.tsx'), 'utf8')
+  assert.match(check, /<GateBanner/)
+  assert.doesNotMatch(check, /verdict\.notes\.join/)
+  assert.doesNotMatch(check, /className=\{`box/)
 })

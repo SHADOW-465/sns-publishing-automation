@@ -344,7 +344,12 @@ table.styles select { max-width: 290px; }
 .verdict strong { font: 600 21px/1.25 var(--serif); }
 .verdict span { font-size: 13.5px; color: var(--ink-2); }
 .verdict.good { border-color: color-mix(in srgb, var(--ok) 35%, transparent); background: var(--ok-soft); color: var(--ok); }
-.verdict.meh { border-color: color-mix(in srgb, var(--warn) 35%, transparent); background: var(--warn-soft); color: var(--warn); }
+.verdict.meh,
+.verdict.warn,
+.verdict.amber { border-color: color-mix(in srgb, var(--warn) 35%, transparent); background: var(--warn-soft); color: var(--warn); }
+.gate-banner { display: grid; gap: 8px; margin: 0 0 12px; }
+.gate-banner .verdict { margin: 0; }
+.gate-banner .fix-tech { margin: 0; padding-left: 1.2em; }
 .verdict.bad { border-color: color-mix(in srgb, var(--err) 35%, transparent); background: var(--err-soft); color: var(--err); }
 .group { border: 1px solid var(--rule); border-radius: 12px; padding: 12px 16px; background: var(--sheet); }
 .group > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; list-style: none; }

@@ -3,6 +3,7 @@ import { ReviewBoard } from './ReviewBoard.tsx'
 import { FileDrop, type Picked } from './FileDrop.tsx'
 import { launchFile, type FlowLaunch } from './smart-drop.ts'
 import { Status, Outline, Help, ComparePrint, flaggedPages } from './wizard.tsx'
+import { GateBanner } from './gate-banner.tsx'
 import type { PrintPage } from '../engine/pdf/pages.ts'
 import { checkEpubBytes, type CheckReport } from '../engine/check/epub.ts'
 import { gate, httpValidator, type GateReport } from '../engine/check/gate.ts'
@@ -100,17 +101,7 @@ export function CheckFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
       {out && (
         <section className="card">
           <h2>Report</h2>
-          <p className={`box small ${out.verdict.verdict === 'red' ? 'err' : ''}`} role="status">
-            <strong>{{ green: 'Green: ready for delivery.', amber: 'Amber: no errors found, but not cleared for delivery.', red: 'Red: fix the errors before delivery.' }[out.verdict.verdict]}</strong>{' '}
-            {out.verdict.notes.join(' ')}
-          </p>
-          {out.verdict.stages.filter((g) => g.id !== 'structure' && g.errors.length > 0).map((g) => (
-            <div key={g.id} className="box err small">
-              <strong>{g.title}: {g.errors.length} error{g.errors.length === 1 ? '' : 's'}</strong>
-              <ul>{g.errors.slice(0, 8).map((e) => <li key={e}>{e}</li>)}</ul>
-              {g.errors.length > 8 && <p className="muted">…and {g.errors.length - 8} more.</p>}
-            </div>
-          ))}
+          <GateBanner verdict={out.verdict.verdict} problems={out.verdict.stages.reduce((n, g) => n + g.errors.length, 0)} notes={gateNotes(out.verdict)} />
           <ReviewBoard files={out.files} base={out.base} report={out.report} ec={{ errors: out.verdict.stages.filter((g) => g.id !== 'structure').flatMap((g) => g.errors), warnings: [] }} />
           {out.layout && pdf && out.base === 'OEBPS/' && (
             <>
@@ -128,6 +119,18 @@ export function CheckFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
       )}
     </div>
   )
+}
+
+/** Checker names and the raw error lines, shown only after Tech details is opened. */
+function gateNotes(v: GateReport): string[] {
+  const lines = [...v.notes]
+  for (const g of v.stages) {
+    if (g.id === 'structure' || g.errors.length === 0) continue
+    lines.push(`${g.title}: ${g.errors.length} error${g.errors.length === 1 ? '' : 's'}`)
+    lines.push(...g.errors.slice(0, 8))
+    if (g.errors.length > 8) lines.push(`…and ${g.errors.length - 8} more.`)
+  }
+  return lines
 }
 
 const TYPES = new Set<string>(['halftitle', 'title', 'copyright', 'dedication', 'epigraph', 'toc', 'introduction', 'preface', 'foreword', 'prologue', 'part', 'chapter', 'conclusion', 'epilogue', 'afterword', 'glossary', 'appendix', 'bibliography', 'notes', 'index', 'acknowledgments'])
