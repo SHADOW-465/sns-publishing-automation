@@ -137,8 +137,10 @@ export function App() {
                 </div>
               </div>
             )}
-            <h1>Make a finished e-book or accessible PDF</h1>
-            <p className="muted">Add your files, fix anything flagged, and download.</p>
+            <header className="home-lead">
+              <h1>Make a finished e-book or accessible PDF</h1>
+              <p className="muted">Add your files, fix anything flagged, and download.</p>
+            </header>
             <SimpleSteps at={0} canCheck={false} canDownload={false} onGo={() => undefined} />
             <AddBookStep onStart={start} />
             <button type="button" onClick={() => onPick('check')}>Just check an e-book</button>

@@ -110,6 +110,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
 
 /* ---- start page ----------------------------------------------------------------------------- */
 .home { display: grid; gap: 22px; }
+/* One grid row. Default h1/p margins do not collapse in a grid, so they used to leave a tall hole under the title after the essay left .hero. */
+.home-lead h1 { margin: 0 0 6px; font-size: 32px; line-height: 1.15; letter-spacing: -0.02em; }
+.home-lead p { margin: 0; max-width: 70ch; }
+.home > .simple-steps { margin: 0; }
 .hero { padding: 8px 0 6px; max-width: 78ch; }
 .hero h1 { font-size: clamp(30px, 3.6vw, 44px); line-height: 1.08; margin: 0 0 16px; letter-spacing: -0.02em; }
 .hero p { margin: 0 0 18px; color: var(--ink-2); font-size: 16px; }
