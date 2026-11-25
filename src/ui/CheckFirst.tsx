@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ROLES, ROLE_HELP, type Role, type StyleInfo } from '../engine/indesign/read.ts'
+import { plainCard } from './plain-cards.ts'
 import { targetId, keepStylePatch } from './needs.ts'
 import { reviewList, rulesForTopic, acceptable, acceptAllIds, type CheckItem, type ReviewInput } from '../engine/review/confidence.ts'
 import type { Spec } from '../engine/spec/session.ts'
@@ -80,7 +81,7 @@ export function CheckFirst({ input, review, setStyle, onType, onMeta, spec, onRu
       {banner.length > 0 && (
         <div className="err" role="alert">
           <strong>The book as a whole does not add up:</strong>
-          <ul>{banner.map((m) => <li key={m}>{m}</li>)}</ul>
+          <ul>{banner.map((m) => <li key={m}>{plainCard(m).title}</li>)}</ul>
         </div>
       )}
       <h3>Check these first</h3>
@@ -94,8 +95,8 @@ export function CheckFirst({ input, review, setStyle, onType, onMeta, spec, onRu
       <ol>
         {items.map((it) => (
           <li key={it.id} id={targetId(it.id)}>
-            <span className={`flag ${it.confidence}`}>{it.confidence === 'low' ? 'not sure' : 'please look'}</span> <span className="muted small">{Math.round(it.score * 100)}%</span> <strong>{it.title}</strong>
-            <div className="muted small">{it.why}</div>
+            <span className={`flag ${it.confidence}`}>{it.confidence === 'low' ? 'not sure' : 'please look'}</span> <span className="muted small">{Math.round(it.score * 100)}%</span> <strong>{plainCard(it.title).title}</strong>
+            <div className="muted small">{plainCard(it.why).title}</div>
             <div className="row">{control(it)}</div>
             {it.topic && (
               <details>

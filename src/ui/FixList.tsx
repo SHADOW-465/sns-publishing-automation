@@ -64,7 +64,7 @@ export function FixList({ sections, bookSections, clientWritesAlt, ignoredIds, s
                 )}
                 {showTech && item.tech && (
                   <p className="fix-tech">
-                    {[item.tech.rule, item.tech.file, item.tech.source].filter(Boolean).join(' · ')}
+                    {[item.tech.rule, item.tech.css, item.tech.file, item.tech.raw, item.tech.source].filter(Boolean).join(' · ')}
                   </p>
                 )}
               </article>

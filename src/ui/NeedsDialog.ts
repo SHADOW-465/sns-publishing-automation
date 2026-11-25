@@ -1,6 +1,7 @@
 // The "what this step still needs" dialog and the status line beside Next. Written with createElement (no JSX) so the
 // Node tests can render it in jsdom without a build step.
 import { createElement as h, useEffect, useRef, type ReactNode } from 'react'
+import { plainCard } from './plain-cards.ts'
 import { acceptableNeeds, choiceNeeds, isInput, needsHeadline, needsSummary, type Need } from './needs.ts'
 import { settings } from '../engine/settings.ts'
 
@@ -73,10 +74,14 @@ export function NeedsDialog({ needs, onClose, onAcceptAll, onFix, onContinueAnyw
     if (e.shiftKey && i <= 0) (e.preventDefault(), f[f.length - 1].focus())
     else if (!e.shiftKey && i === f.length - 1) (e.preventDefault(), f[0].focus())
   }
+  const say = (label: string) => {
+    const c = plainCard(label)
+    return c.body && c.body !== c.title ? `${c.title} ${c.body}` : c.title
+  }
   const go = (n: Need) => (onClose(), setTimeout(() => goToNeed(n.target), 0))
   const choice = (label: string, why: string, onClick: () => void, o: { primary?: boolean; first?: boolean } = {}) =>
     h('div', { className: 'needs-choice' }, h('button', { type: 'button', className: o.primary ? 'primary' : undefined, 'data-first': o.first || undefined, onClick, 'aria-describedby': `choice-${label.replace(/\W+/g, '')}` }, label), h('small', { id: `choice-${label.replace(/\W+/g, '')}`, className: 'muted' }, why))
-  const item = (n: Need) => h('li', { key: n.id }, h('span', null, n.label), h('button', { type: 'button', className: 'ghost small', onClick: () => go(n), 'aria-label': `Go to it: ${n.label}` }, 'Go to it'))
+  const item = (n: Need) => h('li', { key: n.id }, h('span', null, say(n.label)), h('button', { type: 'button', className: 'ghost small', onClick: () => go(n), 'aria-label': `Go to it: ${say(n.label)}` }, 'Go to it'))
   return h('div', { className: 'needs-backdrop', onMouseDown: (e: { target: unknown; currentTarget: unknown }) => e.target === e.currentTarget && onClose() },
     h('div', { ref: box, className: 'needs-dialog', role: 'dialog', 'aria-modal': true, 'aria-labelledby': 'needs-title', 'aria-describedby': 'needs-desc', onKeyDown: onKey, 'data-testid': 'needs-dialog' },
       h('h2', { id: 'needs-title' }, headline ?? needsHeadline(needs)),

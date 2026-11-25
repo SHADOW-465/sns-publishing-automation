@@ -69,7 +69,7 @@ test('dialog: Go to it closes and scrolls to the item, highlighting it', async (
   let closed = 0
   const { host, root } = await render(h(NeedsDialog, { needs, onClose: () => closed++ }))
   assert.ok(![...host.querySelectorAll('button')].some((b) => /Accept all/.test(b.textContent ?? '')), 'no bulk button without a fix')
-  const go = [...host.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === `Go to it: ${needs[4].label}`)!
+  const go = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Go to it')!
   await click(go)
   await act(async () => void (await new Promise((r) => setTimeout(r, 5))))
   assert.equal(closed, 1)

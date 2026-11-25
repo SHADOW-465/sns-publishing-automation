@@ -1,6 +1,7 @@
 // Flat problem list for Step 2. Read-only: titles change, book text does not.
 import type { QcHeadingKey, QcItem, QcSection } from '../engine/review/qc.ts'
-import { plainLocation, plainMessage, splitTechCode } from './plain-words.ts'
+import { plainCard } from './plain-cards.ts'
+import { plainLocation, splitTechCode } from './plain-words.ts'
 
 export type FixKind = 'join-word' | 'strip-soft-hyphen' | 'heading' | 'section-type' | 'picture-words' | 'book-detail' | 'accept-guess' | 'info-only'
 
@@ -14,7 +15,7 @@ export interface FixItem {
   fixKind: FixKind
   payload?: Record<string, unknown>
   preview?: { file?: string; anchor?: string; page?: string; snippet?: string; imgSrc?: string; box?: { x0: number; y0: number; x1: number; y1: number } }
-  tech?: { rule?: string; file?: string; source: string }
+  tech?: { rule?: string; file?: string; css?: string; source: string; raw: string }
 }
 
 export interface FixListResult {
@@ -28,11 +29,6 @@ export interface FixListResult {
 const PICTURE = /missing alt|no description|no alt attribute/i
 const SECTION = /unknown kind of section|\bsection:/i
 const BOOK = /\bISBN\b|\btitle\b|\bauthor\b|\blanguage\b/i
-
-function words(s: string): string {
-  const split = splitTechCode(s)
-  return plainMessage(split.text || s)
-}
 
 function quoted(msg: string): string | undefined {
   return msg.match(/[“"«]([^”"»]+)[”"»]/)?.[1].replace(/\s+/g, ' ').trim()
@@ -67,6 +63,7 @@ function infer(item: QcItem): { fixKind: FixKind; payload?: Record<string, unkno
 
 function toItem(item: QcItem, bookSections?: { file: string; nav?: string; type?: string }[]): FixItem {
   const { fixKind, payload } = infer(item)
+  const card = plainCard(item.msg, item.rule)
   const split = splitTechCode(item.msg)
   const snippet = quoted(item.msg)
   const imgSrc = imageOf(item.msg)
@@ -76,16 +73,17 @@ function toItem(item: QcItem, bookSections?: { file: string; nav?: string; type?
   if (item.page) preview.page = item.page
   if (snippet) preview.snippet = snippet
   if (imgSrc) preview.imgSrc = imgSrc
-  const tech: NonNullable<FixItem['tech']> = { source: item.source }
-  const rule = item.rule || split.code
+  const tech: NonNullable<FixItem['tech']> = { source: item.source, raw: item.msg }
+  const rule = item.rule || card.code || split.code
   if (rule) tech.rule = rule
   if (item.file) tech.file = item.file
+  if (card.css) tech.css = card.css
   return {
     id: item.id,
     severity: item.level === 'error' ? 'red' : 'amber',
     headingKey: item.heading,
-    title: words(item.kind),
-    detail: words(item.msg),
+    title: card.title,
+    detail: card.body && card.body !== card.title ? card.body : card.title,
     where: plainLocation(item.file, item.page, bookSections),
     fixKind,
     ...(payload ? { payload } : {}),

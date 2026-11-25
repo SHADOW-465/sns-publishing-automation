@@ -172,3 +172,37 @@ test('the check report banner is one plain sentence; checker names stay in Tech 
   assert.doesNotMatch(check, /verdict\.notes\.join/)
   assert.doesNotMatch(check, /className=\{`box/)
 })
+
+test('FixList cards show the plain sentence and keep the generator line under Tech details', async () => {
+  const { FixList } = await server.ssrLoadModule('/src/ui/FixList.tsx') as typeof import('../src/ui/FixList.tsx')
+  const style = 'Style p.Parte_NUMERO is set to “default” alignment, but 3 of 3 of its paragraphs are “center” in the source.'
+  const toc = 'TOC entry "PRIMERA PARTE Identifica tu programación subconsciente" could not be linked to any section.'
+  const sections = [{
+    key: 'text' as const,
+    title: 'Text',
+    checks: '',
+    errors: 2,
+    warnings: 0,
+    notRun: [],
+    items: [
+      { id: 's', level: 'error' as const, heading: 'text' as const, kind: 'Note', source: 'InDesign', msg: style },
+      { id: 't', level: 'error' as const, heading: 'text' as const, kind: 'Note', source: 'InDesign', msg: toc, file: 'toc.xhtml' },
+    ],
+  }]
+  const { host, root } = await render(h(FixList, { sections, onSelect: () => {} }))
+  const seen = () => visibleText(host)
+  assert.match(seen(), /Part number heading should be centred/)
+  assert.match(seen(), /Chapter list link is broken: PRIMERA PARTE/)
+  assert.match(seen(), /programación subconsciente/)
+  assert.equal(seen().includes('Parte_NUMERO'), false)
+  assert.equal(seen().includes('could not be linked'), false)
+  assert.equal(seen().includes('toc.xhtml'), false)
+  const tech = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Tech details')!
+  await click(tech)
+  const open = visibleText(host)
+  assert.ok(open.includes('p.Parte_NUMERO'), open)
+  assert.ok(open.includes('could not be linked'), open)
+  assert.ok(open.includes('toc.xhtml'), open)
+  await act(async () => root.unmount())
+  host.remove()
+})

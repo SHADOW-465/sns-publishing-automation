@@ -6,6 +6,7 @@ import { highlightNeeds } from './NeedsDialog.ts'
 import { reviewNotesName } from '../engine/review/decisions.ts'
 import { continueAnyway, draftFileName, gateReport, MIN_REASON, type ExportGate, type GateIssue, type GateOverride } from '../engine/check/exportgate.ts'
 import { settings } from '../engine/settings.ts'
+import { plainCard } from './plain-cards.ts'
 
 // Step 3 download. A clean file is the final book. Anything still open downloads a _DRAFT copy.
 // A fix-severity problem asks for a one-line note first. The button is never disabled except while a job runs.
@@ -78,7 +79,7 @@ export function GatedDownload({ gate, data, name, type, ctx, notes, onFix, busy,
   const signedIn = hasSignedInName()
   const hidden = gate.fixes.length + gate.checks.length - view.fixes.length - view.checks.length
   const hiddenLine = hidden > 0 ? ` ${hidden} picture-word ${hidden === 1 ? 'note is' : 'notes are'} left for the client and not counted here.` : ''
-  const skipped = gate.skipped.length ? ` ${gate.skipped.join(' ')}` : ''
+  const skipped = gate.skipped.length ? ` ${gate.skipped.map((s) => plainCard(s).title).join(' ')}` : ''
   const headline = isGreen ? 'Ready to download' : isRed ? `${view.fixes.length} problem${view.fixes.length === 1 ? '' : 's'} still open` : `${view.checks.length} thing${view.checks.length === 1 ? '' : 's'} to look at`
   const detail = isGreen
     ? `Nothing to fix or check. This file is the final book.${hiddenLine}`

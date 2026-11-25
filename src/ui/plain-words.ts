@@ -170,3 +170,6 @@ export function plainError(raw: string, stepName?: string): string {
   const step = (stepName ?? '').replace(/\u2026$/u, '').replace(/\.{3}$/, '').trim()
   return step ? `${step}: ${text}` : text
 }
+
+export { cardText, PLAIN_FALLBACK, plainCard, PROBLEM_RULE_IDS, visibleLeaks } from './plain-cards.ts'
+export type { PlainCard } from './plain-cards.ts'

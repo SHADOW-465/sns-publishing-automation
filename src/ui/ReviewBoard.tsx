@@ -12,7 +12,8 @@ import { FixList } from './FixList.tsx'
 import type { FixAction } from './fix-actions.ts'
 import type { FixItem } from './fix-items.ts'
 import { jobChoice } from './job-choice.ts'
-import { plainLocation, plainMessage, splitTechCode } from './plain-words.ts'
+import { plainCard } from './plain-cards.ts'
+import { plainLocation } from './plain-words.ts'
 import { Preview, type PreviewHighlight } from './Preview.tsx'
 import { PdfPagePreview } from './PdfPagePreview.tsx'
 import { ComparePrint, flaggedPages } from './wizard.tsx'
@@ -55,7 +56,7 @@ function pdfSpot(i: QcItem, box: PdfBox | undefined, pdf: PdfQcProps): { page: n
   const picture = /picture|figure|image|chart|diagram|\balt\b/i.test(blob)
   const matched = box ?? keyed ?? (token && picture && onPage.length === 1 ? onPage[0].box : undefined)
   const pageWide = !matched && /language|reading order/i.test(blob)
-  return { page, box: matched, banner: pageWide ? plainMessage(i.msg) : undefined, tone: i.level === 'error' ? 'red' : 'amber' }
+  return { page, box: matched, banner: pageWide ? plainCard(i.msg, i.rule).title : undefined, tone: i.level === 'error' ? 'red' : 'amber' }
 }
 
 export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, left, pdf, sections, clientWritesAlt, ignoredIds, onFixAction, printPdf, printPages, onAddPrintPdf }: {
@@ -151,11 +152,15 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
         <strong>Changes made automatically</strong> <span className="muted small">— what the tool fixed or removed, for your records</span>
       </summary>
       <ul className="findings">
-        {done.map((r, i) => (
-          <li key={i} className="pass">
-            <span className="ic"><Icon name="check" size={15} /></span> {r.msg} {r.where && <code>{r.where}</code>}
-          </li>
-        ))}
+        {done.map((r, i) => {
+          const card = plainCard(r.msg)
+          return (
+            <li key={i} className="pass">
+              <span className="ic"><Icon name="check" size={15} /></span> {card.title}
+              {showTech && <span className="tech-meta">{[card.code, card.css, r.where, card.raw].filter(Boolean).join(' · ')}</span>}
+            </li>
+          )
+        })}
       </ul>
     </details>
   )
@@ -276,21 +281,23 @@ function Heading({ s, at, onShow, showTech, sections }: { s: QcSection; at?: QcI
             <h4>{kind} <span className="muted small">({list.length})</span></h4>
             <ul className="findings qc-items">
               {(more ? list.slice(0, SHOWN) : list).map((i) => {
-                const split = splitTechCode(i.msg)
-                const code = i.rule || split.code
+                const card = plainCard(i.msg, i.rule)
+                const say = card.body && card.body !== card.title ? `${card.title} ${card.body}` : card.title
                 return (
                 <li key={i.id} className={`${i.level === 'error' ? 'error' : 'warn'}${at?.id === i.id ? ' on' : ''}`}>
                   <span className="ic"><Icon name={i.level === 'error' ? 'x' : 'alert'} size={15} /></span>
                   <span className="lvl">{i.level === 'error' ? 'Must fix' : 'Check'}</span>
                   <span>
-                    {plainMessage(split.text)}
-                    {showTech && code && <> <code className="tech-meta">{code}</code></>}
+                    {say}
+                    {showTech && (i.rule || card.code) && <> <code className="tech-meta">{i.rule || card.code}</code></>}
                     <span className="qc-at small muted">
                       {plainLocation(i.file, i.page, sections)}
+                      {showTech && card.css && <> <code className="tech-meta">{card.css}</code></>}
                       {showTech && i.file && <> <code className="tech-meta">{i.file}</code></>}
+                      {showTech && <span className="tech-meta">{card.raw}</span>}
                       {showTech && i.source && <> <span className="tech-meta">{i.source}</span></>}
                       {(i.file || i.page) && (
-                        <button className="chip" onClick={() => onShow(i)} aria-label={`Show in preview: ${plainMessage(split.text).slice(0, 60)}`}>
+                        <button className="chip" onClick={() => onShow(i)} aria-label={`Show in preview: ${say.slice(0, 60)}`}>
                           Show in preview
                         </button>
                       )}
