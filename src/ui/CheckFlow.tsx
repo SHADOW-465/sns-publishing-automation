@@ -9,9 +9,11 @@ import { checkEpubBytes, type CheckReport } from '../engine/check/epub.ts'
 import { gate, httpValidator, type GateReport } from '../engine/check/gate.ts'
 import { iframeAxe } from '../engine/check/axe.ts'
 import { settings } from '../engine/settings.ts'
-import { text, unzip, type Files } from '../engine/zip.ts'
-import { parseXml, resolvePath, epubType } from '../engine/xml.ts'
+import { unzip, type Files } from '../engine/zip.ts'
 import type { SectionType } from '../engine/epub/locale.ts'
+import { spineOf } from './spine.ts'
+
+export { spineOf }
 
 // Check any EPUB — one made here, by a supplier, or by hand — with the same quality report the
 // build steps use. With the print PDF, every printed page is also checked for a page marker.
@@ -102,7 +104,7 @@ export function CheckFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
         <section className="card">
           <h2>Report</h2>
           <GateBanner verdict={out.verdict.verdict} problems={out.verdict.stages.reduce((n, g) => n + g.errors.length, 0)} notes={gateNotes(out.verdict)} />
-          <ReviewBoard files={out.files} base={out.base} report={out.report} ec={{ errors: out.verdict.stages.filter((g) => g.id !== 'structure').flatMap((g) => g.errors), warnings: [] }} />
+          <ReviewBoard files={out.files} base={out.base} report={out.report} sections={out.sections} ec={{ errors: out.verdict.stages.filter((g) => g.id !== 'structure').flatMap((g) => g.errors), warnings: [] }} />
           {out.layout && pdf && out.base === 'OEBPS/' && (
             <>
               <h3>Compare with the print book</h3>
@@ -131,48 +133,4 @@ function gateNotes(v: GateReport): string[] {
     if (g.errors.length > 8) lines.push(`…and ${g.errors.length - 8} more.`)
   }
   return lines
-}
-
-const TYPES = new Set<string>(['halftitle', 'title', 'copyright', 'dedication', 'epigraph', 'toc', 'introduction', 'preface', 'foreword', 'prologue', 'part', 'chapter', 'conclusion', 'epilogue', 'afterword', 'glossary', 'appendix', 'bibliography', 'notes', 'index', 'acknowledgments'])
-const ALIAS: Record<string, SectionType> = { halftitlepage: 'halftitle', titlepage: 'title', 'copyright-page': 'copyright', endnotes: 'notes', contributors: 'about' }
-
-/** Reading order of any EPUB, with a label per file: its entry in the navigation, else its <title>. */
-function spineOf(files: Files): { base: string; sections: { file: string; type: SectionType; nav: string }[] } {
-  const opfPath = text(files.get('META-INF/container.xml') ?? new Uint8Array()).match(/full-path="([^"]+)"/)?.[1]
-  if (!opfPath || !files.has(opfPath)) return { base: '', sections: [] }
-  const opf = parseXml(text(files.get(opfPath)!))
-  const items = new Map(Array.from(opf.getElementsByTagName('item')).map((i) => [i.getAttribute('id'), { href: resolvePath(opfPath, i.getAttribute('href') ?? ''), props: i.getAttribute('properties') ?? '' }]))
-  const navItem = [...items.values()].find((i) => i.props.includes('nav'))
-  const labels = new Map<string, string>()
-  if (navItem && files.has(navItem.href)) {
-    try {
-      const nav = parseXml(text(files.get(navItem.href)!))
-      for (const a of Array.from(nav.querySelectorAll('a'))) {
-        const h = resolvePath(navItem.href, a.getAttribute('href') ?? '')
-        if (!labels.has(h)) labels.set(h, (a.textContent ?? '').trim())
-      }
-    } catch {
-      /* broken nav: the report already says so */
-    }
-  }
-  const base = opfPath.includes('/') ? opfPath.slice(0, opfPath.lastIndexOf('/') + 1) : ''
-  const sections = Array.from(opf.getElementsByTagName('itemref'))
-    .map((r) => items.get(r.getAttribute('idref')))
-    .filter((i): i is { href: string; props: string } => !!i && files.has(i.href) && i.href.startsWith(base))
-    .map((i) => {
-      let type: SectionType = 'other'
-      let title = ''
-      try {
-        const d = parseXml(text(files.get(i.href)!))
-        title = (d.querySelector('title')?.textContent ?? '').trim()
-        const t = [d.body, ...Array.from(d.querySelectorAll('section'))].map((e) => (e ? epubType(e) : '')).join(' ').split(/\s+/)
-        const hit = t.map((x) => ALIAS[x] ?? x).find((x) => TYPES.has(x))
-        if (hit) type = hit as SectionType
-        if (/cover/i.test(i.href) && type === 'other') type = 'cover' as SectionType
-      } catch {
-        /* not well-formed: reported */
-      }
-      return { file: i.href.slice(base.length), type, nav: labels.get(i.href) ?? title }
-    })
-  return { base, sections }
 }

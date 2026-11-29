@@ -64,6 +64,29 @@ test('plainLocation names the chapter, the part of the book, or the page', () =>
   assert.equal(plainLocation(undefined, '12'), 'Page 12')
   assert.equal(plainLocation('OEBPS/chapter02.xhtml', '30', [{ file: 'chapter02.xhtml', nav: 'The Greek Map', type: 'chapter' }]), 'The Greek Map, page 30')
   assert.equal(plainLocation('chapter03.xhtml', '4', [{ file: 'OEBPS/chapter03.xhtml', type: 'chapter' }]), 'Chapter 3, page 4')
+  assert.equal(plainLocation('glos.xhtml'), 'Glossary')
+  assert.equal(plainLocation('glosario.xhtml'), 'Glossary')
+  assert.equal(plainLocation('ata.xhtml', '248'), 'About the author, page 248')
+  assert.equal(plainLocation('about-author.xhtml'), 'About the author')
+  assert.equal(plainLocation('about_author.xhtml'), 'About the author')
+  assert.equal(plainLocation('bio.xhtml'), 'About the author')
+  assert.equal(plainLocation('ded.xhtml'), 'Dedication')
+  assert.equal(plainLocation('epi.xhtml'), 'Epigraph')
+  assert.equal(plainLocation('pref.xhtml'), 'Preface')
+  assert.equal(plainLocation('intro.xhtml'), 'Introduction')
+  assert.equal(plainLocation('ack.xhtml'), 'Acknowledgements')
+  assert.equal(plainLocation('app.xhtml'), 'Appendix')
+  assert.equal(plainLocation('app01.xhtml'), 'Appendix 1')
+  assert.equal(plainLocation('col.xhtml'), 'Colophon')
+  assert.equal(plainLocation('half.xhtml'), 'Half title')
+  assert.equal(plainLocation('fm.xhtml'), 'Front pages')
+  assert.equal(plainLocation('bm.xhtml'), 'Back pages')
+  assert.equal(plainLocation('part02.xhtml', '45'), 'Part 2, page 45')
+  assert.equal(plainLocation('ch04.xhtml', '10'), 'Chapter 4, page 10')
+  assert.equal(
+    plainLocation('ata.xhtml', '248', [{ file: 'ata.xhtml', nav: 'Acerca de la autora' }]),
+    'Acerca de la autora, page 248',
+  )
 })
 
 test('plainError tells the person what to do next', () => {

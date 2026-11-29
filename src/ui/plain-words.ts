@@ -99,10 +99,22 @@ export function plainMessage(msg: string): string {
 
 const STEM_NAME: [RegExp, string][] = [
   [/^cover(?:-image)?$/, 'Cover'],
-  [/^(?:title|titlepage|title-page)$/, 'Title page'],
+  [/^(?:half|halftitle|half[-_]title)$/, 'Half title'],
+  [/^(?:title|titlepage|title[-_]page)$/, 'Title page'],
   [/^copyright$/, 'Copyright'],
+  [/^(?:ded|dedic|dedication)$/, 'Dedication'],
+  [/^(?:epi|epig|epigraph)$/, 'Epigraph'],
+  [/^(?:pref|preface)$/, 'Preface'],
+  [/^(?:intro|introduction)$/, 'Introduction'],
+  [/^(?:ack|acknowledgments|acknowledgements)$/, 'Acknowledgements'],
   [/^(?:toc|contents)$/, 'Contents'],
   [/^nav$/, 'Table of contents'],
+  [/^(?:glos|gloss|glossary|glosario)$/, 'Glossary'],
+  [/^(?:ata|about|about[-_]author|author|bio|aut)$/, 'About the author'],
+  [/^(?:app|apend|appendix)$/, 'Appendix'],
+  [/^(?:col|colophon)$/, 'Colophon'],
+  [/^(?:front|fm)$/, 'Front pages'],
+  [/^(?:back|bm)$/, 'Back pages'],
   [/^index$/, 'Index'],
   [/^(?:notes|endnotes|footnotes)$/, 'Notes'],
   [/^(?:bibliography|biblio|bib)$/, 'Bibliography'],
@@ -114,8 +126,13 @@ function stemOf(file: string): string {
 }
 
 function chapterName(stem: string): string | undefined {
-  const m = stem.match(/^(?:chapter|chap)[-_]?0*(\d+)$/)
-  return m ? `Chapter ${Number(m[1])}` : undefined
+  const ch = stem.match(/^(?:chapter|chap|ch)[-_]?0*(\d+)$/)
+  if (ch) return `Chapter ${Number(ch[1])}`
+  const part = stem.match(/^part[-_]?0*(\d+)$/)
+  if (part) return `Part ${Number(part[1])}`
+  const app = stem.match(/^(?:appendix|apend|app)[-_]?0*(\d+)$/)
+  if (app) return `Appendix ${Number(app[1])}`
+  return undefined
 }
 
 function friendlyStem(stem: string): string | undefined {
@@ -127,6 +144,8 @@ function friendlyStem(stem: string): string | undefined {
 function friendlyType(type: string, stem: string): string | undefined {
   const t = type.toLowerCase()
   if (t === 'chapter') return chapterName(stem) ?? 'Chapter'
+  if (t === 'part') return chapterName(stem) ?? 'Part'
+  if (t === 'appendix') return chapterName(stem) ?? 'Appendix'
   return STEM_NAME.find(([re]) => re.test(t))?.[1]
 }
 
