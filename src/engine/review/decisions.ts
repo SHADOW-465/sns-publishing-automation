@@ -70,7 +70,7 @@ export function whereOfItem(it: Pick<CheckItem, 'id' | 'area' | 'ref' | 'title'>
   }
   if (it.area === 'style') return `style “${it.ref}”`
   if (it.area === 'meta') return `Book details › ${it.ref ?? it.id.replace(/^meta:/, '')}`
-  return it.title.slice(0, 80)
+  return ''
 }
 
 /** What "Fix with AI" does to the items that would hold Next: keep the tool's best reading of each, and say so. No model reads a style or a section, so these are best guesses. */

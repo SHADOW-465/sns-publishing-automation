@@ -440,12 +440,12 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
       return { notes, over: { images: list, spec: sp } }
     })
   /** What is still unsure when the file is made, written next to what was decided on the way. */
-  const leftNow = (): DecisionNote[] => [
-    ...structureReview.items.filter((it) => !acked.has(it.id)).map((it) => leftNote('Structure', { label: it.title, where: whereOfItem(it, sectionsNow) })),
+  const leftNow = (forBoard = false): DecisionNote[] => [
+    ...structureReview.items.filter((it) => !acked.has(it.id) && !it.id.startsWith('note:')).map((it) => leftNote('Structure', { label: it.title, where: whereOfItem(it, sectionsNow) })),
     ...needAlt.map((im) => ({ ...leftNote('Pictures', pictureNeed(im, noAlt)), chosen: 'Left without a description.' })),
     ...pendingAi.filter((im) => !needAlt.includes(im)).map((im) => leftNote('Pictures', pictureNeed(im, unapproved))),
     ...outputErrors.map((p, i) => leftNote('Pictures', outputNeed(p, i))),
-    ...(cover ? [] : [{ step: 'Files', item: 'No cover image was added', chosen: 'The placeholder cover from InDesign was kept.', how: 'left' as const, where: 'Files › Cover image' }]),
+    ...(cover || (forBoard && result?.review.some((r) => /No cover uploaded/i.test(r.msg))) ? [] : [{ step: 'Files', item: 'No cover image was added', chosen: 'The placeholder cover from InDesign was kept.', how: 'left' as const, where: 'Files › Cover image' }]),
   ]
   const notesText = (o?: GateOverride) => reviewNotes({ file: epubFileName(meta!), kind: outputKind === 'standard-epub' ? 'Standard EPUB' : 'Accessible EPUB', notes: withLeft(rn.notes, leftNow()), missing: missingDetails(meta!), gate, override: o })
   const detailBlock = meta ? detailNeeds(meta) : []
@@ -748,7 +748,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
         <section className="card">
           <h2>2. Check and fix</h2>
           {result && report ? (
-            <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={liveSections} printPdf={pdf?.data} printPages={printPages} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} onFixAction={onFixAction} />
+            <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow(true)} sections={liveSections} printPdf={pdf?.data} printPages={printPages} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} onFixAction={onFixAction} />
           ) : (
             <p className="muted">{busy ? 'Reading the book and building the first check…' : 'Add a book on step 1. The check will show up here.'}</p>
           )}
@@ -947,7 +947,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
               Settings changed since this check. <button onClick={() => rebuild()}>Build and check again</button>
             </p>
           )}
-          <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={liveSections} printPdf={pdf?.data} printPages={printPages} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} onFixAction={onFixAction} />
+          <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow(true)} sections={liveSections} printPdf={pdf?.data} printPages={printPages} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} onFixAction={onFixAction} />
           <div className="row">
             <GatedDownload gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} busy={!!busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} ctx={{ client: chosenClient(meta.publisher), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
             <button onClick={() => rebuild()} disabled={!!busy}>Build and check again</button>

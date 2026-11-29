@@ -223,6 +223,14 @@ const PATTERNS: { re: RegExp; go: (m: RegExpMatchArray, msg: string) => Hit }[] 
     re: /\b(?:pageBreakSource|dc:source)\b/i,
     go: () => ({ title: 'This e-book has page numbers, but it does not name the printed book they came from. Add the Print ISBN in Book details.' }),
   },
+  {
+    re: /^(.+?):\s*still unsure,\s*kept as the tool guessed\.?$/i,
+    go: (m) => {
+      const stripped = tidy(m[1].replace(/\s*\([^)]*(?:[›»]|\?{2,})[^)]*\)/g, ''))
+      const inner = (visibleLeaks(stripped) || JARGON.test(stripped) ? scrub(stripped) : plainMessage(stripped)).replace(/[.!?]+$/, '').trim()
+      return { title: inner ? asSentence(`Needs your check: ${inner}`) : 'Something on this page needs your check.' }
+    },
+  },
 ]
 
 function gloss(msg: string): string {

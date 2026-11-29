@@ -111,6 +111,37 @@ function locator(files: Files, base: string) {
   }
 }
 const base0 = (p: string) => p.split('/').pop() ?? p
+const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase()
+const COVER_MISSING_RE = /\bno cover\b/i
+const GREY_PLACEHOLDER_RE = /is missing or only indesign['’]s grey placeholder|grey placeholder/i
+const PIC_NAME_RE = /\b[\w.-]+\.(?:jpe?g|png|gif|svg|webp)\b/i
+
+function formatLeftMsg(d: DecisionNote): string {
+  const item = d.item.replace(/\s+/g, ' ').trim()
+  const w = d.where?.replace(/\s+/g, ' ').trim() ?? ''
+  const includeWhere = !!w && !item.toLowerCase().includes(w.toLowerCase())
+  return `${item}${includeWhere ? ` (${w})` : ''}: still unsure, kept as the tool guessed.`
+}
+
+function leftCovered(d: DecisionNote, existing: QcItem[]): boolean {
+  const item = norm(d.item)
+  if (!item) return true
+  const stem = item.replace(/…$/, '').trim()
+  const isCover = COVER_MISSING_RE.test(item)
+  const isGrey = GREY_PLACEHOLDER_RE.test(item)
+  const pic = d.item.match(PIC_NAME_RE)?.[0]?.toLowerCase() ?? d.where?.match(PIC_NAME_RE)?.[0]?.toLowerCase()
+  for (const e of existing) {
+    const em = norm(e.msg)
+    if (em === item) return true
+    if (stem.length >= 20 && (em.includes(stem) || (em.length >= 20 && stem.includes(em)))) return true
+    if (isCover && COVER_MISSING_RE.test(em)) return true
+    if (isGrey && e.level === 'error' && GREY_PLACEHOLDER_RE.test(em)) {
+      const epic = e.msg.match(PIC_NAME_RE)?.[0]?.toLowerCase()
+      if (!pic || !epic || pic === epic) return true
+    }
+  }
+  return false
+}
 
 /** Every item that needs action, under its heading. */
 export function buildQc(input: QcInput): QcSection[] {
@@ -121,8 +152,9 @@ export function buildQc(input: QcInput): QcSection[] {
   let n = 0
   const push = (level: 'error' | 'warn', msg: string, source: string, w?: string, groupId?: string) => {
     const clean = msg.replace(/\s+/g, ' ').trim()
-    if (seen.has(clean)) return
-    seen.add(clean)
+    const key = norm(clean)
+    if (!clean || seen.has(key)) return
+    seen.add(key)
     const route = ROUTES.find((r) => r.re.test(clean))
     items.push({
       id: `f${n++}`,
@@ -140,10 +172,13 @@ export function buildQc(input: QcInput): QcSection[] {
   if (input.ec) for (const m of input.ec.errors) push('error', m, 'EPUBCheck', undefined, 'valid')
   if (input.ec) for (const m of input.ec.warnings) push('warn', m, 'EPUBCheck', undefined, 'valid')
   if (input.a11y) for (const m of input.a11y.errors) push('error', m, input.a11y.by, undefined, 'a11y')
+  const baseItems = items.slice()
   for (const d of input.left ?? []) {
+    if (leftCovered(d, baseItems)) continue
     const heading: QcHeadingKey = /^Pictures/.test(d.step) ? 'images' : /^Book details/.test(d.step) ? 'metadata' : /^Structure/.test(d.step) ? 'structure' : 'text'
-    const msg = `${d.item}${d.where ? ` (${d.where})` : ''}: still unsure, kept as the tool guessed.`
-    if (!seen.has(msg)) { seen.add(msg); items.push({ id: `f${n++}`, level: 'warn', heading, kind: 'Left unsure', msg, source: d.step, ...where(d.item, d.where) }) }
+    const msg = formatLeftMsg(d)
+    const key = norm(msg)
+    if (!seen.has(key)) { seen.add(key); items.push({ id: `f${n++}`, level: 'warn', heading, kind: 'Left unsure', msg, source: d.step, ...where(d.item, d.where) }) }
   }
   items.push(...detectQc(input.files, bs))
 
@@ -166,8 +201,9 @@ export function buildPdfQc(input: { review: ReviewItem[]; left?: DecisionNote[] 
   for (const r of input.review) {
     if (r.level === 'info') continue
     const clean = r.msg.replace(/\s+/g, ' ').trim()
-    if (!clean || seen.has(clean)) continue
-    seen.add(clean)
+    const key = norm(clean)
+    if (!clean || seen.has(key)) continue
+    seen.add(key)
     const route = PDF_ROUTES.find((x) => x.re.test(clean)) ?? ROUTES.find((x) => x.re.test(clean))
     const page = r.where?.match(/\bpage\s+([\dIVXLCivxlc]+)\b/i)?.[1] ?? clean.match(/\bpage\s+([\dIVXLCivxlc]+)\b/i)?.[1]
     items.push({
@@ -181,11 +217,14 @@ export function buildPdfQc(input: { review: ReviewItem[]; left?: DecisionNote[] 
       page,
     })
   }
+  const baseItems = items.slice()
   for (const d of input.left ?? []) {
+    if (leftCovered(d, baseItems)) continue
     const heading: QcHeadingKey = /^Pictures/.test(d.step) ? 'images' : /^Book details/.test(d.step) ? 'metadata' : /^Structure|^Text styles/.test(d.step) ? 'structure' : 'text'
-    const msg = `${d.item}${d.where ? ` (${d.where})` : ''}: still unsure, kept as the tool guessed.`
-    if (!seen.has(msg)) {
-      seen.add(msg)
+    const msg = formatLeftMsg(d)
+    const key = norm(msg)
+    if (!seen.has(key)) {
+      seen.add(key)
       items.push({ id: `f${n++}`, level: 'warn', heading, kind: 'Left unsure', msg, source: d.step })
     }
   }
