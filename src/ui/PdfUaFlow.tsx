@@ -628,8 +628,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
         <section className="card">
           <h2>2. Check and fix</h2>
           <p className="muted">
-            Makes the print PDF readable with a screen reader: every piece of text gets a tag (heading, paragraph, list, note…) in reading order, pictures get
-            descriptions, and decoration is hidden. The result follows PDF/UA, the standard that the PAC checker tests.
+            Makes your print PDF easy for screen readers to read aloud in order, with chapter bookmarks, picture words, and hidden decorations.
           </p>
           {result ? (
             <ReviewBoard pdf={{ stats: result.stats, review: result.review, left: leftNow(), pdfData: result.pdf, totalPages: a?.book.pages.length, pageLabels: a?.book.numbers, figures: a?.figures.map((f) => ({ key: f.key, page: f.page, box: f.box })) }} ignoredIds={ignoredIds} onFixAction={onFixAction} />
@@ -647,7 +646,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
           {settings().cloudFix
             ? 'Optional online helper is ON (see Settings): text or pictures are sent online only when you ask for a suggestion.'
             : 'Everything stays on this computer.'}{' '}
-          At the end, open the result in PAC (PDF Accessibility Checker) for the official report.
+          Open the downloaded PDF in your accessibility checker for a final sign-off.
         </Help>
         </section>
       )}
@@ -818,7 +817,7 @@ function Figures({ a, alt, setAlt, decorative, setDecorative, ai, busy, visionOn
     <section className="card">
       <h2>Pictures</h2>
       <p className="muted">
-        PDF/UA needs a description for every picture and chart. {a.figures.length - todo.length} of {a.figures.length} were filled in from the Word file or marked as decoration
+        Every useful picture and chart needs picture words so screen readers can describe it. {a.figures.length - todo.length} of {a.figures.length} were filled in from the Word file or marked as decoration
         {a.altUnused.length ? `; ${a.altUnused.length} description(s) from it matched no picture (listed below)` : ''}. A typed description wins over the spec sheet.
       </p>
       <label className="alt">
@@ -903,7 +902,7 @@ function UaResult({ result, left, notes, onFix, busy, summary, ignoredIds, onFix
       <ReviewBoard pdf={{ stats: result.stats, review: result.review, left, pdfData: pdfPreview?.pdfData ?? result.pdf, totalPages: pdfPreview?.totalPages, pageLabels: pdfPreview?.pageLabels, figures: pdfPreview?.figures }} ignoredIds={ignoredIds} onFixAction={onFixAction} />
       <GatedDownload gate={stale ? undefined : result.gate} data={result.pdf} name={result.fileName} type="application/pdf" label={`Download ${result.fileName}`} notes={notes} onFix={onFix} busy={busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} ctx={{ client: result.client, book: result.fileName }} />
       {summary}
-      <p className="muted small">Then run PAC (PDF Accessibility Checker) on it as the final check.</p>
+      <p className="muted small">Open the downloaded PDF in your accessibility checker for a final sign-off.</p>
     </section>
   )
 }

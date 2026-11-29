@@ -49,6 +49,7 @@ export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
   const [clients, setClients] = useState<Layer[]>([])
   const [log, setLog] = useState<Decision[]>([])
   const [confirmReset, setConfirmReset] = useState(false)
+  const [confirmCloudFix, setConfirmCloudFix] = useState(false)
   const [pane, setPane] = useState<'basic' | 'admin'>('basic')
   useEffect(() => {
     store().listLayers().then((ls) => setClients(ls.filter((l) => l.level !== 'house')))
@@ -69,8 +70,8 @@ export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
   }
   const toggleCloudFix = (want: boolean) => {
     if (want && !s.cloudFix) {
-      const ok = typeof window === 'undefined' || window.confirm('Turn on the optional online fix?\n\nWhen you use it, page text and pictures from the book are sent to an online service. You can turn it off again at any time in Settings.')
-      if (!ok) return
+      setConfirmCloudFix(true)
+      return
     }
     update({ cloudFix: want })
   }
@@ -102,7 +103,6 @@ export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
       </div>
       {pane === 'basic' && (
         <section className="card">
-          <h2>Settings</h2>
           <p className="muted">These apply to every new book on this computer.</p>
           <div className="basic-switches">
             <label>
@@ -123,10 +123,10 @@ export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
             <label>
               <span>Space above chapter titles</span>
               <select value={String(s.headingSpaceAboveEm)} onChange={(e) => update({ headingSpaceAboveEm: Number(e.target.value) })}>
-                {!headingSpaceKnown && <option value={String(s.headingSpaceAboveEm)}>{s.headingSpaceAboveEm} em</option>}
-                <option value="2">Compact (2 em)</option>
-                <option value="3">Normal (3 em)</option>
-                <option value="4.5">Large (4.5 em)</option>
+                {!headingSpaceKnown && <option value={String(s.headingSpaceAboveEm)}>Custom</option>}
+                <option value="2">Compact</option>
+                <option value="3">Normal</option>
+                <option value="4.5">Large</option>
               </select>
             </label>
             <label className="check">
@@ -366,6 +366,17 @@ export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
           tone="danger"
           onCancel={() => setConfirmReset(false)}
           onConfirm={() => { setConfirmReset(false); update(DEFAULT_SETTINGS) }}
+        />
+      )}
+      {confirmCloudFix && (
+        <ConfirmDialog
+          title="Turn on optional online helper?"
+          message="When this is on, page text or pictures are sent online only when you ask for a suggestion. You can turn it off again anytime in Settings."
+          confirmLabel="Turn on"
+          cancelLabel="Cancel"
+          tone="warn"
+          onCancel={() => setConfirmCloudFix(false)}
+          onConfirm={() => { setConfirmCloudFix(false); update({ cloudFix: true }) }}
         />
       )}
     </div>

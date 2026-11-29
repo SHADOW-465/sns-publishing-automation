@@ -35,10 +35,13 @@ test('Settings opens on Basic with five plain switches; workflows do not force t
   assert.match(ui, />Basic</)
   assert.match(ui, />Admin</)
   assert.match(ui, /className="basic-switches"/)
+  const basicPaneAt = ui.indexOf("{pane === 'basic' && (")
   const basicAt = ui.indexOf('className="basic-switches"')
   const adminAt = ui.indexOf("{pane === 'admin' && (")
-  assert.ok(basicAt >= 0 && adminAt > basicAt, 'the five switches are on the Basic tab, before Admin')
+  assert.ok(basicPaneAt >= 0 && basicAt > basicPaneAt && adminAt > basicAt, 'the five switches are on the Basic tab, before Admin')
+  const basicPane = ui.slice(basicPaneAt, adminAt)
   const basic = ui.slice(basicAt, adminAt)
+  assert.doesNotMatch(basicPane, /<h2>Settings<\/h2>/)
   for (const label of [
     'Default output',
     'Accessible e-book',
@@ -47,9 +50,10 @@ test('Settings opens on Basic with five plain switches; workflows do not force t
     'Default book language',
     'defaultLanguage',
     'Space above chapter titles',
-    'Compact (2 em)',
-    'Normal (3 em)',
-    'Large (4.5 em)',
+    '>Compact<',
+    '>Normal<',
+    '>Large<',
+    '>Custom<',
     'headingSpaceAboveEm',
     'Client writes picture words',
     'clientWritesAlt',
@@ -60,9 +64,12 @@ test('Settings opens on Basic with five plain switches; workflows do not force t
   ]) {
     assert.ok(basic.includes(label), label)
   }
+  assert.doesNotMatch(basic, /\(2 em\)|\(3 em\)|\(4\.5 em\)|} em</)
   assert.doesNotMatch(basic, /QA-|HD-|DOC-|API key|stylesheet/)
   assert.match(ui.slice(adminAt), /RuleList/)
   assert.match(ui, /<ConfirmDialog/)
+  assert.match(ui, /title="Turn on optional online helper\?"/)
+  assert.doesNotMatch(ui, /window\.confirm/)
 
   const privacyOn = 'Optional online helper is ON (see Settings): text or pictures are sent online only when you ask for a suggestion.'
   const privacyOff = 'Everything stays on this computer.'
