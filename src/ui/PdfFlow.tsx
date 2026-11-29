@@ -832,7 +832,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
 
       {step === 1 && ready && meta && (
         <details className="flow-fold bulk-drawer">
-          <summary>Edit all book details</summary>
+          <summary>Edit all book details {detailNeeds(meta).length > 0 ? <span className="count-pill warn">{detailNeeds(meta).length} to fill</span> : <span className="count-pill ok">complete</span>}</summary>
           <BookDetails
             meta={meta}
             onChange={(m) => (pushUndo('Changed book details'), setMeta(m), setStale(true))}
@@ -901,7 +901,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
 
       {step === 1 && ready && result && (
         <details className="flow-fold">
-          <summary>Structure</summary>
+          <summary>Structure <span className="count-pill">{result.sections.length} parts</span></summary>
           <p className="muted">
             The book as a reader will get it, in order, with its printed pages. Click a line to see it. Look for parts with the wrong label, missing titles or chapters
             that are far too short.
@@ -977,7 +977,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
 
       {step === 1 && result && (
         <details className="flow-fold bulk-drawer">
-          <summary>All pictures</summary>
+          <summary>All pictures ({result.pictures.length}) {todo.length > 0 && <span className="count-pill warn">{todo.length} need words</span>}</summary>
         <Pictures
           result={result}
           alt={alt}

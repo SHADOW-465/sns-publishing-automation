@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ReviewBoard } from './ReviewBoard.tsx'
 import { FileDrop, type Picked } from './FileDrop.tsx'
 import { launchFile, type FlowLaunch } from './smart-drop.ts'
-import { Status, Outline, Help, ComparePrint, flaggedPages } from './wizard.tsx'
+import { Status, Outline, Help } from './wizard.tsx'
 import { GateBanner } from './gate-banner.tsx'
 import type { PrintPage } from '../engine/pdf/pages.ts'
 import { checkEpubBytes, type CheckReport } from '../engine/check/epub.ts'
@@ -24,10 +24,15 @@ export function CheckFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
   const [busy, setBusy] = useState<string>()
   const [progress, setProgress] = useState<{ done: number; total: number }>()
   const [error, setError] = useState<string>()
+  const [hint, setHint] = useState<string>()
   const [out, setOut] = useState<{ verdict: GateReport; report: CheckReport; files: Files; base: string; sections: { file: string; type: SectionType; nav: string }[]; layout?: PrintPage[] }>()
 
   const onCheck = async (epubNow = epub, pdfNow = pdf) => {
-    if (!epubNow) return
+    if (!epubNow) {
+      setHint('Drop an e-book (.epub) above first, then press Check.')
+      return
+    }
+    setHint(undefined)
     setBusy('Checking…')
     setProgress(undefined)
     setError(undefined)
@@ -68,6 +73,7 @@ export function CheckFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
     setEpub(epubNow)
     setPdf(pdfNow)
     setOut(undefined)
+    setHint(undefined)
     if (epubNow) void checkRef.current(epubNow, pdfNow)
   }, [launch])
 
@@ -80,7 +86,7 @@ export function CheckFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
           also check that every printed page has its page marker.
         </p>
         <div className="drops">
-          <FileDrop label="EPUB" hint="the e-book to check" accept=".epub" value={epub} onPick={(f) => (setEpub(f), setOut(undefined))} required />
+          <FileDrop label="EPUB" hint="the e-book to check" accept=".epub" value={epub} onPick={(f) => (setEpub(f), setOut(undefined), setHint(undefined))} required />
           <FileDrop label="Print PDF" hint="to check the page numbers" accept="application/pdf" value={pdf} onPick={setPdf} />
         </div>
         <Help title="What is checked?">
@@ -93,29 +99,35 @@ export function CheckFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
           In the app on your computer, EPUBCheck runs on the file, and so does Ace by DAISY where it is installed (an optional extra). Otherwise, and in the web copy, the pages are checked with axe-core, the engine inside Ace.
         </Help>
         <div className="row">
-          <button className="primary" disabled={!epub || !!busy} onClick={() => onCheck()}>
+          <button className="primary" disabled={!!busy} onClick={() => onCheck()}>
             Check
           </button>
           {onBackToAdd && <button type="button" className="ghost" onClick={onBackToAdd}>Add a different book</button>}
         </div>
+        {hint && <p className="note small" role="status">{hint}</p>}
       </section>
       <Status busy={busy} error={error} progress={progress} />
       {out && (
         <section className="card">
           <h2>Report</h2>
-          <GateBanner verdict={out.verdict.verdict} problems={out.verdict.stages.reduce((n, g) => n + g.errors.length, 0)} notes={gateNotes(out.verdict)} />
-          <ReviewBoard files={out.files} base={out.base} report={out.report} sections={out.sections} ec={{ errors: out.verdict.stages.filter((g) => g.id !== 'structure').flatMap((g) => g.errors), warnings: [] }} />
-          {out.layout && pdf && out.base === 'OEBPS/' && (
-            <>
-              <h3>Compare with the print book</h3>
-              <ComparePrint files={out.files} pages={out.layout} pdf={pdf.data} flagged={flaggedPages(out.report)} />
-            </>
+          {out.verdict.verdict === 'amber' && (
+            <GateBanner verdict={out.verdict.verdict} problems={out.verdict.stages.reduce((n, g) => n + g.errors.length, 0)} notes={gateNotes(out.verdict)} hideTech />
           )}
+          <ReviewBoard
+            files={out.files}
+            base={out.base}
+            report={out.report}
+            sections={out.sections}
+            ec={{ errors: out.verdict.stages.filter((g) => g.id !== 'structure').flatMap((g) => g.errors), warnings: [] }}
+            extraTech={gateNotes(out.verdict)}
+            printPdf={pdf?.data}
+            printPages={out.layout}
+          />
           {out.sections.length > 0 && (
-            <>
-              <h3>Preview</h3>
+            <details className="flow-fold">
+              <summary>Browse all chapters ({out.sections.length})</summary>
               <Outline sections={out.sections} files={out.files} base={out.base} />
-            </>
+            </details>
           )}
         </section>
       )}

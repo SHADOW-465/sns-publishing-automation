@@ -517,7 +517,23 @@ table.req select { max-width: 240px; }
 .traffic-bar.green { border-color: color-mix(in srgb, var(--ok) 45%, transparent); background: var(--ok-soft); }
 .traffic-bar.green strong { color: var(--ok); }
 .traffic-bar.green .lights i:nth-child(3) { background: var(--ok); }
+.traffic-bar .traffic-action { margin-left: auto; }
 .fix-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fix-list-wrap > ul.fix-tech { margin: 0; padding: 8px 12px 8px 24px; border-radius: 10px; background: var(--sunk); display: grid; gap: 4px; }
+.fix-group { border: 1px solid var(--rule); border-radius: 12px; padding: 6px 12px 10px; background: var(--sheet); }
+.fix-group.red { border-color: color-mix(in srgb, var(--err) 30%, transparent); }
+.fix-group.amber { border-color: color-mix(in srgb, var(--warn) 30%, transparent); }
+.fix-group > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 2px; font-weight: 600; font-size: 14px; color: var(--ink); list-style: none; }
+.fix-group > summary::-webkit-details-marker { display: none; }
+.fix-group > summary::before { content: '▸'; font-size: 12px; color: var(--ink-3); transition: transform 140ms var(--ease); }
+.fix-group[open] > summary::before { transform: rotate(90deg); }
+.fix-group[open] > summary { margin-bottom: 8px; }
+.fix-group.red > summary { color: var(--err); }
+.fix-group.amber > summary { color: var(--warn); }
+.count-pill { display: inline-flex; align-items: center; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--sunk); color: var(--ink-2); margin-left: 6px; vertical-align: middle; }
+.count-pill.warn { background: var(--warn-soft); color: var(--warn); }
+.count-pill.ok { background: var(--ok-soft); color: var(--ok); }
+.count-pill.red { background: var(--err-soft); color: var(--err); }
 .fix-note { margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--sunk); color: var(--ink-2); font-size: 13.5px; }
 .fix-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .fix-card { display: grid; gap: 6px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--rule); background: var(--sheet); }

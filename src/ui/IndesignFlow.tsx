@@ -770,7 +770,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
 
       {step === 1 && analysis && meta && (
         <details className="flow-fold bulk-drawer">
-          <summary>Edit all book details</summary>
+          <summary>Edit all book details {detailBlock.length > 0 ? <span className="count-pill warn">{detailBlock.length} to fill</span> : <span className="count-pill ok">complete</span>}</summary>
           <BookDetails meta={meta} onChange={changed(setMeta)} sources={analysis.sources} certifyBlocked={images.some((i) => i.source === 'ai' && !i.approved)} note="Read from the book’s own title and copyright pages. Fields in red need a look. The e-book ISBN is never in the InDesign file — type it in." />
           <Help title="Where are these used?">
             Stores (Apple Books, Amazon, Google Play), library systems and reading apps show these details, and screen readers announce the title and language.
@@ -805,7 +805,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
 
       {step === 1 && analysis && result && (
         <details className="flow-fold">
-          <summary>Structure</summary>
+          <summary>Structure <span className="count-pill">{result.sections.length} parts</span></summary>
           <p className="muted">
             This is the book as a reader will get it: each line is one part of the e-book, in reading order, with its printed pages. Click a line to see it. If a
             part has the wrong label (a dedication marked as a chapter), change it in its drop-down and update the preview. Also look for missing titles or chapters
@@ -852,7 +852,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
 
       {step === 1 && analysis && (
         <details className="flow-fold bulk-drawer">
-          <summary>All pictures</summary>
+          <summary>All pictures ({images.length}) {needAlt.length > 0 && <span className="count-pill warn">{needAlt.length} need words</span>}</summary>
           <p className="muted">
             People who cannot see the pictures hear this description instead (“alt text”). Say what the picture shows, in about {settings().altMaxChars} characters, and do not repeat the caption.
             Tick “decorative” only for ornaments that carry no information: those get an empty description so a screen reader skips them.

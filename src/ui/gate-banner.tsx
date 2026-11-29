@@ -18,9 +18,9 @@ export function gateBannerClass(verdict: 'green' | 'amber' | 'red'): string {
   return 'verdict bad'
 }
 
-export function GateBanner({ verdict, problems, notes }: { verdict: 'green' | 'amber' | 'red'; problems: number; notes: string[] }) {
+export function GateBanner({ verdict, problems, notes, hideTech = false }: { verdict: 'green' | 'amber' | 'red'; problems: number; notes: string[]; hideTech?: boolean }) {
   const [showTech, setShowTech] = useState(false)
-  const detail = notes.map((n) => n.trim()).filter(Boolean)
+  const detail = hideTech ? [] : notes.map((n) => n.trim()).filter(Boolean)
   return (
     <div className="gate-banner">
       <p className={gateBannerClass(verdict)} role="status">

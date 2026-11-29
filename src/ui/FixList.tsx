@@ -7,7 +7,7 @@ import { buildFixItems, type FixItem } from './fix-items.ts'
 
 type Band = 'all' | 'red' | 'amber'
 
-export function FixList({ sections, bookSections, clientWritesAlt, ignoredIds, selectedId, onSelect, onFixAction, renderActions }: {
+export function FixList({ sections, bookSections, clientWritesAlt, ignoredIds, selectedId, onSelect, onFixAction, renderActions, extraTech, headerAction }: {
   sections: QcSection[]
   bookSections?: { file: string; nav?: string; type?: string }[]
   clientWritesAlt?: boolean
@@ -17,6 +17,10 @@ export function FixList({ sections, bookSections, clientWritesAlt, ignoredIds, s
   /** One-click fixes. Absent on a read-only list. */
   onFixAction?: (action: FixAction) => void
   renderActions?: (item: FixItem) => ReactNode
+  /** External checker notes shown only when Tech details is open. */
+  extraTech?: string[]
+  /** Optional action slot on the traffic-light bar. */
+  headerAction?: ReactNode
 }) {
   const [band, setBand] = useState<Band>('all')
   const [showTech, setShowTech] = useState(false)
@@ -25,19 +29,51 @@ export function FixList({ sections, bookSections, clientWritesAlt, ignoredIds, s
     () => buildFixItems({ sections, bookSections, clientWritesAlt: !!clientWritesAlt && !showAlt, ignoredIds }),
     [sections, bookSections, clientWritesAlt, showAlt, ignoredIds],
   )
-  const shown = band === 'all' ? built.items : built.items.filter((i) => i.severity === band)
+  const total = built.items.length
+  const redItems = useMemo(() => built.items.filter((i) => i.severity === 'red'), [built.items])
+  const amberItems = useMemo(() => built.items.filter((i) => i.severity === 'amber'), [built.items])
+  const shown = band === 'all' ? built.items : band === 'red' ? redItems : amberItems
+  const extraNotes = useMemo(() => (extraTech ?? []).map((n) => n.trim()).filter(Boolean), [extraTech])
+  const renderCard = (item: FixItem) => (
+    <li key={item.id}>
+      <article className={`fix-card ${item.severity}${selectedId === item.id ? ' on' : ''}`}>
+        <button type="button" className="fix-open" aria-pressed={selectedId === item.id} onClick={() => onSelect(item)}>
+          <strong>{item.title}</strong>
+          {item.where && <span className="fix-where">{item.where}</span>}
+          {item.detail && item.detail !== item.title && <span className="fix-detail">{item.detail}</span>}
+        </button>
+        {(onFixAction || renderActions) && (
+          <div className="fix-actions">
+            {onFixAction && <FixControls item={item} onFix={onFixAction} />}
+            {renderActions?.(item)}
+          </div>
+        )}
+        {showTech && item.tech && (
+          <p className="fix-tech">
+            {[item.tech.rule, item.tech.css, item.tech.file, item.tech.raw, item.tech.source].filter(Boolean).join(' · ')}
+          </p>
+        )}
+      </article>
+    </li>
+  )
   return (
     <div className="fix-list-wrap">
       <div className={`traffic-bar ${built.status}`} role="status">
         <span className="lights" aria-hidden="true"><i /><i /><i /></span>
         <strong>{built.headline}</strong>
+        {headerAction && <span className="traffic-action">{headerAction}</span>}
       </div>
       <div className="fix-filters" role="group" aria-label="Which problems to show">
-        <button type="button" className={`chip${band === 'all' ? ' on' : ''}`} aria-pressed={band === 'all'} onClick={() => setBand('all')}>All</button>
-        <button type="button" className={`chip${band === 'red' ? ' on' : ''}`} aria-pressed={band === 'red'} onClick={() => setBand('red')}>Red</button>
-        <button type="button" className={`chip${band === 'amber' ? ' on' : ''}`} aria-pressed={band === 'amber'} onClick={() => setBand('amber')}>Amber</button>
+        <button type="button" className={`chip${band === 'all' ? ' on' : ''}`} aria-pressed={band === 'all'} onClick={() => setBand('all')}>All ({total})</button>
+        <button type="button" className={`chip${band === 'red' ? ' on' : ''}`} aria-pressed={band === 'red'} onClick={() => setBand('red')}>Must fix ({built.counts.red})</button>
+        <button type="button" className={`chip${band === 'amber' ? ' on' : ''}`} aria-pressed={band === 'amber'} onClick={() => setBand('amber')}>Quick check ({built.counts.amber})</button>
         <button type="button" className="link" aria-expanded={showTech} onClick={() => setShowTech((v) => !v)}>{showTech ? 'Hide tech details' : 'Tech details'}</button>
       </div>
+      {showTech && extraNotes.length > 0 && (
+        <ul className="fix-tech">
+          {extraNotes.map((n, i) => <li key={`${i}:${n}`}>{n}</li>)}
+        </ul>
+      )}
       {built.hiddenAltCount > 0 && (
         <p className="fix-note">
           Picture words are handled by the client ({built.hiddenAltCount} alert{built.hiddenAltCount === 1 ? '' : 's'} hidden).{' '}
@@ -46,31 +82,23 @@ export function FixList({ sections, bookSections, clientWritesAlt, ignoredIds, s
       )}
       {shown.length === 0 ? (
         <p className="muted small">{built.items.length === 0 ? 'Nothing to fix on this list.' : 'Nothing in this colour. Choose All to see the whole list.'}</p>
+      ) : band === 'all' ? (
+        <>
+          {redItems.length > 0 && (
+            <details className="fix-group red" open>
+              <summary>Must fix first ({redItems.length})</summary>
+              <ul className="fix-list">{redItems.map(renderCard)}</ul>
+            </details>
+          )}
+          {amberItems.length > 0 && (
+            <details key={redItems.length > 0 ? 'amber-closed' : 'amber-open'} className="fix-group amber" open={redItems.length === 0}>
+              <summary>Quick things to check ({amberItems.length})</summary>
+              <ul className="fix-list">{amberItems.map(renderCard)}</ul>
+            </details>
+          )}
+        </>
       ) : (
-        <ul className="fix-list">
-          {shown.map((item) => (
-            <li key={item.id}>
-              <article className={`fix-card ${item.severity}${selectedId === item.id ? ' on' : ''}`}>
-                <button type="button" className="fix-open" aria-pressed={selectedId === item.id} onClick={() => onSelect(item)}>
-                  <strong>{item.title}</strong>
-                  {item.where && <span className="fix-where">{item.where}</span>}
-                  {item.detail && item.detail !== item.title && <span className="fix-detail">{item.detail}</span>}
-                </button>
-                {(onFixAction || renderActions) && (
-                  <div className="fix-actions">
-                    {onFixAction && <FixControls item={item} onFix={onFixAction} />}
-                    {renderActions?.(item)}
-                  </div>
-                )}
-                {showTech && item.tech && (
-                  <p className="fix-tech">
-                    {[item.tech.rule, item.tech.css, item.tech.file, item.tech.raw, item.tech.source].filter(Boolean).join(' · ')}
-                  </p>
-                )}
-              </article>
-            </li>
-          ))}
-        </ul>
+        <ul className="fix-list">{shown.map(renderCard)}</ul>
       )}
     </div>
   )

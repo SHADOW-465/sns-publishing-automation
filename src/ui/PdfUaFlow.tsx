@@ -655,7 +655,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
 
       {step === 1 && a && meta && (
         <details className="flow-fold bulk-drawer">
-          <summary>Edit all book details</summary>
+          <summary>Edit all book details {(!meta.title.trim() || !meta.lang.trim()) ? <span className="count-pill warn">{(!meta.title.trim() ? 1 : 0) + (!meta.lang.trim() ? 1 : 0)} to fill</span> : <span className="count-pill ok">complete</span>}</summary>
           <section className="card">
             <h2>Book details</h2>
             <p className="muted">Pre-filled from the title pages. The title is shown in the reader’s window bar; the language tells screen readers how to pronounce the text.</p>
@@ -703,7 +703,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
 
       {step === 1 && a && (
         <details className="flow-fold">
-          <summary>Text styles</summary>
+          <summary>Text styles <span className="count-pill">{styles.length} styles</span></summary>
           <section className="card">
             <h2>Text styles</h2>
             <p className="muted">
@@ -749,7 +749,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
 
       {step === 1 && a && (
         <details className="flow-fold bulk-drawer">
-          <summary>All pictures</summary>
+          <summary>All pictures ({a.figures.length}) {todoFigs.length > 0 && <span className="count-pill warn">{todoFigs.length} need words</span>}</summary>
           <Figures
             a={a}
             alt={alt}

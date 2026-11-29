@@ -1,11 +1,11 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Files } from '../engine/zip.ts'
 import type { PrintPage } from '../engine/pdf/pages.ts'
 import type { CheckReport } from '../engine/check/epub.ts'
 import type { ReviewItem } from '../engine/epub/package.ts'
 import type { ValidatorResult } from '../engine/check/gate.ts'
 import type { DecisionNote } from '../engine/review/decisions.ts'
-import { buildQc, buildPdfQc, stateOf, type QcItem, type QcSection } from '../engine/review/qc.ts'
+import { buildQc, buildPdfQc, type QcItem } from '../engine/review/qc.ts'
 import { settings } from '../engine/settings.ts'
 import { Icon } from './icons.tsx'
 import { FixList } from './FixList.tsx'
@@ -18,10 +18,8 @@ import { Preview, type PreviewHighlight } from './Preview.tsx'
 import { PdfPagePreview } from './PdfPagePreview.tsx'
 import { ComparePrint, flaggedPages } from './wizard.tsx'
 
-// Step 2: a traffic-light list of problems, red first. "Group by 7 check areas" keeps the old headings.
+// Step 2: a traffic-light list of problems, red first.
 // Clicking a problem opens its page. A fix button edits only when the route wires one.
-
-const SHOWN = 25 // per sub-group; a book with 1,500 index links does not paint them all at once
 
 type PdfBox = { x0: number; y0: number; x1: number; y1: number }
 
@@ -59,7 +57,7 @@ function pdfSpot(i: QcItem, box: PdfBox | undefined, pdf: PdfQcProps): { page: n
   return { page, box: matched, banner: pageWide ? plainCard(i.msg, i.rule).title : undefined, tone: i.level === 'error' ? 'red' : 'amber' }
 }
 
-export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, left, pdf, sections, clientWritesAlt, ignoredIds, onFixAction, printPdf, printPages, onAddPrintPdf }: {
+export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, left, pdf, sections, clientWritesAlt, ignoredIds, onFixAction, printPdf, printPages, onAddPrintPdf, extraTech, headerAction }: {
   files?: Files
   base?: string
   report?: CheckReport
@@ -80,27 +78,22 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
   printPages?: PrintPage[]
   /** Opens step 1 so the person can attach the print PDF. Never a dead button. */
   onAddPrintPdf?: () => void
+  /** External checker notes forwarded into FixList's single Tech details toggle. */
+  extraTech?: string[]
+  /** Optional action slot on FixList's traffic-light bar. */
+  headerAction?: ReactNode
 }) {
   const headings = useMemo(
     () => (pdf ? buildPdfQc({ review: pdf.review, left: pdf.left ?? left }) : buildQc({ files: files!, base, report: report!, review, ec, a11y, left })),
     [files, base, report, review, ec, a11y, left, pdf],
   )
-  const [showTech, setShowTech] = useState(false)
-  const [grouped, setGrouped] = useState(false)
   const [at, setAt] = useState<QcItem>()
   const [pdfAt, setPdfAt] = useState(0)
   const [spot, setSpot] = useState<{ page: number; box?: PdfBox; banner?: string; tone: 'red' | 'amber' }>()
   const [view, setView] = useState<'book' | 'print'>('book')
   const writesAlt = clientWritesAlt ?? jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt
   const pane = useRef<HTMLElement>(null)
-  const open = headings.reduce((n, s) => n + s.items.length + s.notRun.length, 0)
-  const errors = headings.reduce((n, s) => n + s.errors, 0)
   const done = (pdf?.review ?? review ?? []).filter((r) => r.level === 'info')
-  const jump = (key: string) => {
-    const h = document.getElementById(`qc-${key}`)
-    h?.scrollIntoView({ block: 'start', behavior: 'smooth' })
-    h?.focus({ preventScroll: true })
-  }
   const show = (i: QcItem, box?: PdfBox) => {
     setAt(i)
     if (pdf?.pdfData) {
@@ -146,9 +139,9 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
     return { text: at.snippet, imgSrc: at.imgSrc, anchor: at.anchor, tone }
   }, [at])
   const doneBlock = done.length > 0 && (
-    <details className="group">
+    <details className="flow-fold">
       <summary>
-        <span className="badge info">{done.length}</span>
+        <span className="badge info">{done.length}</span>{' '}
         <strong>Changes made automatically</strong> <span className="muted small">— what the tool fixed or removed, for your records</span>
       </summary>
       <ul className="findings">
@@ -157,55 +150,25 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
           return (
             <li key={i} className="pass">
               <span className="ic"><Icon name="check" size={15} /></span> {card.title}
-              {showTech && <span className="tech-meta">{[card.code, card.css, r.where, card.raw].filter(Boolean).join(' · ')}</span>}
             </li>
           )
         })}
       </ul>
     </details>
   )
-  const areas = (
-    <>
-      <div className={`verdict ${errors ? 'bad' : open ? 'meh' : 'good'}`} role="status">
-        <strong>{errors ? `${errors} problem${errors > 1 ? 's' : ''} to fix before delivery` : open ? `Ready — ${open} thing${open > 1 ? 's' : ''} to look at` : 'Ready to deliver'}</strong>
-        <button type="button" className="link" aria-expanded={showTech} onClick={() => setShowTech((v) => !v)}>{showTech ? 'Hide tech details' : 'Tech details'}</button>
-        {pdf ? (
-          <span>
-            {pdf.stats.headings ?? 0} headings · {pdf.stats.figures ?? 0} pictures · {pdf.stats.links ?? 0} links · {pdf.stats.taggedOps ?? 0} content pieces tagged · {pdf.stats.artifactOps ?? 0} marked as decoration
-          </span>
-        ) : report && (
-          <span>
-            {report.stats.documents} files · {report.stats.words.toLocaleString()} words · {report.stats.pages} page markers · {report.stats.images} pictures
-            {report.stats.notes ? ` · ${report.stats.notes} note links` : ''}
-          </span>
-        )}
-      </div>
-      <nav aria-label="Review checks" className="qc-tabs">
-        <ol>
-          {headings.map((s) => {
-            const st = stateOf(s)
-            return (
-              <li key={s.key}>
-                <button onClick={() => jump(s.key)}>
-                  <span className={`badge ${st.tone}`}>{st.label}</span>
-                  <span>{s.title}</span>
-                </button>
-              </li>
-            )
-          })}
-        </ol>
-      </nav>
-      {headings.map((s) => <Heading key={s.key} s={s} at={at} onShow={show} showTech={showTech} sections={sections} />)}
-    </>
-  )
   const list = (
     <>
-      <div className="fix-filters">
-        <button type="button" className={`chip${grouped ? ' on' : ''}`} aria-pressed={grouped} onClick={() => setGrouped((v) => !v)}>Group by 7 check areas</button>
-      </div>
-      {grouped ? areas : (
-        <FixList sections={headings} bookSections={sections} clientWritesAlt={writesAlt} ignoredIds={ignoredIds} selectedId={at?.id} onSelect={pick} onFixAction={onFixAction} />
-      )}
+      <FixList
+        sections={headings}
+        bookSections={sections}
+        clientWritesAlt={writesAlt}
+        ignoredIds={ignoredIds}
+        selectedId={at?.id}
+        onSelect={pick}
+        onFixAction={onFixAction}
+        extraTech={extraTech}
+        headerAction={headerAction}
+      />
       {doneBlock}
     </>
   )
@@ -246,7 +209,7 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
               ) : (
                 <>
                   <p className="small" role="status">
-                    {at?.file ? <>Showing {plainLocation(at.file, at.page, sections)}{showTech && <> <code>{at.file}</code></>}</> : file ? <>Book page. Click a problem to mark it.</> : <span className="muted">Click a problem to see its page.</span>}
+                    {at?.file ? <>Showing {plainLocation(at.file, at.page, sections)}</> : file ? <>Book page. Click a problem to mark it.</> : <span className="muted">Click a problem to see its page.</span>}
                   </p>
                   {files && file && <Preview files={files} base={base} file={file} anchor={at?.anchor} highlight={highlight} />}
                 </>
@@ -256,61 +219,5 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
         </aside>
       </div>
     </div>
-  )
-}
-
-function Heading({ s, at, onShow, showTech, sections }: { s: QcSection; at?: QcItem; onShow: (i: QcItem) => void; showTech: boolean; sections?: { file: string; nav?: string; type?: string }[] }) {
-  const st = stateOf(s)
-  const [all, setAll] = useState<Set<string>>(new Set())
-  const kinds = useMemo(() => {
-    const m = new Map<string, QcItem[]>()
-    for (const i of s.items) m.set(i.kind, [...(m.get(i.kind) ?? []), i])
-    return [...m]
-  }, [s.items])
-  return (
-    <section className="group qc-heading" aria-labelledby={`qc-${s.key}`}>
-      <h3 id={`qc-${s.key}`} tabIndex={-1}>
-        <span className={`badge ${st.tone}`}>{st.label}</span> {s.title}
-      </h3>
-      {st.tone === 'good' && <p className="muted small">Nothing needs you here. Checked: {s.checks}.</p>}
-      {s.notRun.map((m) => <p key={m} className="note warnbox small">{m}</p>)}
-      {kinds.map(([kind, list]) => {
-        const more = list.length > SHOWN && !all.has(kind)
-        return (
-          <div key={kind} className="qc-kind">
-            <h4>{kind} <span className="muted small">({list.length})</span></h4>
-            <ul className="findings qc-items">
-              {(more ? list.slice(0, SHOWN) : list).map((i) => {
-                const card = plainCard(i.msg, i.rule)
-                const say = card.body && card.body !== card.title ? `${card.title} ${card.body}` : card.title
-                return (
-                <li key={i.id} className={`${i.level === 'error' ? 'error' : 'warn'}${at?.id === i.id ? ' on' : ''}`}>
-                  <span className="ic"><Icon name={i.level === 'error' ? 'x' : 'alert'} size={15} /></span>
-                  <span className="lvl">{i.level === 'error' ? 'Must fix' : 'Check'}</span>
-                  <span>
-                    {say}
-                    {showTech && (i.rule || card.code) && <> <code className="tech-meta">{i.rule || card.code}</code></>}
-                    <span className="qc-at small muted">
-                      {plainLocation(i.file, i.page, sections)}
-                      {showTech && card.css && <> <code className="tech-meta">{card.css}</code></>}
-                      {showTech && i.file && <> <code className="tech-meta">{i.file}</code></>}
-                      {showTech && <span className="tech-meta">{card.raw}</span>}
-                      {showTech && i.source && <> <span className="tech-meta">{i.source}</span></>}
-                      {(i.file || i.page) && (
-                        <button className="chip" onClick={() => onShow(i)} aria-label={`Show in preview: ${say.slice(0, 60)}`}>
-                          Show in preview
-                        </button>
-                      )}
-                    </span>
-                  </span>
-                </li>
-                )
-              })}
-            </ul>
-            {more && <button className="link" aria-expanded="false" onClick={() => setAll(new Set(all).add(kind))}>Show all {list.length}</button>}
-          </div>
-        )
-      })}
-    </section>
   )
 }

@@ -206,3 +206,79 @@ test('FixList cards show the plain sentence and keep the generator line under Te
   await act(async () => root.unmount())
   host.remove()
 })
+
+test('ReviewBoard has no Group by 7 check areas button, renders one Tech details toggle with extraTech, and CheckFlow explains when no EPUB is attached', async () => {
+  const { FixList } = await server.ssrLoadModule('/src/ui/FixList.tsx') as typeof import('../src/ui/FixList.tsx')
+  const { GateBanner } = await server.ssrLoadModule('/src/ui/gate-banner.tsx') as typeof import('../src/ui/gate-banner.tsx')
+  const { CheckFlow } = await server.ssrLoadModule('/src/ui/CheckFlow.tsx') as typeof import('../src/ui/CheckFlow.tsx')
+
+  const extra = ['EPUBCheck could not run here, so this file is not cleared for delivery.']
+  const rb = await render(h(ReviewBoard, { files, report, extraTech: extra }))
+  const rbButtons = [...rb.host.querySelectorAll('button')]
+  assert.equal(rbButtons.filter((b) => b.textContent === 'Group by 7 check areas').length, 0)
+  const techButtons = rbButtons.filter((b) => b.textContent === 'Tech details')
+  assert.equal(techButtons.length, 1)
+  assert.equal(visibleText(rb.host).includes('EPUBCheck could not run here'), false)
+  await click(techButtons[0])
+  assert.ok(visibleText(rb.host).includes('EPUBCheck could not run here'))
+  await act(async () => rb.root.unmount())
+  rb.host.remove()
+
+  // GateBanner with hideTech renders no second Tech details toggle
+  const hiddenBanner = await render(h(GateBanner, { verdict: 'amber', problems: 0, notes: extra, hideTech: true }))
+  assert.equal(hiddenBanner.host.querySelector('button'), null)
+  await act(async () => hiddenBanner.root.unmount())
+  hiddenBanner.host.remove()
+
+  // FixList collapses Quick things to check when Red items exist, and opens it when Red === 0
+  const both = await render(h(FixList, {
+    sections: [{
+      key: 'text' as const,
+      title: 'Text',
+      checks: '',
+      errors: 1,
+      warnings: 1,
+      notRun: [],
+      items: [
+        { id: 'r1', level: 'error' as const, heading: 'text' as const, kind: 'Note', source: 'Test', msg: 'Broken link.' },
+        { id: 'a1', level: 'warn' as const, heading: 'text' as const, kind: 'Note', source: 'Test', msg: 'Look at this hyphen.' },
+      ],
+    }],
+    onSelect: () => {},
+  }))
+  const redGroup = both.host.querySelector('details.fix-group.red') as HTMLDetailsElement
+  const amberGroup = both.host.querySelector('details.fix-group.amber') as HTMLDetailsElement
+  assert.equal(redGroup.hasAttribute('open'), true)
+  assert.equal(amberGroup.hasAttribute('open'), false)
+  await act(async () => both.root.unmount())
+  both.host.remove()
+
+  const amberOnly = await render(h(FixList, {
+    sections: [{
+      key: 'text' as const,
+      title: 'Text',
+      checks: '',
+      errors: 0,
+      warnings: 1,
+      notRun: [],
+      items: [
+        { id: 'a1', level: 'warn' as const, heading: 'text' as const, kind: 'Note', source: 'Test', msg: 'Look at this hyphen.' },
+      ],
+    }],
+    onSelect: () => {},
+  }))
+  const amberOpen = amberOnly.host.querySelector('details.fix-group.amber') as HTMLDetailsElement
+  assert.equal(amberOpen.hasAttribute('open'), true)
+  await act(async () => amberOnly.root.unmount())
+  amberOnly.host.remove()
+
+  // CheckFlow Check button is never disabled without an EPUB and explains plainly
+  const cf = await render(h(CheckFlow, {}))
+  const checkBtn = [...cf.host.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Check') as HTMLButtonElement
+  assert.ok(checkBtn)
+  assert.equal(checkBtn.disabled, false)
+  await click(checkBtn)
+  assert.ok(visibleText(cf.host).includes('Drop an e-book (.epub) above first, then press Check.'))
+  await act(async () => cf.root.unmount())
+  cf.host.remove()
+})
