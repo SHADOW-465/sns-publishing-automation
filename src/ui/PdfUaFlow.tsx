@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { type Picked } from './FileDrop.tsx'
 import { remember, useObjectUrls } from './shared.tsx'
 import { GatedDownload } from './GatedDownload.tsx'
+import { plainCard } from './plain-cards.ts'
 import { collectPdfGate, type ExportGate } from '../engine/check/exportgate.ts'
 import { Help, Status, StepNav } from './wizard.tsx'
 import { SimpleSteps } from './SimpleSteps.tsx'
@@ -10,7 +11,7 @@ import { useHouseSettings } from './use-settings.ts'
 import { PublisherRules, SpecStep } from './SpecStep.tsx'
 import { targetId, type Need } from './needs.ts'
 import { useReviewNotes, ReviewSummary } from './ReviewNotes.tsx'
-import { ReviewBoard, type PdfQcProps } from './ReviewBoard.tsx'
+import { ReviewBoard } from './ReviewBoard.tsx'
 import { headingRoleFor, matchStyleKey, samePicture, validateEisbnInput, type FixAction } from './fix-actions.ts'
 import { leftNote, reviewNotes, withLeft, type DecisionNote } from '../engine/review/decisions.ts'
 import type { GateOverride } from '../engine/check/exportgate.ts'
@@ -791,7 +792,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
         </div>
       )}
 
-      {step === 2 && result && <UaResult result={result} left={leftNow()} notes={notesText} onFix={fixAll} busy={!!busy} ignoredIds={ignoredIds} onFixAction={onFixAction} stale={stale} onRebuild={() => void onBuild()} pdfPreview={{ pdfData: result.pdf, totalPages: a?.book.pages.length, pageLabels: a?.book.numbers, figures: a?.figures.map((f) => ({ key: f.key, page: f.page, box: f.box })) }} summary={<ReviewSummary notes={withLeft(rn.notes, leftNow())} build={{ file: result.fileName, kind: 'PDF' }} />} />}
+      {step === 2 && result && <UaResult result={result} notes={notesText} onFix={fixAll} onBackToFix={() => setStep(1)} busy={!!busy} stale={stale} onRebuild={() => void onBuild()} summary={<ReviewSummary defaultOpen={false} notes={withLeft(rn.notes, leftNow())} build={{ file: result.fileName, kind: 'PDF' }} />} />}
     </div>
   )
 }
@@ -892,17 +893,34 @@ function Figures({ a, alt, setAlt, decorative, setDecorative, ai, busy, visionOn
   )
 }
 
-function UaResult({ result, left, notes, onFix, busy, summary, ignoredIds, onFixAction, pdfPreview, stale, onRebuild }: { result: Built; left: DecisionNote[]; notes: (o?: GateOverride) => string; onFix: () => Promise<void>; busy: boolean; summary: ReactNode; ignoredIds?: Set<string>; onFixAction?: (action: FixAction) => void; pdfPreview?: Pick<PdfQcProps, 'pdfData' | 'totalPages' | 'pageLabels' | 'figures'>; stale?: boolean; onRebuild?: () => void }) {
+function UaResult({ result, notes, onFix, onBackToFix, busy, summary, stale, onRebuild }: { result: Built; notes: (o?: GateOverride) => string; onFix: () => Promise<void>; onBackToFix: () => void; busy: boolean; summary: ReactNode; stale?: boolean; onRebuild?: () => void }) {
+  const openCount = result.gate.fixes.length + result.gate.checks.length
   return (
     <section className="card">
-      <h2>Check and download</h2>
+      <h2>3. Download</h2>
       {stale && onRebuild ? (
         <p className="note warnbox">
           Settings changed since this check. <button type="button" onClick={onRebuild}>Build and check again</button>
         </p>
       ) : null}
-      <ReviewBoard pdf={{ stats: result.stats, review: result.review, left, pdfData: pdfPreview?.pdfData ?? result.pdf, totalPages: pdfPreview?.totalPages, pageLabels: pdfPreview?.pageLabels, figures: pdfPreview?.figures }} ignoredIds={ignoredIds} onFixAction={onFixAction} />
-      <GatedDownload gate={stale ? undefined : result.gate} data={result.pdf} name={result.fileName} type="application/pdf" label={`Download ${result.fileName}`} notes={notes} onFix={onFix} busy={busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} ctx={{ client: result.client, book: result.fileName }} />
+      <GatedDownload gate={stale ? undefined : result.gate} data={result.pdf} name={result.fileName} type="application/pdf" label={`Download ${result.fileName}`} notes={notes} onFix={onFix} onBackToFix={onBackToFix} busy={busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} ctx={{ client: result.client, book: result.fileName }} />
+      {openCount > 0 && (
+        <details className="flow-fold">
+          <summary>Open issues summary ({openCount})</summary>
+          <ul className="open-issues-list">
+            {[...result.gate.fixes, ...result.gate.checks].map((issue, i) => {
+              const card = plainCard(issue.msg)
+              return (
+                <li key={i} className={i < result.gate.fixes.length ? 'err' : 'warn'}>
+                  <strong>{card.title}</strong>
+                  {card.body && <span> — {card.body}</span>}
+                </li>
+              )
+            })}
+          </ul>
+          <button type="button" onClick={onBackToFix}>Go back to Check &amp; fix</button>
+        </details>
+      )}
       {summary}
       <p className="muted small">Open the downloaded PDF in your accessibility checker for a final sign-off.</p>
     </section>

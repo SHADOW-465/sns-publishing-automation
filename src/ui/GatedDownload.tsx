@@ -27,7 +27,7 @@ function forVerdict(gate: ExportGate, clientWritesAlt?: boolean): ExportGate {
   return { ...gate, fixes, checks, blocked: fixes.length > 0 }
 }
 
-export function GatedDownload({ gate, data, name, type, ctx, notes, onFix, busy, clientWritesAlt }: {
+export function GatedDownload({ gate, data, name, type, ctx, notes, onFix, onBackToFix, busy, clientWritesAlt }: {
   /** undefined while the checks are still running */
   gate: ExportGate | undefined
   data: Uint8Array
@@ -39,6 +39,8 @@ export function GatedDownload({ gate, data, name, type, ctx, notes, onFix, busy,
   notes?: (override?: GateOverride) => string
   /** "Fix with AI" for the problems the checks found: decide what can be decided, build and check again */
   onFix?: () => Promise<void> | void
+  /** Jump back to Step 2 (Check & fix) to resolve open items */
+  onBackToFix?: () => void
   busy?: boolean
   /** when set, missing picture words do not by themselves make this a draft; technical errors still do */
   clientWritesAlt?: boolean
@@ -117,6 +119,11 @@ export function GatedDownload({ gate, data, name, type, ctx, notes, onFix, busy,
       <div className={`verdict ${isGreen ? 'good' : isRed ? 'bad' : 'meh'}`} role="status" id={isRed ? GATE_TARGET : undefined}>
         <strong>{headline}</strong>
         <span>{detail}</span>
+        {!isGreen && onBackToFix && (
+          <div className="verdict-actions">
+            <button type="button" onClick={onBackToFix}>← Back to Check &amp; fix</button>
+          </div>
+        )}
       </div>
       {needsNote && (
         <div className="form">

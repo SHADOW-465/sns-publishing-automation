@@ -45,10 +45,10 @@ export function NotesButton({ file, text }: { file: string; text: () => string }
 }
 
 /** On-screen summary on the last step. */
-export function ReviewSummary({ notes, missing = [], build }: { notes: DecisionNote[]; missing?: string[]; build?: Pick<NotesInput, 'file' | 'kind'> }) {
+export function ReviewSummary({ notes, missing = [], build, defaultOpen = false }: { notes: DecisionNote[]; missing?: string[]; build?: Pick<NotesInput, 'file' | 'kind'>; defaultOpen?: boolean }) {
   const t = tally(notes)
   return (
-    <details className="panel review-notes" open={notes.length + missing.length > 0}>
+    <details className="panel review-notes flow-fold" open={defaultOpen}>
       <summary>Review notes: what the tool decided ({notes.length}{missing.length ? `, ${missing.length} missing detail${missing.length === 1 ? '' : 's'}` : ''})</summary>
       <p className="muted small">
         {t.ai} decided by the picture AI · {t.guess} decided with the tool’s best guess · {t.left} left as guessed (still unsure). The same list goes out as a text file beside the download{build ? `: ${reviewNotesName(build.file)}` : ''}.

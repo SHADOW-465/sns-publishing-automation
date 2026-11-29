@@ -19,6 +19,7 @@ import { PublisherRules, SpecStep } from './SpecStep.tsx'
 import { ReviewBoard } from './ReviewBoard.tsx'
 import { applyHtmlFix, bookMetaPatch, headingRoleFor, matchStyleKey, repackEpub, sectionIndexFor, samePicture, type FixAction } from './fix-actions.ts'
 import { GatedDownload } from './GatedDownload.tsx'
+import { plainCard } from './plain-cards.ts'
 import { openSpec, applySpec, setRule, saveStyleRule, migrateProfile, applyBookDetailsToSpec, type Spec } from '../engine/spec/session.ts'
 import { readRequirements } from '../engine/spec/requirements.ts'
 import { collectGate, uiStages, type ExportGate, type GateOverride } from '../engine/check/exportgate.ts'
@@ -936,6 +937,15 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
       {step === 2 && analysis && result && report && meta && (
         <section className="card">
           <h2>3. Download</h2>
+          {stale && (
+            <p className="note warnbox">
+              Settings changed since this check. <button onClick={() => rebuild()}>Build and check again</button>
+            </p>
+          )}
+          <div className="row">
+            <GatedDownload gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} onBackToFix={() => setStep(1)} busy={!!busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} ctx={{ client: chosenClient(meta.publisher), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
+            <button onClick={() => rebuild()} disabled={!!busy}>Build and check again</button>
+          </div>
           {decision && spec && (
             <p className={decision.action === 'accepted' && decision.specHash === specHash(spec.resolved.settings) ? 'note small' : 'note warnbox'}>
               Built with spec {specHash(spec.resolved.settings)}:{' '}
@@ -943,26 +953,32 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
               {decision.specHash !== specHash(spec.resolved.settings) ? ' — the rules changed after that decision; open Change publisher rules to accept them.' : '.'}
             </p>
           )}
-          {!cover && <p className="err box">No cover uploaded: the placeholder from InDesign was used. Add the real cover in step 1.</p>}
-          {stale && (
-            <p className="note warnbox">
-              Settings changed since this check. <button onClick={() => rebuild()}>Build and check again</button>
-            </p>
+          {gate && gate.fixes.length + gate.checks.length > 0 && (
+            <details className="flow-fold">
+              <summary>Open issues summary ({gate.fixes.length + gate.checks.length})</summary>
+              <ul className="open-issues-list">
+                {[...gate.fixes, ...gate.checks].map((issue, i) => {
+                  const card = plainCard(issue.msg)
+                  return (
+                    <li key={i} className={i < gate.fixes.length ? 'err' : 'warn'}>
+                      <strong>{card.title}</strong>
+                      {card.body && <span> — {card.body}</span>}
+                    </li>
+                  )
+                })}
+              </ul>
+              <button type="button" onClick={() => setStep(1)}>Go back to Check &amp; fix</button>
+            </details>
           )}
-          <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow(true)} sections={liveSections} printPdf={pdf?.data} printPages={printPages} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} onFixAction={onFixAction} />
-          <div className="row">
-            <GatedDownload gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} busy={!!busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} ctx={{ client: chosenClient(meta.publisher), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
-            <button onClick={() => rebuild()} disabled={!!busy}>Build and check again</button>
-          </div>
-          <ReviewSummary notes={withLeft(rn.notes, leftNow())} missing={missingDetails(meta)} build={{ file: epubFileName(meta), kind: 'EPUB' }} />
+          <ReviewSummary defaultOpen={false} notes={withLeft(rn.notes, leftNow())} missing={missingDetails(meta)} build={{ file: epubFileName(meta), kind: 'EPUB' }} />
+          <details className="flow-fold">
+            <summary>Peek inside the finished book ({result.sections.length} parts)</summary>
+            <Outline sections={result.sections} files={result.files} />
+          </details>
           <Help title="What happens after download?">
             The built-in check covers the common problems. For delivery, run EPUBCheck (file validity) and Ace by DAISY (accessibility) once more — the stores run the same
             validator — and look through the book in a reader such as Apple Books or Thorium.
           </Help>
-          <details className="panel" open>
-            <summary>Preview</summary>
-            <Outline sections={result.sections} files={result.files} />
-          </details>
         </section>
       )}
     </div>

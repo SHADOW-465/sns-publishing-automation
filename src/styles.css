@@ -167,6 +167,12 @@ button.primary.big[data-tone="draft"] { background: var(--warn); border-color: v
 button.primary.big[data-tone="draft"]:hover:not(:disabled) { background: var(--warn); border-color: var(--warn); filter: brightness(1.12); }
 .download-step { display: grid; gap: 12px; flex: 1 1 100%; min-width: min(100%, 28rem); }
 .download-step .verdict { margin: 0; }
+.verdict-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.open-issues-list { margin: 6px 0 12px; padding-left: 1.25em; display: grid; gap: 6px; font-size: 13.5px; }
+.open-issues-list li.warn { color: var(--warn); }
+.open-issues-list li span { color: var(--ink-2); font-weight: 400; }
+.review-notes.flow-fold { margin-top: 12px; border-top: 1px solid var(--rule); padding-top: 2px; }
+.review-notes.flow-fold > summary { font-size: 15px; padding: 12px 0; }
 .download-step .row { margin-top: 0; }
 .download-step button.primary.big { padding: 14px 22px; font-size: 17px; }
 button.link { border: 0; background: none; padding: 0; color: var(--ink-3); text-decoration: underline; text-underline-offset: 3px; font-size: 13px; }

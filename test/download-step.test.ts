@@ -44,3 +44,40 @@ test('the download screen has one verdict and does not say the download stays of
     assert.doesNotMatch(ui(f), /<EpubcheckBox|<AccessibilityBox/, `${f} step 3 does not repeat the check boxes`)
   }
 })
+
+test('Step 3 renders GatedDownload without duplicating ReviewBoard, while Step 2 keeps ReviewBoard', () => {
+  const gated = ui('GatedDownload.tsx')
+  assert.match(gated, /onBackToFix\?: \(\) => void/, 'GatedDownload supports onBackToFix')
+  assert.match(gated, /Back to Check &amp; fix/, 'GatedDownload renders Back to Check & fix button')
+
+  for (const f of ['IndesignFlow.tsx', 'PdfFlow.tsx']) {
+    const code = ui(f)
+    const step3Idx = code.indexOf('{step === 2 &&')
+    assert.ok(step3Idx > 0, `${f} has a step === 2 block`)
+    const beforeStep3 = code.slice(0, step3Idx)
+    const step3End = code.indexOf('</section>', step3Idx)
+    assert.ok(step3End > step3Idx, `${f} closes step 3 section`)
+    const step3 = code.slice(step3Idx, step3End)
+    assert.match(beforeStep3, /<ReviewBoard\b/, `${f} Step 2 still renders ReviewBoard`)
+    assert.match(step3, /<GatedDownload\b/, `${f} Step 3 renders GatedDownload`)
+    assert.match(step3, /onBackToFix=\{\(\) => setStep\(1\)\}/, `${f} Step 3 wires onBackToFix`)
+    assert.doesNotMatch(step3, /<ReviewBoard\b/, `${f} Step 3 does not duplicate ReviewBoard`)
+    assert.doesNotMatch(step3, /No cover uploaded:/, `${f} Step 3 does not duplicate the missing-cover error box`)
+    assert.match(step3, /<details className="flow-fold">\s*<summary>Peek inside the finished book[\s\S]*?<Outline\b/, `${f} Step 3 collapses Outline inside a closed details drawer`)
+    assert.doesNotMatch(step3, /<details[^>]*\bopen\b[^>]*>[\s\S]*?<Outline\b/, `${f} Step 3 Outline drawer is not open by default`)
+  }
+
+  const ua = ui('PdfUaFlow.tsx')
+  const uaResultIdx = ua.indexOf('function UaResult(')
+  assert.ok(uaResultIdx > 0, 'PdfUaFlow has UaResult')
+  const beforeUaResult = ua.slice(0, uaResultIdx)
+  const uaResult = ua.slice(uaResultIdx)
+  assert.match(beforeUaResult, /<ReviewBoard\b/, 'PdfUaFlow Step 2 still renders ReviewBoard')
+  assert.match(uaResult, /<h2>3\. Download<\/h2>/, 'PdfUaFlow Step 3 uses 3. Download heading')
+  assert.match(uaResult, /<GatedDownload\b/, 'PdfUaFlow Step 3 renders GatedDownload')
+  assert.doesNotMatch(uaResult, /<ReviewBoard\b/, 'PdfUaFlow Step 3 does not duplicate ReviewBoard')
+
+  const reviewNotes = ui('ReviewNotes.tsx')
+  assert.match(reviewNotes, /defaultOpen = false/, 'ReviewSummary defaults to collapsed')
+  assert.match(reviewNotes, /<details className="panel review-notes flow-fold" open=\{defaultOpen\}>/, 'ReviewSummary uses open={defaultOpen} with flow-fold')
+})

@@ -28,6 +28,7 @@ import { settings, setSettings, houseSettings } from '../engine/settings.ts'
 import { ReviewBoard } from './ReviewBoard.tsx'
 import { applyHtmlFix, bookMetaPatch, headingRoleFor, matchStyleKey, repackEpub, samePicture, sectionIndexFor, stampSectionTypes, type FixAction } from './fix-actions.ts'
 import { GatedDownload } from './GatedDownload.tsx'
+import { plainCard } from './plain-cards.ts'
 import { openSpec, applyBookDetailsToSpec, applySpec, type Spec } from '../engine/spec/session.ts'
 import { specHash } from '../engine/spec/layers.ts'
 import { collectGate, uiStages, type ExportGate } from '../engine/check/exportgate.ts'
@@ -1012,17 +1013,35 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
               Settings changed since this check. <button onClick={() => buildAnd()}>Build and check again</button>
             </p>
           )}
-          <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={sectionsNow} printPdf={pdf?.data} printPages={layout} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} onFixAction={onFixAction} />
           <div className="row">
-            <GatedDownload gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} busy={!!busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} ctx={{ client: chosenClient(meta.publisher), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
+            <GatedDownload gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} onBackToFix={() => setStep(1)} busy={!!busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} ctx={{ client: chosenClient(meta.publisher), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
           </div>
-          <ReviewSummary notes={withLeft(rn.notes, leftNow())} missing={missingDetails(meta)} build={{ file: epubFileName(meta), kind: 'EPUB' }} />
+          {gate && gate.fixes.length + gate.checks.length > 0 && (
+            <details className="flow-fold">
+              <summary>Open issues summary ({gate.fixes.length + gate.checks.length})</summary>
+              <ul className="open-issues-list">
+                {[...gate.fixes, ...gate.checks].map((issue, i) => {
+                  const card = plainCard(issue.msg)
+                  return (
+                    <li key={i} className={i < gate.fixes.length ? 'err' : 'warn'}>
+                      <strong>{card.title}</strong>
+                      {card.body && <span> — {card.body}</span>}
+                    </li>
+                  )
+                })}
+              </ul>
+              <button type="button" onClick={() => setStep(1)}>Go back to Check &amp; fix</button>
+            </details>
+          )}
+          <ReviewSummary defaultOpen={false} notes={withLeft(rn.notes, leftNow())} missing={missingDetails(meta)} build={{ file: epubFileName(meta), kind: 'EPUB' }} />
+          <details className="flow-fold">
+            <summary>Peek inside the finished book ({result.sections.length} parts)</summary>
+            <Outline sections={result.sections} files={result.files} />
+          </details>
           <Help title="What happens after download?">
             Run EPUBCheck (file validity) and Ace by DAISY (accessibility) as the final check before delivery, and look through the book in a reader such as Apple Books
             or Thorium.
           </Help>
-          <h3>Preview</h3>
-          <Outline sections={result.sections} files={result.files} />
         </section>
       )}
     </div>
