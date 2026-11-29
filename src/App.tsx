@@ -55,7 +55,6 @@ export function App() {
     })
     return () => { live = false }
   }, [])
-  const onPick = (t: Tab) => setTab(t)
   const start: Parameters<typeof AddBookStep>[0]['onStart'] = (payload) => {
     skipOffer.current = true
     void clearSession()
@@ -147,7 +146,6 @@ export function App() {
             </header>
             <SimpleSteps at={0} canCheck={false} canDownload={false} onGo={() => undefined} />
             <AddBookStep onStart={start} />
-            <button type="button" onClick={() => onPick('check')}>Just check an e-book</button>
           </div>
         </div>
         <div hidden={tab !== 'indd'}>

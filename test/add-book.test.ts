@@ -63,11 +63,13 @@ test('AddBookStep never disables Start for a missing file, and names every outpu
     'Switch to Accessible e-book and start',
     'Start checking',
     'role="radiogroup"',
+    'flow-fold book-options',
+    'Book options',
     'CLIENT_FILES',
     "listLayers('client')",
   ]) assert.ok(src.includes(text), text)
   const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8')
-  for (const sel of ['\\.smart-drop\\b', '\\.file-list\\b', '\\.output-cards\\b', '\\.output-card\\.on\\b', '\\.check-mini-card\\b']) {
+  for (const sel of ['\\.smart-drop\\b', '\\.file-list\\b', '\\.output-cards\\b', '\\.output-card\\.on\\b', '\\.check-mini-card\\b', '\\.book-options\\b']) {
     assert.match(css, new RegExp(sel))
   }
 })
@@ -116,11 +118,18 @@ test('AddBookStep explains a missing or mismatched file and can switch output', 
     const empty = await mount(h(AddBookStep, { onStart: (payload: { tab: string }) => started.push(payload) }))
     const start = empty.host.querySelector('button.primary') as HTMLButtonElement
     assert.equal(start.disabled, false)
-    assert.equal((empty.host.querySelector('input[type="checkbox"]') as HTMLInputElement).checked, false)
-    const publishers = [...empty.host.querySelectorAll('#publishers option')].map((o) => o.getAttribute('value'))
-    const publisher = empty.host.querySelector('input[list="publishers"]') as HTMLInputElement
+    const optionsFold = empty.host.querySelector('details.flow-fold.book-options') as HTMLDetailsElement
+    assert.ok(optionsFold, 'Book options collapsible details exists')
+    assert.equal(optionsFold.open, false, 'Book options starts collapsed')
+    const publisher = optionsFold.querySelector('input[list="publishers"]') as HTMLInputElement
+    const altBox = optionsFold.querySelector('input[type="checkbox"]') as HTMLInputElement
+    assert.ok(publisher, 'Publisher input is inside Book options')
+    assert.ok(altBox, 'Picture words checkbox is inside Book options')
+    assert.equal(altBox.checked, false)
+    const publishers = [...optionsFold.querySelectorAll('#publishers option')].map((o) => o.getAttribute('value'))
     assert.ok(publishers.length >= 5)
     assert.ok(publishers.includes(publisher.value))
+    assert.match(optionsFold.querySelector('summary')?.textContent ?? '', new RegExp(`Book options.*Publisher: ${publisher.value}.*Picture alerts: Shown`))
     for (const title of ['Accessible e-book', 'Standard e-book', 'Accessible PDF', 'Just check an e-book']) {
       assert.equal((named(empty.host, title) as HTMLButtonElement).disabled, false, title)
     }
@@ -140,8 +149,10 @@ test('AddBookStep explains a missing or mismatched file and can switch output', 
       onStart: (next: (typeof got)[number]) => { got.push(next) },
     }))
     assert.equal((mismatch.host.querySelector('button.primary') as HTMLButtonElement).disabled, false)
-    assert.equal((mismatch.host.querySelector('input[type="checkbox"]') as HTMLInputElement).checked, true)
-    assert.equal((mismatch.host.querySelector('input[list="publishers"]') as HTMLInputElement).value, 'Crowood')
+    const mismatchFold = mismatch.host.querySelector('details.flow-fold.book-options') as HTMLDetailsElement
+    assert.match(mismatchFold?.querySelector('summary')?.textContent ?? '', /Book options.*Publisher: Crowood.*Picture alerts: Hidden \(client writes them\)/)
+    assert.equal((mismatchFold.querySelector('input[type="checkbox"]') as HTMLInputElement).checked, true)
+    assert.equal((mismatchFold.querySelector('input[list="publishers"]') as HTMLInputElement).value, 'Crowood')
     assert.match(mismatch.host.textContent ?? '', /book\.epub/)
     assert.match(mismatch.host.textContent ?? '', /1\.0 KB/)
     assert.equal((mismatch.host.querySelector('select') as HTMLSelectElement).value, 'indesign')

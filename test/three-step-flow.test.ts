@@ -32,6 +32,8 @@ test('the home screen starts the book and hands the files to every route', () =>
   assert.match(app, /setTab\(payload\.tab\)/)
   assert.match(app, /Make a book/)
   assert.match(app, /Just check an e-book/)
+  assert.doesNotMatch(app, /<AddBookStep[\s\S]*Just check an e-book/, 'no stray duplicate Just check an e-book button below AddBookStep')
+  assert.doesNotMatch(app, /\bonPick\b/, 'unused onPick helper removed')
   assert.match(app, /hidden=\{tab !== 'home'\}/)
   assert.match(app, /hidden=\{tab !== 'settings'\}/)
   for (const id of ['indd', 'word', 'pdfua', 'check']) {

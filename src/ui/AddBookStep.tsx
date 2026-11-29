@@ -35,6 +35,7 @@ export function AddBookStep({ busy, initialItems, initialClient, initialOutput, 
 }) {
   const fileId = useId()
   const dirId = useId()
+  const outputLabelId = useId()
   const itemsRef = useRef<DroppedItem[]>(initialItems ?? [])
   const seq = useRef(0)
   const [items, setItems] = useState(itemsRef.current)
@@ -163,16 +164,8 @@ export function AddBookStep({ busy, initialItems, initialClient, initialOutput, 
         )}
       </div>
 
-      <label className="alt">
-        <span>Publisher</span>
-        <input list="publishers" value={client} onChange={(e) => setClient(e.target.value)} />
-        <datalist id="publishers">
-          {publishers.map((name) => <option key={name} value={name} />)}
-        </datalist>
-        <small>Their saved house style is applied automatically.</small>
-      </label>
-
-      <div role="radiogroup" aria-label="What do you want to make?">
+      <div className="output-group" role="radiogroup" aria-labelledby={outputLabelId}>
+        <p className="output-label" id={outputLabelId}>What do you want to make?</p>
         <div className="output-cards">
           {OUTPUTS.map((card) => (
             <button type="button" key={card.id} role="radio" aria-checked={output === card.id} className={output === card.id ? 'output-card on' : 'output-card'} onClick={() => (setOutput(card.id), setGuide(undefined))}>
@@ -191,10 +184,25 @@ export function AddBookStep({ busy, initialItems, initialClient, initialOutput, 
         </button>
       </div>
 
-      <label className="alt-switch">
-        <input type="checkbox" checked={clientWritesAlt} onChange={(e) => setClientWritesAlt(e.target.checked)} />
-        <span>Client writes picture words (hide missing picture-word alerts)</span>
-      </label>
+      <details className="flow-fold book-options">
+        <summary>
+          Book options · Publisher: {client.trim() || 'Auto-detect'} · Picture alerts: {clientWritesAlt ? 'Hidden (client writes them)' : 'Shown'}
+        </summary>
+        <div className="book-options-body">
+          <label className="alt">
+            <span>Publisher</span>
+            <input list="publishers" value={client} onChange={(e) => setClient(e.target.value)} />
+            <datalist id="publishers">
+              {publishers.map((name) => <option key={name} value={name} />)}
+            </datalist>
+            <small>Their saved house style is applied automatically.</small>
+          </label>
+          <label className="alt-switch">
+            <input type="checkbox" checked={clientWritesAlt} onChange={(e) => setClientWritesAlt(e.target.checked)} />
+            <span>Client writes picture words (hide missing picture-word alerts)</span>
+          </label>
+        </div>
+      </details>
 
       <div className="start">
         {guide && (

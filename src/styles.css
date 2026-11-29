@@ -537,10 +537,10 @@ button.fix-open strong { font-size: 15px; color: var(--ink); }
 .bulk-drawer { margin-top: 0; }
 
 /* ---- step 1: add a book --------------------------------------------------------------------- */
-.add-book { display: grid; gap: 18px; }
-.add-book h2 { margin: 0; font-size: 1.6rem; }
+.add-book { display: grid; gap: 14px; }
+.add-book h2 { margin: 0; font-size: 1.5rem; }
 .smart-drop { display: grid; gap: 10px; }
-.smart-drop-zone { position: relative; display: grid; justify-items: center; text-align: center; gap: 6px; padding: 28px 20px 22px; border: 1.5px dashed var(--rule-2); border-radius: 16px; background: var(--sheet); transition: border-color 160ms var(--ease), background 160ms var(--ease); }
+.smart-drop-zone { position: relative; display: grid; justify-items: center; text-align: center; gap: 6px; padding: 22px 20px 18px; border: 1.5px dashed var(--rule-2); border-radius: 16px; background: var(--sheet); transition: border-color 160ms var(--ease), background 160ms var(--ease); }
 .smart-drop-zone.over { border-color: var(--accent); background: var(--accent-soft); }
 .smart-drop-zone.has { border-style: solid; border-color: color-mix(in srgb, var(--ok) 55%, transparent); background: var(--ok-soft); }
 .smart-drop-zone.has .drop-ic { color: var(--ok); }
@@ -553,18 +553,23 @@ button.fix-open strong { font-size: 15px; color: var(--ink); }
 .file-list .file-name { flex: 1 1 180px; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
 .file-list .file-size { color: var(--ink-3); font-weight: 400; }
 .file-list select { max-width: 200px; }
+.output-label { margin: 0 0 8px; font-size: 13.5px; font-weight: 600; color: var(--ink-2); }
 .output-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.output-card { width: 100%; min-height: 148px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; text-align: left; padding: 16px; border-radius: 14px; background: var(--sheet); border: 1px solid var(--rule); box-shadow: var(--shadow); }
+.output-card { width: 100%; min-height: 132px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; text-align: left; padding: 14px 16px; border-radius: 14px; background: var(--sheet); border: 1px solid var(--rule); box-shadow: var(--shadow); }
 .output-card .output-ic { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; background: var(--sunk); color: var(--accent); }
 .output-card strong { font: 600 18px/1.25 var(--serif); color: var(--ink); }
 .output-card > span:last-child { color: var(--ink-2); font-size: 13.5px; font-weight: 400; }
 .output-card.on { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent); }
 .output-card.on .output-ic { background: var(--sheet); }
-.check-mini-card { width: 100%; display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 12px 14px; text-align: left; border-radius: 12px; border: 1px dashed var(--rule-2); background: var(--paper); }
+.check-mini-card { width: 100%; display: flex; align-items: center; gap: 12px; margin-top: 10px; padding: 10px 14px; text-align: left; border-radius: 12px; border: 1px dashed var(--rule-2); background: var(--paper); }
 .check-mini-card .check-copy { display: grid; }
 .check-mini-card strong { font-size: 14.5px; }
 .check-mini-card .check-copy span { color: var(--ink-2); font-weight: 400; font-size: 13px; }
 .check-mini-card.on { border-style: solid; border-color: var(--accent); background: var(--accent-soft); }
+.book-options { margin: 0; padding: 0 16px; }
+.book-options > summary { padding: 10px 0; font-size: 13.5px; color: var(--ink-2); }
+.book-options[open] { padding-bottom: 14px; }
+.book-options-body { display: grid; gap: 12px; padding-top: 8px; border-top: 1px solid var(--rule); }
 .alt-switch { display: flex; gap: 10px; align-items: flex-start; max-width: 62ch; font-weight: 500; }
 .alt-switch input { margin-top: 3px; }
 .add-book .start { display: grid; gap: 10px; justify-items: start; }
