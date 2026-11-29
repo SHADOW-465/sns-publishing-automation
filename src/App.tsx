@@ -9,7 +9,7 @@ import { CheckFlow } from './ui/CheckFlow.tsx'
 import { SettingsFlow, loadSettings } from './ui/SettingsFlow.tsx'
 import { Icon, type IconName } from './ui/icons.tsx'
 import { setJobChoice } from './ui/job-choice.ts'
-import { settings } from './engine/settings.ts'
+import { useHouseSettings } from './ui/use-settings.ts'
 import { AddBookStep } from './ui/AddBookStep.tsx'
 import { SimpleSteps } from './ui/SimpleSteps.tsx'
 import { ConfirmDialog } from './ui/ConfirmDialog.ts'
@@ -47,7 +47,7 @@ export function App() {
   const [askFresh, setAskFresh] = useState(false)
   const launchN = useRef(0)
   const skipOffer = useRef(false)
-  const [, setHouseRev] = useState(0)
+  const house = useHouseSettings()
   useEffect(() => {
     let live = true
     void loadSession().then((found) => {
@@ -55,9 +55,6 @@ export function App() {
     })
     return () => { live = false }
   }, [])
-  const privacy = settings().cloudFix
-    ? 'Optional online helper is ON (see Settings): text or pictures are sent online only when you ask for a suggestion.'
-    : 'Everything stays on this computer.'
   const onPick = (t: Tab) => setTab(t)
   const start: Parameters<typeof AddBookStep>[0]['onStart'] = (payload) => {
     skipOffer.current = true
@@ -114,9 +111,16 @@ export function App() {
             <UserButton />
           </div>
         )}
-        <p className="side-foot">
-          <Icon name="lock" size={15} /> <span>{privacy}</span>
-        </p>
+        {house.cloudFix ? (
+          <button type="button" className="side-foot online" onClick={() => setTab('settings')}>
+            <Icon name="alert" size={15} />{' '}
+            <span>Optional online helper is ON (see Settings): text or pictures are sent online only when you ask for a suggestion.</span>
+          </button>
+        ) : (
+          <p className="side-foot offline">
+            <Icon name="lock" size={15} /> <span>Everything stays on this computer.</span>
+          </p>
+        )}
       </aside>
       <main className="main">
         {showHead && (
@@ -159,7 +163,7 @@ export function App() {
           <CheckFlow launch={tab === 'check' ? launch : undefined} onBackToAdd={() => setTab('home')} />
         </div>
         <div hidden={tab !== 'settings'}>
-          <SettingsFlow onSaved={() => setHouseRev((n) => n + 1)} />
+          <SettingsFlow />
         </div>
         {location.protocol !== 'file:' && (
           <div hidden={tab !== 'invites'}>

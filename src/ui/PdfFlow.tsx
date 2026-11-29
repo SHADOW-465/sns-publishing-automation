@@ -5,6 +5,7 @@ import { plainError } from './plain-words.ts'
 import { StepNav, Help, Status, Outline, runEpubcheck, runAccessibility, type A11yResult } from './wizard.tsx'
 import { SimpleSteps } from './SimpleSteps.tsx'
 import { useUndo } from './use-undo.ts'
+import { useHouseSettings } from './use-settings.ts'
 import { PublisherRules, SpecStep } from './SpecStep.tsx'
 import type { ValidatorResult } from '../engine/check/gate.ts'
 import { reviewList, blockingItems, acceptable } from '../engine/review/confidence.ts'
@@ -383,6 +384,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
   const todo = result ? result.pictures.filter((p) => needsPictureDescription(p, alt)) : []
   const pendingAi = result ? result.pictures.filter((p) => p.source === 'ai' && !p.approved && (p.decorative || (!!p.alt.trim() && !isPlaceholderAlt(p.alt)))) : []
   // picture drafting uses the same switch as the online fix. A saved key does not turn it on.
+  useHouseSettings()
   const visionOn = settings().cloudFix
   const outputProblems = meta ? outputViolations(outputKind, { ...settings(), ...fixedSettings }) : []
   const outputErrors = outputProblems.filter((p) => p.level === 'error')

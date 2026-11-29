@@ -75,7 +75,7 @@ test('Settings opens on Basic with five plain switches; workflows do not force t
   const privacyOff = 'Everything stays on this computer.'
   for (const file of ['App.tsx', 'ui/IndesignFlow.tsx', 'ui/PdfFlow.tsx', 'ui/PdfUaFlow.tsx']) {
     const code = src(file)
-    assert.match(code, /settings\(\)\.cloudFix/)
+    assert.match(code, /settings\(\)\.cloudFix|house\.cloudFix/)
     assert.ok(code.includes(privacyOn), file)
     assert.ok(code.includes(privacyOff), file)
   }

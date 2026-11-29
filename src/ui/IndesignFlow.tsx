@@ -4,6 +4,7 @@ import { BookDetails, download, remember, useObjectUrls } from './shared.tsx'
 import { StepNav, Help, Status, Outline, runEpubcheck, runAccessibility, type A11yResult } from './wizard.tsx'
 import { SimpleSteps } from './SimpleSteps.tsx'
 import { useUndo } from './use-undo.ts'
+import { useHouseSettings } from './use-settings.ts'
 import type { ValidatorResult } from '../engine/check/gate.ts'
 import { unzip, text } from '../engine/zip.ts'
 import { analyzeSteps, build, usePdfPictures, type Analysis, type BuildResult, type ImageChoice } from '../engine/indesign/build.ts'
@@ -362,6 +363,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
   const needAlt = inline.filter((i) => !i.decorative && (!i.alt.trim() || isPlaceholderAlt(i.alt)))
   const pendingAi = inline.filter((i) => i.source === 'ai' && !i.approved)
   // picture drafting uses the same switch as the online fix. A saved key does not turn it on.
+  useHouseSettings()
   const visionOn = settings().cloudFix
   const fileOf = (im: ImageChoice) => im.src.split('/').pop()!
   const pictureNeed = (im: ImageChoice, why: string): Need => ({ id: 'alt:' + im.src, label: `Picture ${fileOf(im)}: ${why}`, group: 'picture', kind: 'choice', target: targetId('alt:' + im.src), where: `picture file ${fileOf(im)}` })

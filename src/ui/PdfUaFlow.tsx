@@ -6,6 +6,7 @@ import { collectPdfGate, type ExportGate } from '../engine/check/exportgate.ts'
 import { Help, Status, StepNav } from './wizard.tsx'
 import { SimpleSteps } from './SimpleSteps.tsx'
 import { useUndo } from './use-undo.ts'
+import { useHouseSettings } from './use-settings.ts'
 import { PublisherRules, SpecStep } from './SpecStep.tsx'
 import { targetId, type Need } from './needs.ts'
 import { useReviewNotes, ReviewSummary } from './ReviewNotes.tsx'
@@ -254,6 +255,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
     })
 
   // picture drafting uses the same switch as the online fix. A saved key does not turn it on.
+  useHouseSettings()
   const visionOn = settings().cloudFix
   /** asks the vision model for the pictures given; nothing is set here. With the switch off, no request is made. */
   const draftNext = async (keys: string[]) => {

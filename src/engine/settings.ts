@@ -289,6 +289,15 @@ export const DEFAULT_SETTINGS: HouseSettings = {
 
 let current: HouseSettings = DEFAULT_SETTINGS
 let house: HouseSettings = DEFAULT_SETTINGS
+const listeners = new Set<() => void>()
+
+/** Subscribe to house settings changes (compatible with React's useSyncExternalStore). */
+export function subscribeSettings(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
 
 /** the settings the engine builds with right now (house settings + the client's spec for this book) */
 export const settings = () => current
@@ -300,6 +309,7 @@ export const houseSettings = () => house
 export function setHouseSettings(s: Partial<HouseSettings>) {
   house = sanitize({ ...DEFAULT_SETTINGS, ...s })
   current = house
+  for (const fn of listeners) fn()
 }
 
 /** A settings file from an older version or edited by hand: unknown values fall back to the default. */
