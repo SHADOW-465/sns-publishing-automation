@@ -81,15 +81,20 @@ const SAY: Record<string, string> = {
   title: 'Title',
 }
 
-const RULE = /[A-Z]{2,5}-\d{2,3}/
+const RULE = /\b(?!(?:ISBN-(?:10|13)|UTF-8|PDF-[12]|WCAG-2)\b)[A-Z]{2,5}-\d{2,3}\b/
 const FILE = /\.(?:xhtml|html|css)\b/i
 const CSS = /\b[a-z]+\.[A-Za-z_][A-Za-z0-9_]*\b/
 const UNDER = /\b[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+\b/
 const TAG = /<\/?[A-Za-z][^>]*>/
 const QUOTED = /[“"][^”"]*[”"]/g
+const BROKEN_TEMPLATE = /""|“”|(?:^|\s)\.(?:jpe?g|png|gif|svg|webp)\b|\bnot a valid\.|\bpageBreakSource\b/i
 
 export function visibleLeaks(s: string): boolean {
   return RULE.test(s) || FILE.test(s) || CSS.test(s) || UNDER.test(s) || TAG.test(s)
+}
+
+export function hasBrokenTemplate(s: string): boolean {
+  return BROKEN_TEMPLATE.test(s)
 }
 
 export interface PlainCard {
@@ -108,7 +113,6 @@ function tidy(s: string): string {
   return s
     .replace(/\(\s*\)|\[\s*\]/g, ' ')
     .replace(/\s+([,.;:!?])/g, '$1')
-    .replace(/(^|\s)[:\-–—]+(?=\s|$)/g, ' ')
     .replace(/\s{2,}/g, ' ')
     .trim()
     .replace(/^[,:;\-–—]+\s*/, '')
@@ -192,6 +196,33 @@ const PATTERNS: { re: RegExp; go: (m: RegExpMatchArray, msg: string) => Hit }[] 
     re: /^Page\s+(\S+)\s+has no StructParents entry/i,
     go: (m) => ({ title: asSentence(`Page ${m[1]} is missing from the reading structure`) }),
   },
+  {
+    re: /is missing or only InDesign['’]s grey placeholder/i,
+    go: (_m, msg) => {
+      const pg = msg.match(/\bpage\s+(\S+?)(?=[.,;:)\s]|$)/i)?.[1]
+      return {
+        title: pg
+          ? `A picture on page ${pg} is missing or still a grey placeholder from InDesign. Replace it before final download.`
+          : 'A picture is missing or still a grey placeholder from InDesign. Replace it before final download.',
+      }
+    },
+  },
+  {
+    re: /E-book ISBN\s*(?:["“”]\s*["“”]?\s*)?is missing|E-book ISBN\s*(?:""|“”)/i,
+    go: () => ({ title: 'No E-book ISBN is entered yet. Type the 13-digit number below.' }),
+  },
+  {
+    re: /E-book ISBN\b.*not a valid/i,
+    go: () => ({ title: 'The E-book ISBN is not a valid 13-digit number. Check the digits and save again.' }),
+  },
+  {
+    re: /No cover uploaded/i,
+    go: () => ({ title: 'No cover image was added yet. The placeholder cover from InDesign is being used — add the real cover in Step 1.' }),
+  },
+  {
+    re: /\b(?:pageBreakSource|dc:source)\b/i,
+    go: () => ({ title: 'This e-book has page numbers, but it does not name the printed book they came from. Add the Print ISBN in Book details.' }),
+  },
 ]
 
 function gloss(msg: string): string {
@@ -209,7 +240,8 @@ function scrub(msg: string): string {
   s = s
     .replace(/\b[\w./-]+\.(?:xhtml|html|htm|css)\b/gi, ' ')
     .replace(/\b[A-Za-z][A-Za-z0-9]*\.[A-Za-z_][A-Za-z0-9_]*\b/g, ' ')
-    .replace(/\b[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+\b/g, ' ')
+    .replace(/\b(?:[\w.-]+\/)*[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+(?:\.(?:jpe?g|png|gif|svg|webp))?\b/gi, ' ')
+    .replace(/(?:^|\s)\.(?:jpe?g|png|gif|svg|webp)\b/gi, ' ')
     .replace(/\(class\s*[^)]*\)/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/(?:^|\s)\/[A-Za-z][A-Za-z0-9]*/g, ' ')
@@ -222,7 +254,7 @@ function scrub(msg: string): string {
   return asSentence(s)
 }
 
-const JARGON = /\b(structparents|markinfo|pdfuaid|mimetype|xmlns|epub:type|xml:lang|aria-level|figcaption|noteref|pagebreak|stylesheet|namespace|\bopf\b)\b/i
+const JARGON = /\b(structparents|markinfo|pdfuaid|mimetype|xmlns|epub:type|xml:lang|aria-level|figcaption|noteref|pagebreak|pagebreaksource|pagenavigation|dc:source|stylesheet|namespace|opf)\b/i
 
 function goodEnough(s: string): boolean {
   if (!s || visibleLeaks(s) || JARGON.test(s)) return false
@@ -271,9 +303,9 @@ export function plainCard(msg: string, rule?: string): PlainCard {
     const hit = go(m, raw)
     return pack(raw, hit.title, hit.body ?? '', rule)
   }
-  if (!visibleLeaks(raw)) {
+  if (!visibleLeaks(raw) && !JARGON.test(raw)) {
     const g = gloss(raw)
-    if (g && !visibleLeaks(g)) return pack(raw, g, '', rule)
+    if (g && !visibleLeaks(g) && !JARGON.test(g)) return pack(raw, g, '', rule)
   }
   const cleaned = scrub(raw)
   if (goodEnough(cleaned)) return pack(raw, cleaned, '', rule)

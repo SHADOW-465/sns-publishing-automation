@@ -127,7 +127,7 @@ test('fixKind matches split words, hidden dashes, picture words, headings, and I
   assert.equal(byId.head.tech?.rule, 'PHD-002')
   assert.equal(byId.isbn.fixKind, 'book-detail')
   assert.deepEqual(byId.isbn.payload, { field: 'isbn' })
-  assert.match(byId.isbn.detail, /ISBN is missing/)
+  assert.match(byId.isbn.detail, /No E-book ISBN is entered yet/)
   assert.equal(byId.isbn.tech?.rule, 'DOC-01')
   assert.equal(byId.sec.fixKind, 'section-type')
   assert.equal(byId.guess.fixKind, 'accept-guess')

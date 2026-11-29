@@ -43,6 +43,12 @@ test('splitTechCode lifts rule codes out of the message', () => {
     code: 'PDF/UA Matterhorn 11-001',
   })
   assert.deepEqual(splitTechCode('Nothing technical here'), { text: 'Nothing technical here' })
+  assert.deepEqual(splitTechCode('E-book ISBN "978" is not a valid ISBN-13.'), {
+    text: 'E-book ISBN "978" is not a valid ISBN-13.',
+  })
+  for (const id of ['ISBN-13', 'ISBN-10', 'UTF-8', 'PDF-1', 'PDF-2', 'WCAG-2']) {
+    assert.deepEqual(splitTechCode(`Uses ${id} format.`), { text: `Uses ${id} format.` })
+  }
 })
 
 test('plainLocation names the chapter, the part of the book, or the page', () => {

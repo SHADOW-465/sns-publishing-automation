@@ -18,7 +18,7 @@ export function plainRoleLabel(role: string): string {
 }
 
 const MATTERHORN = /PDF\/UA\s+Matterhorn\s+(\d{2}-\d{3})|Matterhorn\s+(\d{2}-\d{3})/gi
-const RULE_CODE = /\b[A-Z]{2,4}-\d{2,3}\b/g
+const RULE_CODE = /\b(?!(?:ISBN-(?:10|13)|UTF-8|PDF-[12]|WCAG-2)\b)[A-Z]{2,4}-\d{2,3}\b/g
 
 function tidyGap(s: string): string {
   return s
@@ -80,7 +80,7 @@ const PHRASES: Swap[] = [
 ]
 
 const QUOTED = /“[^”]*”|«[^»]*»|‘[^’]*’|"[^"]*"|(?<!\w)'[^'\n]+'(?!\w)/g
-const KEPT_CODE = /PDF\/UA\s+Matterhorn\s+\d{2}-\d{3}|\b[A-Z]{2,4}-\d{2,3}\b/g
+const KEPT_CODE = /PDF\/UA\s+Matterhorn\s+\d{2}-\d{3}|\b(?!(?:ISBN-(?:10|13)|UTF-8|PDF-[12]|WCAG-2)\b)[A-Z]{2,4}-\d{2,3}\b/g
 
 /** Jargon in a message, with quoted book text and rule codes left untouched. */
 export function plainMessage(msg: string): string {
@@ -171,5 +171,5 @@ export function plainError(raw: string, stepName?: string): string {
   return step ? `${step}: ${text}` : text
 }
 
-export { cardText, PLAIN_FALLBACK, plainCard, PROBLEM_RULE_IDS, visibleLeaks } from './plain-cards.ts'
+export { cardText, hasBrokenTemplate, PLAIN_FALLBACK, plainCard, PROBLEM_RULE_IDS, visibleLeaks } from './plain-cards.ts'
 export type { PlainCard } from './plain-cards.ts'

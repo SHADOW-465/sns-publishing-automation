@@ -357,7 +357,9 @@ export function packageEpub(p: {
   if (!meta.title.trim()) review.push({ level: 'error', msg: 'The book has no title.' })
   if (!authors.length) review.push({ level: 'warn', msg: 'No author is set.' })
   if (!meta.publisher.trim()) review.push({ level: 'warn', msg: 'No publisher is set (it is left out of the package).' })
-  if (!isbn13Valid(meta.eisbn)) review.push({ level: 'error', msg: `E-book ISBN "${meta.eisbn}" is missing or not a valid ISBN-13.` })
+  const eisbn = meta.eisbn.trim()
+  if (!eisbn) review.push({ level: 'error', msg: 'E-book ISBN is missing.' })
+  else if (!isbn13Valid(eisbn)) review.push({ level: 'error', msg: `E-book ISBN "${eisbn}" is not a valid 13-digit ISBN.` })
   if (meta.printIsbn && !isbn13Valid(meta.printIsbn)) review.push({ level: 'warn', msg: `Print ISBN "${meta.printIsbn}" is not a valid ISBN-13.` })
 
   // standard: no language on the page (it is in the package); the title of every page is the book's

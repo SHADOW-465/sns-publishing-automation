@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildFixItems } from '../src/ui/fix-items.ts'
 import type { QcHeadingKey, QcItem, QcSection } from '../src/engine/review/qc.ts'
-import { PLAIN_FALLBACK, PROBLEM_RULE_IDS, cardText, plainCard, visibleLeaks } from '../src/ui/plain-words.ts'
+import { PLAIN_FALLBACK, PROBLEM_RULE_IDS, cardText, hasBrokenTemplate, plainCard, visibleLeaks } from '../src/ui/plain-words.ts'
 
 const RULE = /[A-Z]{2,5}-\d{2,3}/
 const FILE = /\.(?:xhtml|html|css)\b/i
@@ -152,4 +152,72 @@ test('every inventoried rule id stays out of the visible card, including the fix
     assert.match(item.tech?.file ?? '', /chapter01\.xhtml/)
     assert.equal(shown.includes(item.tech?.raw ?? 'NO'), false)
   }
+})
+
+test('UO-01: broken template sentences, empty blanks, and pageBreakSource jargon become clean plain cards', () => {
+  const cases: { name: string; msg: string; expect: RegExp }[] = [
+    {
+      name: 'grey placeholder image',
+      msg: "cambia_cover.jpg is missing or only InDesign's grey placeholder — replace it before final download.",
+      expect: /^A picture is missing or still a grey placeholder from InDesign\. Replace it before final download\.$/,
+    },
+    {
+      name: 'grey placeholder image with page',
+      msg: "cambia_fig_01.jpg on page 12 is missing or only InDesign's grey placeholder.",
+      expect: /^A picture on page 12 is missing or still a grey placeholder from InDesign\. Replace it before final download\.$/,
+    },
+    {
+      name: 'empty E-book ISBN legacy',
+      msg: 'E-book ISBN "" is missing or not a valid ISBN-13.',
+      expect: /^No E-book ISBN is entered yet\. Type the 13-digit number below\.$/,
+    },
+    {
+      name: 'empty E-book ISBN new',
+      msg: 'E-book ISBN is missing.',
+      expect: /^No E-book ISBN is entered yet\. Type the 13-digit number below\.$/,
+    },
+    {
+      name: 'invalid E-book ISBN',
+      msg: 'E-book ISBN "978" is not a valid 13-digit ISBN.',
+      expect: /^The E-book ISBN is not a valid 13-digit number\. Check the digits and save again\.$/,
+    },
+    {
+      name: 'missing cover',
+      msg: 'No cover uploaded — used the cover image from the InDesign export.',
+      expect: /^No cover image was added yet\. The placeholder cover from InDesign is being used — add the real cover in Step 1\.$/,
+    },
+    {
+      name: 'pageBreakSource jargon',
+      msg: 'Page navigation is declared without pageBreakSource.',
+      expect: /^This e-book has page numbers, but it does not name the printed book they came from\. Add the Print ISBN in Book details\.$/,
+    },
+  ]
+  for (const c of cases) {
+    const card = plainCard(c.msg)
+    const shown = visible(card)
+    assert.match(shown, c.expect, `${c.name}: ${shown}`)
+    assert.equal(hasBrokenTemplate(shown), false, `${c.name}: broken template in "${shown}"`)
+    assert.equal(visibleLeaks(shown), false, `${c.name}: visible leaks in "${shown}"`)
+    assertPlain(shown, c.name)
+    assert.equal(card.raw, c.msg, c.name)
+  }
+
+  // tidy() preserves clause separators (em-dash, en-dash, colon)
+  assert.equal(plainCard('First part — second part.').title, 'First part — second part.')
+  assert.equal(plainCard('First part – second part.').title, 'First part – second part.')
+  assert.equal(plainCard('Note: check this line.').title, 'Note: check this line.')
+
+  // scrub() never leaves a bare image extension dangling after removing an underscore filename
+  const scrubbed = plainCard('The image cambia_cover.jpg could not be read from the archive.')
+  assert.equal(hasBrokenTemplate(visible(scrubbed)), false, visible(scrubbed))
+  assert.equal(visibleLeaks(visible(scrubbed)), false, visible(scrubbed))
+  assert.doesNotMatch(visible(scrubbed), /(?:^|\s)\.jpg\b/i)
+
+  // hasBrokenTemplate detects each broken template shape
+  assert.equal(hasBrokenTemplate('E-book ISBN "" is missing.'), true)
+  assert.equal(hasBrokenTemplate('E-book ISBN “” is missing.'), true)
+  assert.equal(hasBrokenTemplate('.jpg is missing'), true)
+  assert.equal(hasBrokenTemplate('E-book ISBN is not a valid.'), true)
+  assert.equal(hasBrokenTemplate('Page navigation is declared without pageBreakSource.'), true)
+  assert.equal(hasBrokenTemplate('No cover image was added yet — add it in Step 1.'), false)
 })
