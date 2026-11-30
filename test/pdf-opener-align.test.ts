@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildPdfEpub } from '../src/engine/pdfepub/build.ts'
+import { buildPdfEpub, openerHeadSpanStyle } from '../src/engine/pdfepub/build.ts'
 import type { PdfBook, PLine } from '../src/engine/pdfepub/analyze.ts'
 import { rulesFor } from '../src/engine/epub/imprint.ts'
 import { setSettings, settings } from '../src/engine/settings.ts'
@@ -189,4 +189,22 @@ test('opener label line keeps print bold, sans-serif, letter-spacing, and cap-he
   } finally {
     setSettings(prev)
   }
+})
+
+test('digits-only chapter number uses font-size ratio without cap-factor shrink unless < 0.8', () => {
+  const title33 = mkLine(0, 'The Thermoregulatory', 130, 405, 165, 33, 'AngieSansStd-Regular')
+  // "5" at 36 pt vs title 33 pt: no shrink
+  const num36 = mkLine(0, '5', 260, 278, 129, 36, 'GaramondPremrPro')
+  const s36 = openerHeadSpanStyle(num36, title33, false)
+  assert.doesNotMatch(s36, /font-size:/)
+
+  // "5" at 28 pt serif vs title 33 pt sans (ratio 0.85 >= 0.8): no shrink (cap-factor would have shrunk to 80%)
+  const num28 = mkLine(0, '5', 260, 278, 129, 28, 'GaramondPremrPro')
+  const s28 = openerHeadSpanStyle(num28, title33, false)
+  assert.doesNotMatch(s28, /font-size:/)
+
+  // "5" at 20 pt vs title 33 pt (ratio 0.61 < 0.8): shrinks to 61%
+  const num20 = mkLine(0, '5', 260, 278, 129, 20, 'GaramondPremrPro')
+  const s20 = openerHeadSpanStyle(num20, title33, false)
+  assert.match(s20, /font-size:61%;/)
 })

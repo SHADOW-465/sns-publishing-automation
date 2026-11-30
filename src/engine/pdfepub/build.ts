@@ -314,12 +314,21 @@ export function openerHeadSpanStyle(line: PLine, titleLine: PLine | undefined, i
     }
   }
   if (titleLine && titleLine.size > 0 && line.size > 0) {
-    const capFactor = (f: string) => (fontFamilyOf([f]) === 'sans-serif' ? 0.72 : 0.68)
-    const capRatio = (line.size * capFactor(line.font)) / (titleLine.size * capFactor(titleLine.font))
-    const pct = Math.max(30, Math.min(180, Math.round(capRatio * 100)))
-    const thresh = isLabel ? 8 : 15
-    if (Math.abs(pct - 100) >= thresh) {
-      decls.push(`font-size:${pct}%;`)
+    const digitsOnly = !isLabel && /^\d+$/.test(txt)
+    if (digitsOnly) {
+      const ratio = line.size / titleLine.size
+      const pct = Math.max(30, Math.min(180, Math.round(ratio * 100)))
+      if (ratio < 0.8 || pct - 100 >= 15) {
+        decls.push(`font-size:${pct}%;`)
+      }
+    } else {
+      const capFactor = (f: string) => (fontFamilyOf([f]) === 'sans-serif' ? 0.72 : 0.68)
+      const capRatio = (line.size * capFactor(line.font)) / (titleLine.size * capFactor(titleLine.font))
+      const pct = Math.max(30, Math.min(180, Math.round(capRatio * 100)))
+      const thresh = isLabel ? 8 : 15
+      if (Math.abs(pct - 100) >= thresh) {
+        decls.push(`font-size:${pct}%;`)
+      }
     }
   }
   return decls.join('')
