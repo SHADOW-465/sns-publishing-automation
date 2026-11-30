@@ -11,6 +11,8 @@ export interface MaskBox {
   alpha: number
   width?: number
   height?: number
+  /** Pre-rendered transparent PNG decoded while the PDF page was open in analyzePdf */
+  png?: Uint8Array
 }
 
 /** A clustered vector-art region detected from PDF path drawings. */

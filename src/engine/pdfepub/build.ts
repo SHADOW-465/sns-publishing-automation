@@ -499,11 +499,17 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   for (const a of openerOrnaments.assets) images.push({ path: a.path, data: a.data })
   // Contents page decorative border (full-page ImageMask, e.g. leafy corner frame): rasterise to a transparent PNG background
   let tocFramePath: string | undefined
-  if (book.contents?.pages.length && book.doc) {
+  if (book.contents?.pages.length) {
     for (const tocIdx of book.contents.pages) {
       const tocP = book.pages[tocIdx]
       const mask = tocP?.masks?.[0]
-      if (!mask?.id) continue
+      if (!mask) continue
+      if (mask.png) {
+        tocFramePath = 'images/toc-border.png'
+        images.push({ path: tocFramePath, data: mask.png })
+        break
+      }
+      if (!mask.id || !book.doc) continue
       try {
         const pdfPage = await book.doc.getPage((tocP.src ?? tocIdx) + 1)
         await pdfPage.getOperatorList()
@@ -1317,12 +1323,22 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
           m.text.toLowerCase().replace(/[\s\u00ad\u2010-\u2011-]+/g, '') === l.text.toLowerCase().replace(/[\s\u00ad\u2010-\u2011-]+/g, '')))
         // the artwork of a designed title page (vector panels, an ornament, publisher logo) sits in reading order by y, sized relative to the text column
         const art: { y0: number; y1: number; width: number; html: (wPct: number, mtEm: number) => string }[] = []
+        const pageTextLower = p.lines.map((l) => l.text).join(' ').toLowerCase()
+        const pubName = meta.publisher.trim()
+        let pubLogoUsed = !pubName || pageTextLower.includes(pubName.toLowerCase())
         for (const [k, im] of p.images.filter((x) => x.jpeg).entries()) {
           const path = `images/${stem}-${k + 1}.jpg`
           images.push({ path, data: im.jpeg! })
-          const choice = pdfPictureAlt({
-            name: path, typed: input.alt?.[path], pictures: input.pictures, ai: input.ai?.[path], jpeg: im.jpeg, width: im.x1 - im.x0, height: im.y1 - im.y0, page: p,
-          })
+          const isVectorLogo = type === 'title' && im.id.startsWith('vector-') && im.y0 > p.height * 0.5 && !pubLogoUsed
+          let choice: AltChoice
+          if (isVectorLogo && !input.alt?.[path]) {
+            pubLogoUsed = true
+            choice = { alt: pubName, decorative: false, longDesc: '', source: 'spec', approved: true }
+          } else {
+            choice = pdfPictureAlt({
+              name: path, typed: input.alt?.[path], pictures: input.pictures, ai: input.ai?.[path], jpeg: im.jpeg, width: im.x1 - im.x0, height: im.y1 - im.y0, page: p,
+            })
+          }
           pictures.push({ path, alt: choice.alt, caption: '', decorative: choice.decorative, longDesc: choice.longDesc, source: choice.source, approved: choice.approved })
           const { img, extra } = pdfImgHtml(path, choice, '', meta.language)
           const f = figureWrap('img_cont')

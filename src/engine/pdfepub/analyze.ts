@@ -1,5 +1,6 @@
 import { pageLayout, splitSpread, isTwoUpSpread, isBoldFont, type Line, type PageLayout } from '../pdf/layout.ts'
 import { clusterDrawings } from '../pdf/drawings.ts'
+import { maskToTransparentPng } from '../pdf/decor.ts'
 import { isPrintStamp } from '../pdf/slug.ts'
 import { readContents, readLists, matchHeadings, type Contents } from './contents.ts'
 import { fillNumbers, pageLabels } from '../pdf/numbers.ts'
@@ -213,10 +214,28 @@ export async function analyzePdf(
     // ponytail: a square page drawn sideways is not told apart; read pageLayout's own `turned` if one ever turns up
     const turned = layout.width !== page.view[2] - page.view[0]
     evPages.push(turned ? await pageLayout(pdfjs, page, i - 1) : { ...layout, images: [...layout.images] })
+    // pictures are decoded while the page is read: encode them before any raster.page() call so page.objs stays intact
+    for (const im of layout.images) {
+      if (im.jpeg) continue
+      const obj = await imageObject(page, im.id)
+      im.jpeg = obj ? await raster.image(obj, im.crop, settings().imageMaxPx).catch(() => null) : null
+    }
+    // full-page decorative masks (e.g. leafy contents border): decode to a compact transparent PNG while page.objs is live
+    if (layout.masks?.length) {
+      for (const m of layout.masks) {
+        if (!m.id || m.png) continue
+        const obj = (await imageObject(page, m.id)) as { width?: number; height?: number; data?: Uint8Array } | null
+        if (obj?.data && obj.width && obj.height) {
+          m.png = maskToTransparentPng(obj.data, obj.width, obj.height, 900, m.color, m.alpha)
+        }
+      }
+    }
     // a chart drawn as vectors has no image XObject: rasterise the drawing and drop the labels that sit inside it.
     // PDF/UA (structure: false) keeps the vectors and the labels; it tags the chart itself.
+    const vx0 = layout.xOrigin ?? 0
     for (const box of opts.structure === false ? [] : clusterDrawings(layout)) {
-      const jpeg = await raster.page(page, Math.min(settings().imageMaxPx, Math.max(80, Math.round((box.y1 - box.y0) * settings().imageDpi / 72))), box).catch(() => null)
+      const rect = { x0: Math.max(0, box.x0 - vx0), y0: Math.max(0, box.y0), x1: Math.min(layout.width, box.x1 - vx0), y1: Math.min(layout.height, box.y1) }
+      const jpeg = await raster.page(page, Math.min(settings().imageMaxPx, Math.max(80, Math.round((rect.y1 - rect.y0) * settings().imageDpi / 72))), rect).catch(() => null)
       if (!jpeg) continue
       layout.images.push({ id: `vector-${layout.images.length}`, x0: box.x0, y0: box.y0, x1: box.x1, y1: box.y1, crop: { l: 0, t: 0, r: 1, b: 1 }, jpeg })
       layout.lines = layout.lines.filter((l) => {
@@ -224,12 +243,6 @@ export async function analyzePdf(
         const cy = l.y + l.size / 2
         return !(cx > box.x0 && cx < box.x1 && cy > box.y0 && cy < box.y1)
       })
-    }
-    // pictures are decoded while the page is read: encode them now instead of decoding twice
-    for (const im of layout.images) {
-      if (im.jpeg) continue
-      const obj = await imageObject(page, im.id)
-      im.jpeg = obj ? await raster.image(obj, im.crop, settings().imageMaxPx).catch(() => null) : null
     }
     // a spread PDF (two printed pages side by side) is read as two pages, or the left page's text would be a "column" of the right one
     if (opts.splitSpreads && isTwoUpSpread(layout)) for (const half of splitSpread(layout, i - 1)) raw.push({ ...half, index: raw.length })

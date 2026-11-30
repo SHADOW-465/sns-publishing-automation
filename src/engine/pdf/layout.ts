@@ -221,6 +221,7 @@ export async function pageLayout(pdfjs: Any, page: Any, index: number, opts: { /
   let ctm: M = [1, 0, 0, 1, 0, 0]
   let fill = '#000000'
   let fillAlpha = 1
+  const groupAlphas: number[] = []
   let clip = null as { x0: number; y0: number; x1: number; y1: number } | null
   let pendingClip = false
   const stack: { ctm: M; fill: string; fillAlpha: number; clip: typeof clip }[] = []
@@ -233,6 +234,12 @@ export async function pageLayout(pdfjs: Any, page: Any, index: number, opts: { /
         break
       case 'restore':
         ;({ ctm, fill, fillAlpha, clip } = stack.pop() ?? { ctm, fill, fillAlpha, clip })
+        break
+      case 'beginGroup':
+        groupAlphas.push(fillAlpha)
+        break
+      case 'endGroup':
+        groupAlphas.pop()
         break
       case 'transform':
         ctm = mul(args as M, ctm)
@@ -317,7 +324,8 @@ export async function pageLayout(pdfjs: Any, page: Any, index: number, opts: { /
         const vw = vis.x1 - vis.x0
         const vh = vis.y1 - vis.y0
         if (vw >= (vx1 - vx0) * 0.6 && vh >= (vy1 - vy0) * 0.6 && typeof a0?.data === 'string') {
-          masks.push({ id: a0.data, x0: vis.x0, x1: vis.x1, y0: H - vis.y1, y1: H - vis.y0, color: fill, alpha: fillAlpha, width: a0.width, height: a0.height })
+          const effAlpha = groupAlphas.reduce((a, b) => a * b, fillAlpha)
+          masks.push({ id: a0.data, x0: vis.x0, x1: vis.x1, y0: H - vis.y1, y1: H - vis.y0, color: fill, alpha: effAlpha, width: a0.width, height: a0.height })
         }
         break
       }
