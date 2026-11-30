@@ -218,19 +218,60 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     const st = settings()
     const tocPage = book.contents?.pages[0]
     const tocTop = tocPage === undefined ? 0 : Math.max(0, ...book.pages[tocPage].lines.map((l) => l.size))
+    const titleLines = book.pages.flatMap((p) => p.lines.filter((l) => roleOf(l) === 'title'))
+    const sub1Lines = book.pages.flatMap((p) => p.lines.filter((l) => roleOf(l) === 'subhead'))
+    const sub2Lines = book.pages.flatMap((p) => p.lines.filter((l) => roleOf(l) === 'subhead2'))
+    // stacked chapter opener: chapter number sits on its own line above the chapter title on at least half of opener pages
+    let stacked = 0
+    let openerPairs = 0
+    for (const p of book.pages) {
+      const num = p.lines.find((l) => roleOf(l) === 'chapter-number')
+      const tit = p.lines.find((l) => roleOf(l) === 'title')
+      if (num && tit) {
+        openerPairs++
+        if (tit.base - num.base > Math.min(num.size, tit.size) * 0.6) stacked++
+      }
+    }
+    const chapterStacked = openerPairs > 0 && stacked >= openerPairs * 0.5
+    const titleBold = titleLines.length ? titleLines.filter((l) => l.runs.some((r) => r.bold)).length >= titleLines.length * 0.5 : true
+    const avgTitleSize = titleLines.length ? titleLines.reduce((n, l) => n + l.size, 0) / titleLines.length : 0
+    const chapterTitleSizePct = avgTitleSize && book.bodySize ? Math.max(140, Math.min(300, Math.round((avgTitleSize / book.bodySize) * 100))) : undefined
     return {
       body: st.bodyAlign === 'print' ? bodyAlignment(book.pages, (l) => roleOf(l) === 'body') : st.bodyAlign,
+      bodyFont: book.bodyKey ? fontFamilyOf([book.bodyKey]) : 'serif',
       chapterTitle: st.chapterTitleAlign === 'print' ? lineAlignment(book.pages, (l) => roleOf(l) === 'title' || roleOf(l) === 'chapter-number') : st.chapterTitleAlign,
       chapterTitleFont: st.chapterTitleFont,
+      chapterTitleWeight: titleBold ? 'bold' : 'normal',
+      chapterTitleSizePct,
+      chapterStacked,
       contentsHeading: st.contentsHeadingAlign === 'print' ? lineAlignment(book.pages.filter((p) => p.index === tocPage), (l) => l.size === tocTop) : st.contentsHeadingAlign,
       contentsHeadingFont: st.contentsHeadingFont === 'print' ? fontFamilyOf(tocPage === undefined ? [] : book.pages[tocPage].lines.filter((l) => l.size === tocTop).map((l) => l.key)) : st.contentsHeadingFont,
-      subhead: lineAlignment(book.pages, (l) => roleOf(l) === 'subhead' || roleOf(l) === 'subhead2'),
+      subhead: lineAlignment(book.pages, (l) => roleOf(l) === 'subhead'),
+      subhead2: lineAlignment(book.pages, (l) => roleOf(l) === 'subhead2'),
+      subheadFont: sub1Lines.length ? fontFamilyOf(sub1Lines.map((l) => l.key)) : undefined,
+      subhead2Font: sub2Lines.length ? fontFamilyOf(sub2Lines.map((l) => l.key)) : undefined,
       copyright: st.copyrightAlign === 'print' ? lineAlignment(book.pages.filter((p) => p.index === book.imprintPage), (l) => !!l.imprint) : st.copyrightAlign,
       extractSizePct: st.extractSizePct,
       chapterClass: st.pdfChapterClass,
       numClass: st.pdfChapterNumClass,
       titleClass: st.pdfChapterTitleClass,
     }
+  }
+  const typo = typography()
+  // per-page text column bounds [L, R] for measuring individual paragraph and subhead alignment
+  const pageCol = new Map<number, { L: number; R: number }>()
+  for (const p of book.pages) {
+    const bodyLs = p.lines.filter((l) => roleOf(l) === 'body' || roleOf(l) === 'text')
+    const srcLs = bodyLs.length >= 3 ? bodyLs : p.lines
+    if (srcLs.length >= 2) pageCol.set(p.index, textColumn(srcLs))
+  }
+  const blockAlignOf = (ls: PLine[] | undefined): 'left' | 'center' | 'right' | 'justify' | undefined => {
+    if (!ls?.length) return undefined
+    const col = pageCol.get(ls[0].page)
+    if (!col || col.R - col.L < 50) return undefined
+    // only measure single-column paragraphs on one page
+    if (ls.some((l) => l.page !== ls[0].page || l.col !== ls[0].col)) return undefined
+    return paragraphAlign(ls, col.L, col.R, ls[0].size)
   }
   /** a title or half-title page rebuilt as text: the biggest type is the heading, the next size down a line under it */
   const titleText = (lines: PLine[], mk: string, width: number): string[] => {
@@ -392,7 +433,11 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         : sec.type === 'dedication' ? 'ded-1'
         : sec.type === 'acknowledgments' ? 'ack1'
         : p.first === 'step' && !p.dropcap ? 'indent' : 'noindent'
-      sec.blocks.push({ kind: 'p', cls, html })
+      const measured = (p.kind === 'body' || p.kind === 'text' || p.kind === 'caption') ? blockAlignOf(p.ls) : undefined
+      const defaultAlign = cls === 'indent' || cls === 'noindent' ? (typo.body === 'justify' ? 'justify' : 'left') : 'left'
+      // override class alignment when print clearly centres or right-aligns a paragraph (epigraphs, attributions, centred notes)
+      const alCls = measured && measured !== defaultAlign && (measured === 'center' || measured === 'right') ? ` al-${measured}` : ''
+      sec.blocks.push({ kind: 'p', cls: cls + alCls, html })
     }
     for (const f of due.filter((x) => !early(x))) sec.blocks.push({ kind: 'raw', html: f.html })
   }
@@ -877,7 +922,11 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         }
         if (!cur) newSec('other', 'title')
         if (pending) (cur!.blocks.push({ kind: 'raw', html: pending }), (pending = ''))
-        cur!.blocks.push({ kind: 'raw', html: `<${h} class="${r === 'subhead' ? 'subhead' : 'subhead1'}">${segHtml(segsOf(l))}</${h}>` })
+        const shBase = r === 'subhead' ? 'subhead' : 'subhead1'
+        const shDef = r === 'subhead' ? (typo.subhead ?? 'left') : (typo.subhead2 ?? typo.subhead ?? 'left')
+        const shMeas = blockAlignOf([l])
+        const shAl = shMeas && shMeas !== shDef && (shMeas === 'center' || shMeas === 'right' || shMeas === 'left') ? ` al-${shMeas}` : ''
+        cur!.blocks.push({ kind: 'raw', html: `<${h} class="${shBase}${shAl}">${segHtml(segsOf(l))}</${h}>` })
         continue
       }
       if (!cur) newSec('other', 'title')
@@ -1257,7 +1306,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   const printPictures = book.pages.reduce((n, p) => n + p.images.length, 0)
   const { epub, files, sections: planned, renames } = packageEpub({
     meta: ship, sections: navSections, cover, images, review,
-    usedClasses: new Map(), bodyDecls: {}, css: pdfBookCss(book.brand, boxColours(book), typography()),
+    usedClasses: new Map(), bodyDecls: {}, css: pdfBookCss(book.brand, boxColours(book), typo),
     printPictures,
     printTables: tableCount,
     smallCapsRuns: smallCapsRuns || undefined,
@@ -1420,7 +1469,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       if (!holder) return undefined
       const want = cnorm(e.text)
       for (const b of holder.blocks) {
-        const m = b.html.match(/^<(h[23]) class="subhead1?"( id="([^"]+)")?>(.*)<\/\1>$/)
+        const m = b.html.match(/^<(h[23]) class="subhead1?(?: al-\w+)?"( id="([^"]+)")?>(.*)<\/\1>$/)
         if (b.kind !== 'raw' || !m || cnorm(m[4].replace(/<[^>]+>/g, '')) !== want) continue
         if (m[3]) return `${holder.stem}.xhtml#${m[3]}`
         const id = `sec${++anchorNo}`

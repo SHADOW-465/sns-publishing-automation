@@ -6,13 +6,20 @@ import type { Align } from './align.ts'
 /** The look the settings decide (TYP-01…TYP-07, HD-11…HD-13): alignment, typeface, size, and the class names of a chapter opener. */
 export interface PdfTypography {
   body: Align
+  bodyFont?: 'serif' | 'sans-serif'
   chapterTitle: Align
   chapterTitleFont: string
+  chapterTitleWeight?: 'normal' | 'bold'
+  chapterTitleSizePct?: number
+  chapterStacked?: boolean
   contentsHeading: Align
   contentsHeadingFont: string
   copyright: Align
   /** subheads set as the print sets them (a centred subhead stays centred) */
   subhead?: Align
+  subhead2?: Align
+  subheadFont?: 'serif' | 'sans-serif'
+  subhead2Font?: 'serif' | 'sans-serif'
   extractSizePct: number
   chapterClass: string
   numClass: string
@@ -25,6 +32,17 @@ export const DEFAULT_TYPOGRAPHY: PdfTypography = {
 
 export function pdfBookCss(brand: string, box: { panel: string }, t: PdfTypography = DEFAULT_TYPOGRAPHY): string {
   const bodyAlign = t.body === 'justify' ? 'justify' : 'left'
+  const bodyFont = t.bodyFont ?? 'serif'
+  const chWeight = t.chapterTitleWeight ?? 'bold'
+  const chSize = t.chapterTitleSizePct ?? (t.chapterStacked ? 200 : 300)
+  const subFont = t.subheadFont ?? 'sans-serif'
+  const sub2Font = t.subhead2Font ?? subFont
+  const numRule = t.chapterStacked
+    ? `span.${t.numClass} { display: block; font-weight: ${chWeight}; }`
+    : `span.${t.numClass} { font-weight: bold; }`
+  const titRule = t.chapterStacked
+    ? `span.${t.titleClass} { font-family: ${t.chapterTitleFont}; font-weight: ${chWeight}; }`
+    : `span.${t.titleClass} { font-family: sans-serif; font-size: 60%; vertical-align: middle; border-bottom: 5px solid ${brand}; }`
   return `@page { margin: 14pt 0pt 16pt 0pt; }
 body { margin: 0 auto; padding: 0.75em 5%; }
 img { max-width: 100%; max-height: 100%; }
@@ -69,19 +87,19 @@ p.fm-s1 { font-size: 120%; }
 p.fm-s2 { font-size: 150%; font-weight: bold; }
 
 /* chapter openers and headings */
-h1.${t.chapterClass} { font-family: ${t.chapterTitleFont}; font-size: 300%; font-weight: bold; margin: 1em 0 2em ${t.chapterTitle === 'center' ? '0' : '0.8em'}; text-indent: ${t.chapterTitle === 'center' ? '0' : '-0.8em'}; text-align: ${t.chapterTitle}; color: ${brand}; }
-span.${t.numClass} { font-weight: bold; }
-span.${t.titleClass} { font-family: sans-serif; font-size: 60%; vertical-align: middle; border-bottom: 5px solid ${brand}; }
-p.ch-subtitle { font-family: ${t.chapterTitleFont}; font-size: 130%; margin: -1.5em 0 2em 0; text-indent: 0; text-align: ${t.chapterTitle}; }
-h1.subhead, h2.subhead { font-family: sans-serif; font-size: 110%; font-weight: bold; margin: 2em 0 1em 0; text-align: ${t.subhead ?? 'left'}; color: ${brand}; page-break-after: avoid; }
-h2.subhead1, h3.subhead1 { font-family: sans-serif; font-size: 100%; font-weight: bold; margin: 1.5em 0 0.2em 0; text-align: ${t.subhead ?? 'left'}; color: ${brand}; page-break-after: avoid; }
-h1.ded-h, h1.ack-h { font-family: sans-serif; font-size: 100%; font-weight: bold; margin: 2em 0 0.2em 0; text-align: left; }
-p.ded-1, p.ack1 { font-family: sans-serif; font-size: 90%; margin: 0.2em 0 0 0; text-indent: 0; text-align: left; }
+h1.${t.chapterClass} { font-family: ${t.chapterTitleFont}; font-size: ${chSize}%; font-weight: ${chWeight}; margin: 1em 0 1.5em ${t.chapterTitle === 'center' || t.chapterStacked ? '0' : '0.8em'}; text-indent: ${t.chapterTitle === 'center' || t.chapterStacked ? '0' : '-0.8em'}; text-align: ${t.chapterTitle}; color: ${brand}; }
+${numRule}
+${titRule}
+p.ch-subtitle { font-family: ${t.chapterTitleFont}; font-size: 130%; margin: -1em 0 2em 0; text-indent: 0; text-align: ${t.chapterTitle}; }
+h1.subhead, h2.subhead { font-family: ${subFont}; font-size: 110%; font-weight: bold; margin: 2em 0 1em 0; text-align: ${t.subhead ?? 'left'}; color: ${brand}; page-break-after: avoid; }
+h2.subhead1, h3.subhead1 { font-family: ${sub2Font}; font-size: 100%; font-weight: bold; margin: 1.5em 0 0.2em 0; text-align: ${t.subhead2 ?? t.subhead ?? 'left'}; color: ${brand}; page-break-after: avoid; }
+h1.ded-h, h1.ack-h { font-family: ${bodyFont}; font-size: 100%; font-weight: bold; margin: 2em 0 0.2em 0; text-align: left; }
+p.ded-1, p.ack1 { font-family: ${bodyFont}; font-size: 90%; margin: 0.2em 0 0 0; text-indent: 0; text-align: left; }
 
 /* text */
-p.noindent { font-family: serif; text-align: ${bodyAlign}; margin: 0; text-indent: 0; }
-p.indent { font-family: serif; text-align: ${bodyAlign}; margin: 0; text-indent: 1.5em; }
-p.hang { font-family: serif; text-align: left; margin: 0 0 0 1.5em; text-indent: -1.5em; }
+p.noindent { font-family: ${bodyFont}; text-align: ${bodyAlign}; margin: 0; text-indent: 0; }
+p.indent { font-family: ${bodyFont}; text-align: ${bodyAlign}; margin: 0; text-indent: 1.5em; }
+p.hang { font-family: ${bodyFont}; text-align: left; margin: 0 0 0 1.5em; text-indent: -1.5em; }
 span.dropcap { font-family: sans-serif; font-size: 400%; float: left; margin: -0.15em 0.05em -0.31em 0; font-weight: normal; line-height: 1; color: #999693; }
 p.extract1 { margin: 1em 0 1em 1.5em; text-indent: 0; text-align: left;${t.extractSizePct < 100 ? ` font-size: ${t.extractSizePct}%;` : ''} }
 p.extractt { margin: 1em 0 0 1.5em; text-indent: 0; text-align: left;${t.extractSizePct < 100 ? ` font-size: ${t.extractSizePct}%;` : ''} }
@@ -136,6 +154,11 @@ p.Nota-al-pie { font-family: serif; font-size: 85%; margin: 0.3em 0 0 0; text-in
 p.Index1 { font-family: serif; margin: 0 0 0 1.5em; text-indent: -1.5em; text-align: left; }
 p.Index1-t { font-family: serif; margin: 1em 0 0 1.5em; text-indent: -1.5em; text-align: left; }
 p.Index2 { font-family: serif; margin: 0 0 0 2.5em; text-indent: -1.5em; text-align: left; }
+/* per-block alignment overrides measured from the PDF */
+h1.al-left, h2.al-left, h3.al-left, p.al-left { text-align: left; }
+h1.al-center, h2.al-center, h3.al-center, p.al-center { text-align: center; text-indent: 0; }
+h1.al-right, h2.al-right, h3.al-right, p.al-right { text-align: right; text-indent: 0; }
+h1.al-justify, h2.al-justify, h3.al-justify, p.al-justify { text-align: justify; }
 .nav { margin: 0; list-style-type: none; }
 `
 }

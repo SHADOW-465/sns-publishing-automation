@@ -8,7 +8,7 @@ import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs'
 import { pageLayout, splitSpread, isTwoUpSpread, type Line } from '../src/engine/pdf/layout.ts'
 
 export type Align = 'left' | 'center' | 'right' | 'justify'
-export interface PPara { words: string[]; align?: Align; size: number; page: number; lines: number }
+export interface PPara { words: string[]; align?: Align; size: number; page: number; lines: number; bold?: boolean; italic?: boolean; heading?: boolean; indented?: boolean }
 export interface Gt {
   title?: string; subtitle?: string; authors?: string[]; printIsbn?: string; eIsbn?: string
   contents?: string[]
@@ -105,7 +105,16 @@ export async function readPdf(data: Uint8Array): Promise<PdfRead> {
       if (!cur.length) return
       const text = cur.map((l) => l.text).join(' ')
       const ws = words(text)
-      if (ws.length) paras.push({ words: ws, align: measureAlign(cur, L, R, cur[0].size), size: cur[0].size, page: pi, lines: cur.length })
+      if (ws.length) {
+        const runs = cur.flatMap((l) => l.runs).filter((r) => r.text.trim())
+        const chars = runs.reduce((n, r) => n + r.text.trim().length, 0) || 1
+        const boldChars = runs.filter((r) => r.bold).reduce((n, r) => n + r.text.trim().length, 0)
+        const italChars = runs.filter((r) => r.italic).reduce((n, r) => n + r.text.trim().length, 0)
+        const align = measureAlign(cur, L, R, cur[0].size)
+        const heading = cur[0].size > bodySize * 1.15 && ws.length <= 20
+        const indented = cur.length >= 2 && align !== 'center' && align !== 'right' && cur[0].x0 - L >= cur[0].size * 0.6 && cur[1].x0 <= L + cur[0].size * 0.4
+        paras.push({ words: ws, align, size: cur[0].size, page: pi, lines: cur.length, bold: boldChars >= chars * 0.8, italic: italChars >= chars * 0.8, heading, indented })
+      }
       cur = []
     }
     let prev: Line | undefined
@@ -150,16 +159,70 @@ export async function readPdf(data: Uint8Array): Promise<PdfRead> {
 }
 
 // ---------------------------------------------------------------- EPUB side
-export interface EBlock { tag: string; cls: string; text: string; words: string[]; align: Align; file: string }
+export interface EBlock { tag: string; cls: string; text: string; words: string[]; align: Align; file: string; bold?: boolean; italic?: boolean; heading?: boolean; indented?: boolean }
 export interface EpubRead { blocks: EBlock[]; words: string[]; navTitles: string[]; headings: { text: string; level: number }[]; opf: Record<string, string[]>; pagebreaks: string[]; raw: string }
 
-function cssAligns(css: string): { sel: string; align: string }[] {
-  const out: { sel: string; align: string }[] = []
+interface CssRule { sel: string; align?: string; bold?: boolean; italic?: boolean; indent?: number }
+function cssRules(css: string): CssRule[] {
+  const out: CssRule[] = []
   for (const m of css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}@]+)\{([^{}]*)\}/g)) {
-    const a = /text-align\s*:\s*(left|right|center|justify|start|end)/i.exec(m[2])
-    if (a) for (const s of m[1].split(',')) out.push({ sel: s.trim(), align: a[1].toLowerCase() })
+    const body = m[2]
+    const a = /text-align\s*:\s*(left|right|center|justify|start|end)/i.exec(body)
+    const fw = /font-weight\s*:\s*(bold|[6-9]00|normal)/i.exec(body)
+    const fs = /font-style\s*:\s*(italic|oblique|normal)/i.exec(body)
+    const ti = /text-indent\s*:\s*(-?[\d.]+)/i.exec(body)
+    if (a || fw || fs || ti) {
+      for (const s of m[1].split(',')) {
+        out.push({
+          sel: s.trim(),
+          align: a ? a[1].toLowerCase() : undefined,
+          bold: fw ? /^(bold|[6-9]00)$/i.test(fw[1]) : undefined,
+          italic: fs ? /^(italic|oblique)$/i.test(fs[1]) : undefined,
+          indent: ti ? parseFloat(ti[1]) : undefined,
+        })
+      }
+    }
   }
   return out
+}
+
+function matchCss(el: Element, css: CssRule[]): { align: Align; bold: boolean; italic: boolean; indent: number } {
+  const tag = el.tagName.toLowerCase()
+  const cls = (el.getAttribute('class') ?? '').split(/\s+/).filter(Boolean)
+  const rank = (sel: string) => (sel.includes('.') ? 2 : 0) + (/^[a-z0-9]+/.test(sel) ? 1 : 0)
+  let align = ''
+  let bestA = -1
+  let bold: boolean | undefined
+  let bestB = -1
+  let italic: boolean | undefined
+  let bestI = -1
+  let indent = 0
+  let bestT = -1
+  const style = el.getAttribute('style') ?? ''
+  const inlA = /text-align\s*:\s*(\w+)/i.exec(style)
+  if (inlA) align = inlA[1].toLowerCase()
+  for (const r of css) {
+    const parts = r.sel.split(/\s+/)
+    const last = parts[parts.length - 1]
+    const m = /^([a-z0-9]*)((?:\.[\w-]+)*)$/i.exec(last)
+    if (!m) continue
+    if (m[1] && m[1].toLowerCase() !== tag) continue
+    const cs = m[2].split('.').filter(Boolean)
+    if (!cs.every((c) => cls.includes(c))) continue
+    if (parts.length > 1 && !el.closest(parts.slice(0, -1).join(' ').replace(/\s*>\s*/g, ' > '))) continue
+    const rk = rank(last) + parts.length
+    if (!inlA && r.align !== undefined && rk >= bestA) (bestA = rk), (align = r.align)
+    if (r.bold !== undefined && rk >= bestB) (bestB = rk), (bold = r.bold)
+    if (r.italic !== undefined && rk >= bestI) (bestI = rk), (italic = r.italic)
+    if (r.indent !== undefined && rk >= bestT) (bestT = rk), (indent = r.indent)
+  }
+  if (!align) for (let p = el.parentElement; p && !align; p = p.parentElement) { const i = /text-align\s*:\s*(\w+)/i.exec(p.getAttribute('style') ?? ''); if (i) align = i[1].toLowerCase() }
+  return {
+    align: align === 'center' || align === 'right' || align === 'justify' ? align : 'left',
+    bold: bold ?? /^h[1-6]$/.test(tag),
+    italic: italic ?? false,
+    indent,
+  }
 }
 
 export function readEpub(dir: string): EpubRead {
@@ -176,8 +239,8 @@ export function readEpub(dir: string): EpubRead {
   for (const n of opf.querySelectorAll('metadata > *')) (meta[n.localName] ??= []).push((n.textContent ?? '').trim())
   const manifest = new Map<string, { href: string; props: string }>()
   for (const i of opf.querySelectorAll('manifest > item')) manifest.set(i.getAttribute('id')!, { href: i.getAttribute('href')!, props: i.getAttribute('properties') ?? '' })
-  const css: { sel: string; align: string }[] = []
-  for (const [, m] of manifest) if (m.href.endsWith('.css') && existsSync(join(base, m.href))) css.push(...cssAligns(readFileSync(join(base, m.href), 'utf8')))
+  const css: CssRule[] = []
+  for (const [, m] of manifest) if (m.href.endsWith('.css') && existsSync(join(base, m.href))) css.push(...cssRules(readFileSync(join(base, m.href), 'utf8')))
   const blocks: EBlock[] = []
   const headings: EpubRead['headings'] = []
   const navTitles: string[] = []
@@ -201,40 +264,21 @@ export function readEpub(dir: string): EpubRead {
       if (el.tagName.toLowerCase() === 'blockquote' && el.querySelector('p')) continue
       const clone = el.cloneNode(true) as Element
       for (const x of [...clone.querySelectorAll('*')].filter((x) => isPb(x) || x.getAttribute('aria-hidden') === 'true' || /^(ul|ol)$/.test(x.localName))) x.remove()
+      for (const br of [...clone.querySelectorAll('br')]) br.replaceWith(' ')
       const text = (clone.textContent ?? '').replace(/\s+/g, ' ').trim()
       if (!text) continue
       const tag = el.tagName.toLowerCase()
-      blocks.push({ tag, cls: (el.getAttribute('class') ?? ''), text, words: words(text), align: alignOf(el, css), file: m.href })
+      const st = matchCss(el, css)
+      const totalChars = text.length || 1
+      const strongChars = [...clone.querySelectorAll('strong,b')].reduce((n, x) => n + (x.textContent ?? '').trim().length, 0)
+      const emChars = [...clone.querySelectorAll('em,i')].reduce((n, x) => n + (x.textContent ?? '').trim().length, 0)
+      const bold = st.bold || strongChars >= totalChars * 0.8
+      const italic = st.italic || emChars >= totalChars * 0.8
+      blocks.push({ tag, cls: (el.getAttribute('class') ?? ''), text, words: words(text), align: st.align, file: m.href, bold, italic, heading: /^h[1-6]$/.test(tag), indented: st.indent > 0.2 })
       if (/^h[1-6]$/.test(tag)) headings.push({ text, level: Number(tag[1]) })
     }
   }
   return { blocks, words: blocks.flatMap((b) => b.words), navTitles, headings, opf: meta, pagebreaks, raw }
-}
-
-function alignOf(el: Element, css: { sel: string; align: string }[]): Align {
-  let a = ''
-  const inline = /text-align\s*:\s*(\w+)/i.exec(el.getAttribute('style') ?? '')
-  if (inline) a = inline[1].toLowerCase()
-  const tag = el.tagName.toLowerCase()
-  const cls = (el.getAttribute('class') ?? '').split(/\s+/).filter(Boolean)
-  const rank = (sel: string) => (sel.includes('.') ? 2 : 0) + (/^[a-z0-9]+/.test(sel) ? 1 : 0)
-  // later/more specific rules win; ancestor classes (div.x p) are matched loosely by class presence
-  let best = -1
-  if (!a)
-    for (const r of css) {
-      const parts = r.sel.split(/\s+/)
-      const last = parts[parts.length - 1]
-      const m = /^([a-z0-9]*)((?:\.[\w-]+)*)$/i.exec(last)
-      if (!m) continue
-      if (m[1] && m[1].toLowerCase() !== tag) continue
-      const cs = m[2].split('.').filter(Boolean)
-      if (!cs.every((c) => cls.includes(c))) continue
-      if (parts.length > 1 && !el.closest(parts.slice(0, -1).join(' ').replace(/\s*>\s*/g, ' > '))) continue
-      const rk = rank(last) + parts.length
-      if (rk >= best) (best = rk, (a = r.align))
-    }
-  if (!a) for (let p = el.parentElement; p && !a; p = p.parentElement) { const i = /text-align\s*:\s*(\w+)/i.exec(p.getAttribute('style') ?? ''); if (i) a = i[1].toLowerCase() }
-  return a === 'center' || a === 'right' || a === 'justify' ? a : 'left'
 }
 
 // ---------------------------------------------------------------- metrics
@@ -361,16 +405,67 @@ export function score(pdf: PdfRead, ep: EpubRead, gt?: Gt): Score {
   metrics.artifacts = Math.max(0, 100 - 4 * count)
   detail.verseBlocks = ep.blocks.filter((b) => b.cls.includes('verse')).length
   detail.artifacts = Object.fromEntries(Object.entries(art).map(([k, v]) => [k, { n: v.length, sample: v.slice(0, 6) }]))
+  // per-block style comparison vs PDF across all pages: alignment, bold/italic, heading-vs-body, indent
+  let styleOk = 0
+  let styleTot = 0
+  const dim = { align: [0, 0], bold: [0, 0], italic: [0, 0], heading: [0, 0], indent: [0, 0] }
+  const byPage = new Map<number, { ok: number; tot: number; sample: string[] }>()
+  for (const p of pdfParas) {
+    const b = eStarts.get(key(p.words))?.[0]
+    if (!b) continue
+    const pg = byPage.get(p.page + 1) ?? byPage.set(p.page + 1, { ok: 0, tot: 0, sample: [] }).get(p.page + 1)!
+    const chk = (k: keyof typeof dim, pass: boolean, msg: string) => {
+      dim[k][1]++
+      styleTot++
+      pg.tot++
+      if (pass) (dim[k][0]++, styleOk++, pg.ok++)
+      else if (pg.sample.length < 3) pg.sample.push(msg)
+    }
+    if (p.align) {
+      const aOk = b.align === p.align || (p.align === 'left' && b.align === 'justify' && p.lines === 1)
+      chk('align', aOk, `align pdf=${p.align} epub=${b.align} (${p.words.slice(0, 4).join(' ')})`)
+    }
+    if (p.bold !== undefined && b.bold !== undefined) chk('bold', p.bold === b.bold, `bold pdf=${p.bold} epub=${b.bold} (${p.words.slice(0, 4).join(' ')})`)
+    if (p.italic !== undefined && b.italic !== undefined) chk('italic', p.italic === b.italic, `italic pdf=${p.italic} epub=${b.italic} (${p.words.slice(0, 4).join(' ')})`)
+    if (p.heading !== undefined && b.heading !== undefined) chk('heading', p.heading === b.heading, `head pdf=${p.heading} epub=${b.heading} (${p.words.slice(0, 4).join(' ')})`)
+    if (p.lines >= 2 && p.indented !== undefined && b.indented !== undefined && !b.heading) {
+      chk('indent', p.indented === b.indented, `indent pdf=${p.indented} epub=${b.indented} (${p.words.slice(0, 4).join(' ')})`)
+    }
+  }
+  metrics.styleMatch = styleTot ? (100 * styleOk) / styleTot : null
+  const worstPages = [...byPage.entries()]
+    .filter(([, v]) => v.tot >= 3 && v.ok < v.tot)
+    .map(([page, v]) => ({ page, pct: +(100 * v.ok / v.tot).toFixed(1), ok: v.ok, tot: v.tot, sample: v.sample }))
+    .sort((a, b) => a.pct - b.pct || b.tot - a.tot)
+    .slice(0, 10)
+  detail.style = {
+    matched: styleOk, total: styleTot,
+    dims: Object.fromEntries(Object.entries(dim).map(([k, [ok, tot]]) => [k, tot ? +(100 * ok / tot).toFixed(1) : null])),
+    worstPages,
+  }
+  // added text check: EPUB words not present in the PDF (excluding copyright rewrite, cover, nav)
+  const pdfBag = new Map<string, number>()
+  for (const w of pdf.words) pdfBag.set(w, (pdfBag.get(w) ?? 0) + 1)
+  const added: string[] = []
+  for (const b of ep.blocks) {
+    if (/^(?:copyright|cover|nav)\.xhtml$/i.test(b.file)) continue
+    for (const w of b.words) {
+      const n = pdfBag.get(w) ?? 0
+      if (n > 0) pdfBag.set(w, n - 1)
+      else added.push(`${b.file}:${w}`)
+    }
+  }
+  detail.addedText = { count: added.length, sample: added.slice(0, 30) }
   const W: Record<string, number> = { text: 30, paragraphs: 15, alignment: 15, headings: 10, toc: 10, metadata: 10, artifacts: 10 }
   let s = 0
   let w = 0
-  for (const [k, v] of Object.entries(metrics)) if (v !== null) (s += v * W[k], (w += W[k]))
+  for (const [k, v] of Object.entries(metrics)) if (v !== null && W[k]) (s += v * W[k], (w += W[k]))
   return { overall: w ? s / w : 0, metrics, detail }
 }
 
 export const table = (name: string, sc: Score) =>
-  `| ${name} | ${sc.overall.toFixed(1)} | ` + ['text', 'paragraphs', 'alignment', 'headings', 'toc', 'metadata', 'artifacts'].map((k) => (sc.metrics[k] == null ? '–' : sc.metrics[k]!.toFixed(1))).join(' | ') + ' |'
-export const TABLE_HEAD = '| book | overall | text | paragraphs | alignment | headings | toc | metadata | artifacts |\n|---|---|---|---|---|---|---|---|---|'
+  `| ${name} | ${sc.overall.toFixed(1)} | ` + ['text', 'paragraphs', 'alignment', 'headings', 'toc', 'metadata', 'artifacts', 'styleMatch'].map((k) => (sc.metrics[k] == null ? '–' : sc.metrics[k]!.toFixed(1))).join(' | ') + ' |'
+export const TABLE_HEAD = '| book | overall | text | paragraphs | alignment | headings | toc | metadata | artifacts | style |\n|---|---|---|---|---|---|---|---|---|---|'
 
 if (process.argv[1]?.endsWith('score-pdf-epub.ts')) {
   const args = process.argv.slice(2)
