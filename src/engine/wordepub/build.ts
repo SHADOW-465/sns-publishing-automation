@@ -59,7 +59,7 @@ p.Index1 { margin: 0 0 0.2em 1.5em; text-indent: -1.5em; text-align: left; }
 p.Index2 { margin: 0 0 0.2em 2.8em; text-indent: -1.5em; text-align: left; }
 `
 
-type Chunk = { kind: 'p' | 'h' | 'raw'; html: string; indent?: number }
+type Chunk = { kind: 'p' | 'h' | 'raw'; html: string; indent?: number; /** a picture */ fig?: boolean }
 
 const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>"“”]*[^\s<>"“”.,;:)\]]|[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}/gi
 function autolink(escaped: string) {
@@ -187,7 +187,10 @@ export function buildWordEpub(book0: WordBook, input: WordBuildInput): WordBuild
     const html = inlinesHtml(para.inlines, page, lang)
     if (!html.trim()) return
     const box = ensure()
-    const last = box.chunks[box.chunks.length - 1]
+    // a picture anchored between the two halves of a sentence waits until the paragraph is finished
+    let at = box.chunks.length - 1
+    while (para.runOn && box.chunks[at]?.fig) at--
+    const last = box.chunks[at]
     if (para.runOn && last?.kind === 'p') last.html = joinHtml(last.html, html)
     else box.chunks.push({ kind: 'p', html, indent: para.indentTwips })
   }
@@ -251,7 +254,7 @@ export function buildWordEpub(book0: WordBook, input: WordBuildInput): WordBuild
       pictures.push({ path, alt: choice.alt, caption: '', decorative: choice.decorative, longDesc: choice.longDesc, source: choice.source, approved: choice.approved })
       const { img, extra } = pdfImgHtml(path, choice, '', meta.language || book.language)
       const f = figureWrap('')
-      ensure().chunks.push({ kind: 'raw', html: `${f.open}\n${img}${extra}\n${f.close}` })
+      ensure().chunks.push({ kind: 'raw', fig: true, html: `${f.open}\n${img}${extra}\n${f.close}` })
       continue
     }
     spoken.push(block.text)
