@@ -273,11 +273,11 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     if (ls.some((l) => l.page !== ls[0].page || l.col !== ls[0].col)) return undefined
     return paragraphAlign(ls, col.L, col.R, ls[0].size)
   }
-  /** a title or half-title page rebuilt as text: the biggest type is the heading, the next size down a line under it */
-  const titleText = (lines: PLine[], mk: string, width: number): string[] => {
+  /** a title or half-title page rebuilt as text: lines and images in reading order by y, relative sizes and gaps from print */
+  const titleText = (lines: PLine[], mk: string, width: number, art: { y0: number; y1: number; width: number; html: (wPct: number, mtEm: number) => string }[] = []): string[] => {
     const sameRow = (a: PLine, b: PLine) => Math.min(a.y + a.size, b.y + b.size) - Math.max(a.y, b.y) > Math.min(a.size, b.size) * 0.5
     const ls = lines.filter((l) => l.text.trim()).sort((a, b) => (sameRow(a, b) ? a.x0 - b.x0 : a.y - b.y))
-    if (!ls.length) return []
+    if (!ls.length && !art.length) return []
     // group lines that share a row (e.g. small "WITH" beside large "MATERIA MEDICA") or consecutive lines of the same size
     const groups: { size: number; ls: PLine[] }[] = []
     for (const l of ls) {
@@ -291,9 +291,10 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     const sizes = [...new Set(groups.map((g) => g.size))].sort((a, b) => b - a)
     // measure alignment against the page's actual text column [L, R] (print PDFs often have an asymmetric gutter or bleed offset,
     // so comparing against width / 2 falsely marks centred title pages as left-aligned)
-    const L = Math.min(...ls.map((l) => l.x0))
-    const R = Math.max(...ls.map((l) => l.x1))
+    const L = ls.length ? Math.min(...ls.map((l) => l.x0)) : 0
+    const R = ls.length ? Math.max(...ls.map((l) => l.x1)) : width * 0.7
     const span = Math.max(1, R - L)
+    const colW = Math.max(width * 0.5, span)
     const cm = (L + R) / 2
     const rowBoxes = groups.flatMap((g) => {
       const rows: { x0: number; x1: number }[] = []
@@ -310,8 +311,25 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       new Set(rowBoxes.map((r) => Math.round(r.x0 / 6))).size >= 2
     const refMid = centredPage ? cm : width / 2
     const tol = centredPage ? Math.max(8, span * 0.08) : width * 0.04
+    const maxSize = Math.max(1, ...groups.map((g) => g.size))
+    const baseEm = Math.max(10, book.bodySize)
+    const sizeScale = Math.min(100 / baseEm, 320 / maxSize)
+    type Item =
+      | { kind: 'text'; y0: number; y1: number; g: { size: number; ls: PLine[] } }
+      | { kind: 'img'; y0: number; y1: number; width: number; html: (wPct: number, mtEm: number) => string }
+    const items: Item[] = [
+      ...groups.map((g) => ({ kind: 'text' as const, y0: Math.min(...g.ls.map((l) => l.y)), y1: Math.max(...g.ls.map((l) => l.y + l.size)), g })),
+      ...art.map((a) => ({ kind: 'img' as const, y0: a.y0, y1: a.y1, width: a.width, html: a.html })),
+    ].sort((a, b) => a.y0 - b.y0)
     // the page marker sits in front of the first element, never inside the heading
-    return groups.map((g, i) => {
+    return items.map((item, i) => {
+      const gapPt = i === 0 ? baseEm : Math.max(0, item.y0 - items[i - 1].y1)
+      const mtEm = i === 0 ? 1 : Math.min(3, Math.max(0.1, Math.round((gapPt / baseEm) * 10) / 10))
+      if (item.kind === 'img') {
+        const wPct = Math.max(10, Math.min(100, Math.round((item.width / colW) * 100)))
+        return (i === 0 ? mk : '') + item.html(wPct, mtEm)
+      }
+      const g = item.g
       const html = joinLines(g.ls)
       const rank = sizes.indexOf(g.size)
       // set on the middle of the page unless the print sets the lines off it
@@ -319,7 +337,9 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       const x1 = Math.max(...g.ls.map((l) => l.x1))
       const off = Math.abs((x0 + x1) / 2 - refMid) > tol
       const al = off && g.ls.every((l) => Math.abs(l.x0 - x0) < 3) ? ' al-left' : off && g.ls.every((l) => Math.abs(l.x1 - x1) < 3) ? ' al-right' : ''
-      return (i === 0 ? mk : '') + (rank === 0 ? `<h1 class="title_1${al}">${html}</h1>` : `<p class="${rank === 1 ? 'title-3' : 'title-2'}${al}">${html}</p>`)
+      const fontPct = Math.max(90, Math.min(320, Math.round(g.size * sizeScale)))
+      const st = ` style="font-size:${fontPct}%;margin-top:${mtEm}em;margin-bottom:0;"`
+      return (i === 0 ? mk : '') + (rank === 0 ? `<h1 class="title_1${al}"${st}>${html}</h1>` : `<p class="${rank === 1 ? 'title-3' : 'title-2'}${al}"${st}>${html}</p>`)
     })
   }
   /** a front page of running text: one <p> per printed paragraph, aligned as the lines sit */
@@ -1084,8 +1104,8 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
           Math.abs(m.y - l.y) < Math.max(m.size, l.size) * 1.5 &&
           Math.abs(m.x0 - l.x0) < Math.max(m.size, l.size) * 2 &&
           m.text.toLowerCase().replace(/[\s\u00ad\u2010-\u2011-]+/g, '') === l.text.toLowerCase().replace(/[\s\u00ad\u2010-\u2011-]+/g, '')))
-        // the artwork of a designed title page (vector panels, an ornament) is still a picture of the book (IMG-011): it follows the text
-        const art: string[] = []
+        // the artwork of a designed title page (vector panels, an ornament, publisher logo) sits in reading order by y, sized relative to the text column
+        const art: { y0: number; y1: number; width: number; html: (wPct: number, mtEm: number) => string }[] = []
         for (const [k, im] of p.images.filter((x) => x.jpeg).entries()) {
           const path = `images/${stem}-${k + 1}.jpg`
           images.push({ path, data: im.jpeg! })
@@ -1093,11 +1113,18 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
             name: path, typed: input.alt?.[path], pictures: input.pictures, ai: input.ai?.[path], jpeg: im.jpeg, width: im.x1 - im.x0, height: im.y1 - im.y0, page: p,
           })
           pictures.push({ path, alt: choice.alt, caption: '', decorative: choice.decorative, longDesc: choice.longDesc, source: choice.source, approved: choice.approved })
-          const { img, extra } = pdfImgHtml(path, choice, 'cv', meta.language)
+          const { img, extra } = pdfImgHtml(path, choice, '', meta.language)
           const f = figureWrap('img_cont')
-          art.push(`${f.open}\n<p class="image_Container">${img}</p>${extra}\n${f.close}`)
+          art.push({
+            y0: im.y0, y1: im.y1, width: Math.max(1, im.x1 - im.x0),
+            html: (wPct, mtEm) => {
+              const sizedImg = img.replace('<img ', `<img style="width:${wPct}%;height:auto;" `)
+              const styledOpen = f.open.replace('<figure ', `<figure style="margin-top:${mtEm}em;margin-bottom:0;" `)
+              return `${styledOpen}\n<p class="image_Container">${sizedImg}</p>${extra}\n${f.close}`
+            },
+          })
         }
-        front.push({ type, stem, title: [], headRole: 'title', blocks: [...titleText(once(p.lines), mk, p.width), ...art].map((html) => ({ kind: 'raw' as const, html })), raw: [], nav: type === 'halftitle' ? L.halftitle : L.title })
+        front.push({ type, stem, title: [], headRole: 'title', blocks: titleText(once(p.lines), mk, p.width, art).map((html) => ({ kind: 'raw' as const, html })), raw: [], nav: type === 'halftitle' ? L.halftitle : L.title })
         continue
       }
       const page = await book.doc.getPage(idx + 1)
