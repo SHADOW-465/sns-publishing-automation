@@ -856,13 +856,16 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
           // same left edge as the line above: text wrapped around a drop cap or picture, not an indent
         } else if (para.kind === 'body') {
           // a hanging-indent run anywhere (references in a chapter): a flush line, then turnovers set in under it
-          // a turnover is followed by another set-in line, or it closes its entry and the next entry starts in a capital;
-          // a normal indented first line is followed by a flush line that goes on with its sentence
-          const ends = (x: PLine) => /[.!?…)\]]["”’»]*$/u.test(x.text.trim())
+          // a normal indented first line is followed, on the same page, by a flush line that goes on with its sentence;
+          // a turnover by another set-in line, or it closes its entry and the next entry starts flush in a capital
+          const url = (x: PLine) => /(?:https?:|www\.|\.(?:com|org|net|edu|gob|gov)\b)\S*$|\S\/$/.test(x.text.trim())
+          const ends = (x: PLine) => /[.!?…)\]]["”’»]*$/u.test(x.text.trim()) || url(x)
+          const below = ordered.slice(i + 1).find((x) => x.col === l.col && roleOf(x) === r && x.y - l.y > 0 && x.y - l.y <= lead * 1.45)
+          const backFlush = !!below && !!prev && Math.abs(below.x0 - prev.x0) < 2 && Math.abs(below.x0 - l.x0) >= 2
           const turnover = para.first === 'flush' && !!prev && sameFlow && prev.x1 - prev.col >= (colRight - prev.col) * 0.85 && !/[.!?…:]["”’»)\]]*$/u.test(prev.text.trim()) &&
-            (nk !== 'flush' || (ends(l) && !!next && /^[\p{Lu}(“‘"]/u.test(next.text.trim())))
-          // a new entry starts only after one has closed, never in the middle of a word
-          if (para.hang && k === 'flush') start = !!prev && ends(prev) && !/^\p{Ll}/u.test(l.text.trim())
+            (!backFlush || (ends(l) && /^[\p{Lu}(“‘"]/u.test(below!.text.trim())))
+          // a new entry never starts in the middle of a word
+          if (para.hang && k === 'flush') start = !!prev && (url(prev) || !/\p{L}[-‐\u00AD]$/u.test(prev.text.trim())) && !/^\p{Ll}/u.test(l.text.trim())
           else if ((k === 'step' || k === 'step2') && (para.hang || turnover)) para.hang = true
           else if (k === 'step' || k === 'step2') {
             start = true

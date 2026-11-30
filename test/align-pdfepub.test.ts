@@ -45,7 +45,7 @@ async function book(): Promise<Uint8Array> {
     if (ch === 2) boldLine(p, serif, bold, () => y, (v) => (y = v))
     if (ch === 3) {
       y -= 6
-      for (const e of ['Adams, J. A History of the River Valley and of its Market Towns in the Middle Ages and After. London: Penguin, 1990.', 'Brown, K. The Market Towns of the Coast and their Trade with the Low Countries in the Early Modern Period. York: Northern Press, 2001.', 'Clark, L. Bridges and Roads of the Northern Counties from Roman Times to the Coming of the Railway. Leeds: Calder, 2005.'])
+      for (const e of ['Adams, J. A History of the River Valley and of its Market Towns in the Middle Ages and After. London: Penguin, 1990.', 'Brown, K. The Market Towns of the Coast and their Trade with the Low Countries in the Early Modern Period. York: Northern Press, 2001.', 'Baker, M. The Old Roads of the Northern Counties and the Market Towns along them, online at https://roads.example.org/north/market-towns/', 'Clark, L. Bridges and Roads of the Northern Counties from Roman Times to the Coming of the Railway. Leeds: Calder, 2005.'])
         wrap(e.split(' '), serif, 11, 0, 18).forEach((t, i) => (p.drawText(t, { x: X + (i ? 18 : 0), y, size: 11, font: serif }), (y -= 13)))
     }
     if (ch === 4) normalIndent(p, serif, () => y, (v) => (y = v))
@@ -86,6 +86,9 @@ test('a line that is mostly bold stays in its paragraph; a hanging-indent list i
   const all = [...r.files].filter(([p]) => p.endsWith('.xhtml')).map(([, d]) => text(d)).join('\n')
   const ps = [...all.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/g)].map((m) => m[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim())
   assert.ok(ps.some((t) => /When the line came the council wrote at once to The Great Northern Railway Company to ask for a station of its own beside the market square\./.test(t)), ps.filter((t) => /council|Railway|station/.test(t)).join(' | '))
+  // an entry that ends in a web address closes like one that ends in a full stop
+  assert.equal(ps.filter((t) => t.startsWith('Baker, ')).length, 1)
+  assert.match(ps.find((t) => t.startsWith('Baker, '))!, /market-towns\/$/)
   for (const who of ['Adams', 'Brown', 'Clark']) {
     const entry = ps.filter((t) => t.startsWith(`${who}, `))
     assert.equal(entry.length, 1, `${who}: ${ps.filter((t) => /Adams|Brown|Clark|London|York|Leeds|Press|Penguin|Calder/.test(t)).join(' | ')}`)
