@@ -125,10 +125,13 @@ describe('Phase 5 export gate fixes', () => {
         usedClasses: new Map(), bodyDecls: {}, review: [],
       })
       const report = checkEpubBytes(built.epub)
-      const findings = report.groups.flatMap((g) => g.findings).filter((f) => /has no description/.test(f.msg))
+      const allFindings = report.groups.flatMap((g) => g.findings)
+      assert.deepEqual(allFindings.filter((f) => f.level === 'error'), [])
+      const findings = allFindings.filter((f) => /has no description/.test(f.msg))
       assert.equal(findings.length, 1)
       assert.equal(findings[0].level, 'warn')
       assert.match(findings[0].msg, /Picture images\/pg-1\.png has no description\. Describe it, or mark it as decorative\./)
+      assert.ok(allFindings.some((f) => f.level === 'warn' && /accessModeSufficient/.test(f.msg)))
     } finally {
       setSettings({})
     }

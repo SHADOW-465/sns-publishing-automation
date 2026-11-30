@@ -197,6 +197,7 @@ export function checkEpub(files: Files, src: CheckSource = {}): CheckReport {
   const sourceWords: string[] = []
   const paraCount = new Map<string, number>()
   let headingDocs = 0
+  let undescribedPics = 0
   for (const it of xhtml) {
     const d = docs.get(it.href)
     if (!d) continue
@@ -237,7 +238,10 @@ export function checkEpub(files: Files, src: CheckSource = {}): CheckReport {
       const ref = img.getAttribute('src') ?? ''
       const decorative = img.getAttribute('role') === 'presentation' || img.getAttribute('aria-hidden') === 'true'
       if (alt === null) a11y.push({ level: 'error', msg: `Picture ${ref} has no alt attribute.`, where: it.href })
-      else if (!alt.trim() && !decorative) a11y.push({ level: settings().altRequired, msg: `Picture ${ref} has no description. Describe it, or mark it as decorative.`, where: it.href })
+      else if (!alt.trim() && !decorative) {
+        undescribedPics++
+        a11y.push({ level: settings().altRequired, msg: `Picture ${ref} has no description. Describe it, or mark it as decorative.`, where: it.href })
+      }
       else if (isPlaceholderAlt(alt)) a11y.push({ level: altLevel(alt), msg: `Picture description "${alt.trim().slice(0, 80)}" is not a real description.`, where: it.href })
       else if (draftPending(ref)) a11y.push({ level: 'warn', msg: `Picture description for ${ref} is an AI draft and needs approval.`, where: it.href })
     }
@@ -381,8 +385,11 @@ export function checkEpub(files: Files, src: CheckSource = {}): CheckReport {
   const missingMeta = A11Y_META.filter((p) => !prop(p).some(Boolean))
   // no accessibility metadata at all: a standard EPUB, made that way on purpose (roles, page list and metadata left out)
   const standard = missingMeta.length === A11Y_META.length && !prop('dcterms:conformsTo').some(Boolean)
+  // A11M-001: when pictures lack descriptions, schema:accessModeSufficient is intentionally omitted rather than falsely claiming text alone is enough
+  const missingRequired = undescribedPics ? missingMeta.filter((p) => p !== 'schema:accessModeSufficient') : missingMeta
   if (standard) a11y.push({ level: 'pass', msg: 'Standard EPUB: accessibility metadata, ARIA roles and printed-page markers are left out on purpose. Pictures still need descriptions.', where: opfPath })
-  else if (missingMeta.length) a11y.push({ level: 'error', msg: `Accessibility metadata missing: ${missingMeta.join(', ')} (required by EPUB Accessibility 1.1).`, where: opfPath })
+  else if (missingRequired.length) a11y.push({ level: 'error', msg: `Accessibility metadata missing: ${missingRequired.join(', ')} (required by EPUB Accessibility 1.1).`, where: opfPath })
+  else if (missingMeta.includes('schema:accessModeSufficient')) a11y.push({ level: 'warn', msg: 'schema:accessModeSufficient is omitted until all pictures are described or marked decorative.', where: opfPath })
   if (!standard && !prop('dcterms:conformsTo').some(Boolean) && !Array.from(opf.getElementsByTagName('link')).some((l) => /conformsTo/.test(l.getAttribute('rel') ?? '')))
     a11y.push({ level: 'warn', msg: 'No accessibility conformance statement (dcterms:conformsTo).', where: opfPath })
   if ((src.pendingAi?.length ?? 0) > 0 && (prop('a11y:certifiedBy').some(Boolean) || prop('dcterms:conformsTo').some(Boolean)))
