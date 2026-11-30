@@ -37,7 +37,9 @@ export function conformance(files: Files, s: HouseSettings): string[] {
   // the guide points at the contents
   if (!/<reference type="toc"/.test(opf)) out.push('The guide has no contents reference')
   // NAV-02: page numbers on the printed contents page
-  if (s.tocPageNumbers === 'strip' && /class="toc_pg"/.test(read(files, 'toc.xhtml'))) out.push('NAV-02: the contents page shows page numbers although the rule strips them')
+  const tocHasPages = /class="toc_pg"/.test(read(files, 'toc.xhtml'))
+  if (s.tocPageNumbers === 'strip' && tocHasPages) out.push('NAV-02: the contents page shows page numbers although the rule strips them')
+  if (tocHasPages && !/epub:type="page-list"/.test(read(files, 'nav.xhtml'))) out.push('NAV-02: the contents page shows page numbers without a page-list in nav.xhtml')
   // the figure template: every picture wrapper carries its class
   const fig = s.markup?.figure
   if (fig?.class) {

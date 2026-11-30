@@ -1616,9 +1616,10 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         cls = 'toc_c'
         const numHtml = e.numLine ? `${segHtml(segsOf(e.numLine))}<br/>` : ''
         const titHtml = entryTitleHtml(e)
+        const showPages = settings().tocPageNumbers !== 'strip'
         const pgLine = e.lines[e.lines.length - 1]
         const pgRun = pgLine?.runs[pgLine.runs.length - 1]
-        const pgInner = e.rawPage
+        const pgInner = showPages && e.rawPage
           ? pgRun?.bold ? `<strong>${esc(e.rawPage)}</strong>` : pgRun?.italic ? `<em>${esc(e.rawPage)}</em>` : esc(e.rawPage)
           : ''
         const pgHtml = pgInner ? `&#160;&#160;<span class="toc_pg">${pgInner}</span>` : ''

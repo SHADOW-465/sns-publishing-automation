@@ -291,7 +291,7 @@ export const RULES: Rule[] = [
   {
     id: 'NAV-02', group: 'Contents pages', title: 'Page numbers on the contents page', kind: 'free', type: 'choice', key: 'tocPageNumbers',
     help: 'Show the printed page number of each entry, right-aligned as in print (the number is not part of the link), or leave the numbers out.',
-    choices: [['strip', 'Without page numbers'], ['show', 'With the printed page numbers, right-aligned']],
+    choices: [['auto', 'As in print for PDF books, stripped otherwise'], ['strip', 'Without page numbers'], ['show', 'With the printed page numbers, right-aligned']],
     example: (v) => (v === 'show' ? '<p class="toc_1a"><a href="chapter02.xhtml">Natur</a><span class="toc_pg">11</span></p>' : '<p class="toc_1a"><a href="chapter02.xhtml">Natur</a></p>'),
     keywords: ['toc page numbers', 'page numbers in toc', 'números de página en el índice', 'inhalt seitenzahlen', 'toc mistake'],
     choiceWords: { show: ['show', 'right-aligned', 'with page numbers'], strip: ['without', 'remove numbers', 'sin números'] },

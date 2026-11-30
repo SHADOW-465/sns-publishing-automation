@@ -133,8 +133,8 @@ const SCHEMA = {
   chapterTag: { def: 'source', choices: ['h2', 'source'] },
   /** class of a chapter title set without a label ("Natur"): the client's chapter-b, or the InDesign style's own name */
   chapterHeadingClass: { def: 'style', choices: ['chapter-b', 'style'] },
-  /** printed page numbers on the contents page: shown right-aligned as in print, or left out */
-  tocPageNumbers: { def: 'strip', choices: ['strip', 'show'] },
+  /** printed page numbers on the contents page: auto = shown for print-PDF-derived books and stripped for other routes; or force strip / show */
+  tocPageNumbers: { def: 'auto', choices: ['auto', 'strip', 'show'] },
   /** a chapter's subtitle ("Natur: Ackerland, Grünfläche…") in the navigation menu when the printed contents lists it under the chapter */
   navSubtitle: { def: false, bool: true },
   /** where the accessible name of the navigation lists sits: on the wrapping section (valid for EPUBCheck 5.4) or on <nav> itself (rejected by EPUBCheck 5.4) */
