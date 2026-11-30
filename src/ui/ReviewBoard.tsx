@@ -11,6 +11,7 @@ import { Icon } from './icons.tsx'
 import { FixList } from './FixList.tsx'
 import type { FixAction } from './fix-actions.ts'
 import type { FixItem } from './fix-items.ts'
+import type { Need } from './needs.ts'
 import { jobChoice } from './job-choice.ts'
 import { plainCard } from './plain-cards.ts'
 import { plainLocation } from './plain-words.ts'
@@ -57,7 +58,7 @@ function pdfSpot(i: QcItem, box: PdfBox | undefined, pdf: PdfQcProps): { page: n
   return { page, box: matched, banner: pageWide ? plainCard(i.msg, i.rule).title : undefined, tone: i.level === 'error' ? 'red' : 'amber' }
 }
 
-export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, left, pdf, sections, clientWritesAlt, ignoredIds, onFixAction, printPdf, printPages, onAddPrintPdf, extraTech, headerAction }: {
+export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, left, pdf, sections, clientWritesAlt, ignoredIds, onFixAction, printPdf, printPages, onAddPrintPdf, extraTech, headerAction, jumpToId, onOpenDecide }: {
   files?: Files
   base?: string
   report?: CheckReport
@@ -82,6 +83,10 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
   extraTech?: string[]
   /** Optional action slot on FixList's traffic-light bar. */
   headerAction?: ReactNode
+  /** Programmatic jump from NeedsDialog "Go to it": expands group, selects card, jumps live preview. */
+  jumpToId?: { id: string; seq: number }
+  /** Opens the Must-Decide popup from the traffic-light bar. */
+  onOpenDecide?: (needs: Need[]) => void
 }) {
   const headings = useMemo(
     () => (pdf ? buildPdfQc({ review: pdf.review, left: pdf.left ?? left }) : buildQc({ files: files!, base, report: report!, review, ec, a11y, left })),
@@ -168,6 +173,8 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
         onFixAction={onFixAction}
         extraTech={extraTech}
         headerAction={headerAction}
+        jumpToId={jumpToId}
+        onOpenDecide={onOpenDecide}
       />
       {doneBlock}
     </>

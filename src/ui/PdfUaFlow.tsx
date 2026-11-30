@@ -11,9 +11,12 @@ import { CANCEL_MESSAGE, useJob, type JobPatch } from './use-job.ts'
 import { useUndo } from './use-undo.ts'
 import { useHouseSettings } from './use-settings.ts'
 import { PublisherRules, SpecStep } from './SpecStep.tsx'
-import { targetId, type Need } from './needs.ts'
+import { targetId, fixItemsToNeeds, type Need } from './needs.ts'
+import { highlightNeeds } from './NeedsDialog.ts'
 import { useReviewNotes, ReviewSummary } from './ReviewNotes.tsx'
 import { ReviewBoard } from './ReviewBoard.tsx'
+import { buildPdfQc } from '../engine/review/qc.ts'
+import { buildFixItems } from './fix-items.ts'
 import { headingRoleFor, matchStyleKey, samePicture, validateEisbnInput, type FixAction } from './fix-actions.ts'
 import { leftNote, reviewNotes, withLeft, type DecisionNote } from '../engine/review/decisions.ts'
 import type { GateOverride } from '../engine/check/exportgate.ts'
@@ -92,6 +95,8 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
   const [spec, setSpec] = useState<Record<string, { alt: string; longDesc?: string; decorative?: boolean }>>({})
   const [ai, setAi] = useState<Record<string, { alt: string; longDesc?: string; approved?: boolean; decorative?: boolean }>>({})
   const [ignoredIds, setIgnoredIds] = useState<Set<string>>(() => new Set())
+  const [jumpToId, setJumpToId] = useState<{ id: string; seq: number }>()
+  const [decideReq, setDecideReq] = useState(0)
   const [crop, setCrop] = useState(true)
   const [result, setResult] = useState<Built>()
   const [notice, setNotice] = useState<string>()
@@ -683,6 +688,25 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
   const showInlineProgress = step === 1 && !result && jobCtrl.job.active
   const jobStep = jobCtrl.job.step && jobCtrl.job.totalSteps ? { current: jobCtrl.job.step, total: jobCtrl.job.totalSteps } : undefined
   const jobProgress = jobCtrl.job.done !== undefined && jobCtrl.job.total !== undefined ? { done: jobCtrl.job.done, total: jobCtrl.job.total } : undefined
+  const clientWritesAlt = jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt
+  const step2Items = step === 1 && result
+    ? buildFixItems({
+        sections: buildPdfQc({ review: result.review, left: leftNow() }),
+        clientWritesAlt,
+        ignoredIds,
+      }).items
+    : []
+  const step2Needs = fixItemsToNeeds(step2Items)
+  const onStep2GoTo = (need: Need) => {
+    const id = need.fixItemId ?? need.id
+    setJumpToId((prev) => ({ id, seq: (prev?.seq ?? 0) + 1 }))
+  }
+  const onStep2QuickAction = (need: Need) => {
+    const item = step2Items.find((i) => i.id === (need.fixItemId ?? need.id))
+    if (!item || !need.quickAction) return
+    if (need.quickAction.kind === 'decorative') onFixAction({ type: 'mark-decorative', item })
+    else onFixAction({ type: 'ignore', item })
+  }
 
   return (
     <div className="flow">
@@ -696,7 +720,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
             Makes your print PDF easy for screen readers to read aloud in order, with chapter bookmarks, picture words, and hidden decorations.
           </p>
           {result ? (
-            <ReviewBoard pdf={{ stats: result.stats, review: result.review, left: leftNow(), pdfData: result.pdf, totalPages: a?.book.pages.length, pageLabels: a?.book.numbers, figures: a?.figures.map((f) => ({ key: f.key, page: f.page, box: f.box })) }} ignoredIds={ignoredIds} onFixAction={onFixAction} />
+            <ReviewBoard pdf={{ stats: result.stats, review: result.review, left: leftNow(), pdfData: result.pdf, totalPages: a?.book.pages.length, pageLabels: a?.book.numbers, figures: a?.figures.map((f) => ({ key: f.key, page: f.page, box: f.box })) }} ignoredIds={ignoredIds} onFixAction={onFixAction} jumpToId={jumpToId} onOpenDecide={() => setDecideReq((n) => n + 1)} />
           ) : busy ? (
             <ProgressCard title={jobCtrl.job.title} detail={jobCtrl.job.detail} step={jobCtrl.job.step} totalSteps={jobCtrl.job.totalSteps} done={jobCtrl.job.done} total={jobCtrl.job.total} onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined} />
           ) : (
@@ -852,7 +876,16 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
 
       {step === 1 && result && (
         <div className="stepnav-download">
-          <StepNav onNext={() => (result ? setStep(2) : onBuild(undefined, 2))} next="Next: Download" nextDisabled={!!busy} />
+          <StepNav
+            onNext={() => (stale || !result ? onBuild(undefined, 2) : setStep(2))}
+            next="Next: Download"
+            nextDisabled={!!busy}
+            openRequest={decideReq}
+            onGoTo={onStep2GoTo}
+            onQuickAction={onStep2QuickAction}
+            onMyself={() => { if (step2Needs[0]) onStep2GoTo(step2Needs[0]); setTimeout(() => highlightNeeds(step2Needs), 0) }}
+            {...rn.choices('Check and fix', step2Needs, async () => { await fixAll(); return { notes: [], over: true } }, (fixed) => (fixed ? setStep(2) : stale || !result ? onBuild(undefined, 2) : setStep(2)))}
+          />
         </div>
       )}
 

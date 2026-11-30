@@ -3,6 +3,12 @@
 // is unsure and offers three ways on: Fix with AI, I'll fix it myself, Continue anyway.
 
 import { isbn13Valid } from '../engine/epub/package.ts'
+import type { FixItem } from './fix-items.ts'
+
+export interface NeedQuickAction {
+  label: string
+  kind: 'keep' | 'decorative' | 'accept'
+}
 
 export interface Need {
   id: string
@@ -16,6 +22,10 @@ export interface Need {
   target?: string
   /** page, part or chapter, picture file: goes into the review notes */
   where?: string
+  /** Step 2 FixItem id for live card selection and preview jump */
+  fixItemId?: string
+  /** Safe 1-click action rendered beside "Go to it" inside NeedsDialog */
+  quickAction?: NeedQuickAction
 }
 
 /** A missing input file (nothing was added to read) is not a decision: there is nothing for the tool to guess. Its id starts with "file:". */
@@ -39,6 +49,9 @@ export function nextPlan(o: { busy?: boolean; needs?: Need[] }) {
 
 /** DOM id for a "Check these first" item (ids like "picture:OEBPS/image/1.jpg" are not valid fragment ids). */
 export const targetId = (itemId: string) => 'check-' + itemId.replace(/[^A-Za-z0-9_-]/g, '_')
+
+/** DOM id for a Step 2 FixList card. */
+export const fixCardId = (id: string) => 'fix-' + id.replace(/[^A-Za-z0-9_-]/g, '_')
 
 const plural = (n: number, word: string) => (n === 1 || /(name|title)$/.test(word) ? word : /s$/.test(word) ? word : word.replace(/y$/, 'ie') + 's')
 
@@ -80,4 +93,37 @@ export function detailNeeds(m: { title: string; authors: string; publisher: stri
     ...(!m.publisher.trim() ? [need('publisher', 'The publisher is missing', 'publisher name')] : []),
     ...(!isbn13Valid(m.eisbn) ? [need('eisbn', m.eisbn.trim() ? 'The e-book ISBN is not a valid 13-digit number' : 'The e-book ISBN is missing (the file is named NO-ISBN_…)', 'e-book ISBN')] : []),
   ]
+}
+
+const fixGroup = (item: FixItem): string => {
+  switch (item.fixKind) {
+    case 'picture-words': return 'picture'
+    case 'heading': return 'heading'
+    case 'section-type': return 'section'
+    case 'book-detail': return 'book detail'
+    case 'join-word': return 'split word'
+    case 'strip-soft-hyphen': return 'hidden hyphen'
+    case 'accept-guess': return 'item'
+    default: return 'problem'
+  }
+}
+
+/** Step 2: converts open Red items and accept-guess items into NeedsDialog entries with safe quick actions. */
+export function fixItemsToNeeds(items: FixItem[]): Need[] {
+  return items
+    .filter((item) => item.severity === 'red' || item.fixKind === 'accept-guess')
+    .map((item): Need => ({
+      id: item.id,
+      fixItemId: item.id,
+      target: fixCardId(item.id),
+      label: item.title,
+      group: fixGroup(item),
+      where: item.where || undefined,
+      kind: item.fixKind === 'accept-guess' ? 'acceptable' : 'choice',
+      ...(item.fixKind === 'picture-words'
+        ? { quickAction: { label: 'Decoration (skip)', kind: 'decorative' as const } }
+        : item.fixKind === 'accept-guess'
+          ? { quickAction: { label: 'Keep as is', kind: 'keep' as const } }
+          : {}),
+    }))
 }

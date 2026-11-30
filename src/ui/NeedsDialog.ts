@@ -45,13 +45,17 @@ export interface NeedsDialogProps {
   onContinueAnyway?: () => void
   /** "I'll fix it myself": stay on the step. Without it, the unsure items are highlighted. */
   onMyself?: () => void
+  /** Called when the user clicks "Go to it" on an item (e.g., to expand its group & jump the live preview). */
+  onGoTo?: (need: Need) => void
+  /** Called when the user clicks a 1-click quick action on an item inside the dialog. */
+  onQuickAction?: (need: Need) => void
   intro?: ReactNode
   /** replaces the default heading (the export gate says “3 problems”, not “3 things are unsure”) */
   headline?: string
 }
 
 /** Modal with focus moved inside, Esc to close, Tab kept inside, labelled by its heading. */
-export function NeedsDialog({ needs, onClose, onAcceptAll, onFix, onContinueAnyway, onMyself, intro, headline }: NeedsDialogProps) {
+export function NeedsDialog({ needs, onClose, onAcceptAll, onFix, onContinueAnyway, onMyself, onGoTo, onQuickAction, intro, headline }: NeedsDialogProps) {
   const box = useRef<HTMLDivElement>(null)
   const ok = acceptableNeeds(needs)
   const choose = choiceNeeds(needs)
@@ -78,10 +82,21 @@ export function NeedsDialog({ needs, onClose, onAcceptAll, onFix, onContinueAnyw
     const c = plainCard(label)
     return c.body && c.body !== c.title ? `${c.title} ${c.body}` : c.title
   }
-  const go = (n: Need) => (onClose(), setTimeout(() => goToNeed(n.target), 0))
+  const go = (n: Need) => {
+    onClose()
+    onGoTo?.(n)
+    setTimeout(() => goToNeed(n.target), 0)
+  }
   const choice = (label: string, why: string, onClick: () => void, o: { primary?: boolean; first?: boolean } = {}) =>
     h('div', { className: 'needs-choice' }, h('button', { type: 'button', className: o.primary ? 'primary' : undefined, 'data-first': o.first || undefined, onClick, 'aria-describedby': `choice-${label.replace(/\W+/g, '')}` }, label), h('small', { id: `choice-${label.replace(/\W+/g, '')}`, className: 'muted' }, why))
-  const item = (n: Need) => h('li', { key: n.id }, h('span', null, say(n.label)), h('button', { type: 'button', className: 'ghost small', onClick: () => go(n), 'aria-label': `Go to it: ${say(n.label)}` }, 'Go to it'))
+  const item = (n: Need) => h('li', { key: n.id },
+    h('span', null, say(n.label)),
+    h('span', { className: 'needs-item-actions' },
+      onQuickAction && n.quickAction && h('button', { type: 'button', className: 'small', onClick: () => onQuickAction(n) }, n.quickAction.label),
+      h('button', { type: 'button', className: 'ghost small', onClick: () => go(n), 'aria-label': `Go to it: ${say(n.label)}` }, 'Go to it'),
+    ),
+  )
+  const listOk = ok.some((n) => n.quickAction)
   return h('div', { className: 'needs-backdrop', onMouseDown: (e: { target: unknown; currentTarget: unknown }) => e.target === e.currentTarget && onClose() },
     h('div', { ref: box, className: 'needs-dialog', role: 'dialog', 'aria-modal': true, 'aria-labelledby': 'needs-title', 'aria-describedby': 'needs-desc', onKeyDown: onKey, 'data-testid': 'needs-dialog' },
       h('h2', { id: 'needs-title' }, headline ?? needsHeadline(needs)),
@@ -90,6 +105,8 @@ export function NeedsDialog({ needs, onClose, onAcceptAll, onFix, onContinueAnyw
         h('h3', null, `${ok.length} can be accepted as they are`),
         h('p', { className: 'muted small' }, `${needsSummary(ok)}: the tool's choice is usually right. You can still change any of them later.`),
         onAcceptAll && h('button', { type: 'button', className: 'primary', 'data-first': true, onClick: () => (onAcceptAll(), onClose()) }, `Accept all ${ok.length} as they are`),
+        listOk && h('ul', { className: 'needs-list' }, ok.slice(0, 8).map(item)),
+        listOk && ok.length > 8 && h('p', { className: 'muted small' }, `…and ${ok.length - 8} more in the list on the page.`),
       ),
       choose.length > 0 && h('div', { className: 'needs-group' },
         h('h3', null, choose.length === 1 ? '1 needs your choice' : `${choose.length} need your choice`),

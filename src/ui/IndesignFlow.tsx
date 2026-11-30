@@ -19,6 +19,8 @@ import type { SectionType } from '../engine/epub/locale.ts'
 import type { PrintPage } from '../engine/pdf/pages.ts'
 import { PublisherRules, SpecStep } from './SpecStep.tsx'
 import { ReviewBoard } from './ReviewBoard.tsx'
+import { buildQc } from '../engine/review/qc.ts'
+import { buildFixItems } from './fix-items.ts'
 import { applyHtmlFix, bookMetaPatch, headingRoleFor, matchStyleKey, repackEpub, sectionIndexFor, samePicture, type FixAction } from './fix-actions.ts'
 import { GatedDownload } from './GatedDownload.tsx'
 import { plainCard } from './plain-cards.ts'
@@ -29,7 +31,8 @@ import { CheckFirst } from './CheckFirst.tsx'
 import { exportPictures, missingPictures, pdfRenderer, readPdfPictures } from '../engine/indesign/pdfpictures.ts'
 import { browserRaster } from './raster-browser.ts'
 import { reviewList, blockingItems, acceptable, acceptAllIds } from '../engine/review/confidence.ts'
-import { structureNeeds, detailNeeds, targetId, keepStylePatch, type Need } from './needs.ts'
+import { structureNeeds, detailNeeds, targetId, keepStylePatch, fixItemsToNeeds, type Need } from './needs.ts'
+import { highlightNeeds } from './NeedsDialog.ts'
 import { useReviewNotes, ReviewSummary } from './ReviewNotes.tsx'
 import { aiDetails, frontMatterText } from '../engine/review/ai-fix.ts'
 import { decideDetails, decideStructure, leftNote, missingDetails, reviewNotes, whereOfItem, withLeft, type DecisionNote } from '../engine/review/decisions.ts'
@@ -106,6 +109,8 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
   const [types, setTypes] = useState<Record<number, SectionType>>({})
   const [navs, setNavs] = useState<Record<number, string>>({})
   const [ignoredIds, setIgnoredIds] = useState<Set<string>>(() => new Set())
+  const [jumpToId, setJumpToId] = useState<{ id: string; seq: number }>()
+  const [decideReq, setDecideReq] = useState(0)
   const [spec, setSpec] = useState<Spec>()
   const [decision, setDecision] = useState<Decision>()
   const rn = useReviewNotes()
@@ -808,6 +813,26 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
   const showInlineProgress = step === 1 && !result && jobCtrl.job.active
   const jobStep = jobCtrl.job.step && jobCtrl.job.totalSteps ? { current: jobCtrl.job.step, total: jobCtrl.job.totalSteps } : undefined
   const jobProgress = jobCtrl.job.done !== undefined && jobCtrl.job.total !== undefined ? { done: jobCtrl.job.done, total: jobCtrl.job.total } : undefined
+  const clientWritesAlt = jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt
+  const step2Items = step === 1 && result && report
+    ? buildFixItems({
+        sections: buildQc({ files: result.files, base: 'OEBPS/', report, review: result.review, ec, a11y, left: leftNow(true) }),
+        bookSections: liveSections,
+        clientWritesAlt,
+        ignoredIds,
+      }).items
+    : []
+  const step2Needs = fixItemsToNeeds(step2Items)
+  const onStep2GoTo = (need: Need) => {
+    const id = need.fixItemId ?? need.id
+    setJumpToId((prev) => ({ id, seq: (prev?.seq ?? 0) + 1 }))
+  }
+  const onStep2QuickAction = (need: Need) => {
+    const item = step2Items.find((i) => i.id === (need.fixItemId ?? need.id))
+    if (!item || !need.quickAction) return
+    if (need.quickAction.kind === 'decorative') onFixAction({ type: 'mark-decorative', item })
+    else onFixAction({ type: 'ignore', item })
+  }
 
   return (
     <div className="flow">
@@ -818,7 +843,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
         <section className="card">
           <h2>2. Check and fix</h2>
           {result && report ? (
-            <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow(true)} sections={liveSections} printPdf={pdf?.data} printPages={printPages} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} onFixAction={onFixAction} />
+            <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow(true)} sections={liveSections} printPdf={pdf?.data} printPages={printPages} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} onFixAction={onFixAction} jumpToId={jumpToId} onOpenDecide={() => setDecideReq((n) => n + 1)} />
           ) : busy ? (
             <ProgressCard title={jobCtrl.job.title} detail={jobCtrl.job.detail} step={jobCtrl.job.step} totalSteps={jobCtrl.job.totalSteps} done={jobCtrl.job.done} total={jobCtrl.job.total} onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined} />
           ) : (
@@ -999,7 +1024,16 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
 
       {step === 1 && result && (
         <div className="stepnav-download">
-          <StepNav onNext={() => (stale || !result ? rebuild(2) : setStep(2))} next="Next: Download" nextDisabled={!!busy} />
+          <StepNav
+            onNext={() => (stale || !result ? rebuild(2) : setStep(2))}
+            next="Next: Download"
+            nextDisabled={!!busy}
+            openRequest={decideReq}
+            onGoTo={onStep2GoTo}
+            onQuickAction={onStep2QuickAction}
+            onMyself={() => { if (step2Needs[0]) onStep2GoTo(step2Needs[0]); setTimeout(() => highlightNeeds(step2Needs), 0) }}
+            {...rn.choices('Check and fix', step2Needs, async () => { await fixAll(); return { notes: [], over: true } }, (fixed) => (fixed ? setStep(2) : stale || !result ? rebuild(2) : setStep(2)))}
+          />
         </div>
       )}
 

@@ -40,7 +40,7 @@ export function Steps({ steps, at, onGo }: { steps: Step[]; at: number; onGo: (i
   )
 }
 
-export function StepNav({ onBack, onNext, next = 'Next', nextDisabled, children, needs = [], onAcceptAll, onFix, onContinueAnyway, onMyself, autoOpen, intro }: {
+export function StepNav({ onBack, onNext, next = 'Next', nextDisabled, children, needs = [], onAcceptAll, onFix, onContinueAnyway, onMyself, onGoTo, onQuickAction, openRequest, autoOpen, intro }: {
   onBack?: () => void
   onNext?: () => void
   next?: string
@@ -55,6 +55,12 @@ export function StepNav({ onBack, onNext, next = 'Next', nextDisabled, children,
   onContinueAnyway?: () => void
   /** "I'll fix it myself": defaults to highlighting the unsure items on this step */
   onMyself?: () => void
+  /** Called when the user clicks "Go to it" inside NeedsDialog */
+  onGoTo?: (need: Need) => void
+  /** Called when the user clicks a 1-click quick action inside NeedsDialog */
+  onQuickAction?: (need: Need) => void
+  /** Incrementing counter to open NeedsDialog programmatically (e.g. from the traffic-light bar). */
+  openRequest?: number
   /** open the dialog as soon as the step shows (once per visit: the step mounts its StepNav afresh) */
   autoOpen?: boolean
   intro?: ReactNode
@@ -63,6 +69,9 @@ export function StepNav({ onBack, onNext, next = 'Next', nextDisabled, children,
   useEffect(() => {
     if (!needs.length) setOpen(false)
   }, [needs.length])
+  useEffect(() => {
+    if (openRequest && needs.length > 0) setOpen(true)
+  }, [openRequest])
   const plan = nextPlan({ busy: nextDisabled, needs })
   const noFile = plan.missingInput.length > 0 && plan.choices.length === 0
   return (
@@ -96,6 +105,8 @@ export function StepNav({ onBack, onNext, next = 'Next', nextDisabled, children,
           onAcceptAll={acceptableNeeds(needs).length ? onAcceptAll : undefined}
           onFix={onFix}
           onMyself={onMyself}
+          onGoTo={onGoTo}
+          onQuickAction={onQuickAction}
           onContinueAnyway={onContinueAnyway ?? onNext}
         />
       )}

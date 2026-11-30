@@ -1,13 +1,15 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { QcSection } from '../engine/review/qc.ts'
 import { HEADING_CHOICES, SECTION_CHOICES, bookFieldLabel, validateEisbnInput, type FixAction } from './fix-actions.ts'
 import { buildFixItems, type FixItem } from './fix-items.ts'
+import { fixCardId, fixItemsToNeeds, type Need } from './needs.ts'
+import { goToNeed } from './NeedsDialog.ts'
 
 // Step 2 list: a traffic light, then the problems in plain words. Red first. Nothing here is greyed out.
 
 type Band = 'all' | 'red' | 'amber'
 
-export function FixList({ sections, bookSections, clientWritesAlt, ignoredIds, selectedId, onSelect, onFixAction, renderActions, extraTech, headerAction }: {
+export function FixList({ sections, bookSections, clientWritesAlt, ignoredIds, selectedId, onSelect, onFixAction, renderActions, extraTech, headerAction, jumpToId, onOpenDecide }: {
   sections: QcSection[]
   bookSections?: { file: string; nav?: string; type?: string }[]
   clientWritesAlt?: boolean
@@ -21,10 +23,16 @@ export function FixList({ sections, bookSections, clientWritesAlt, ignoredIds, s
   extraTech?: string[]
   /** Optional action slot on the traffic-light bar. */
   headerAction?: ReactNode
+  /** Programmatic jump from NeedsDialog "Go to it": expands group, selects item, and flashes its card. */
+  jumpToId?: { id: string; seq: number }
+  /** Opens the Must-Decide popup for open red / accept-guess items. */
+  onOpenDecide?: (needs: Need[]) => void
 }) {
   const [band, setBand] = useState<Band>('all')
   const [showTech, setShowTech] = useState(false)
   const [showAlt, setShowAlt] = useState(false)
+  const redGroupRef = useRef<HTMLDetailsElement>(null)
+  const amberGroupRef = useRef<HTMLDetailsElement>(null)
   const built = useMemo(
     () => buildFixItems({ sections, bookSections, clientWritesAlt: !!clientWritesAlt && !showAlt, ignoredIds }),
     [sections, bookSections, clientWritesAlt, showAlt, ignoredIds],
@@ -32,11 +40,31 @@ export function FixList({ sections, bookSections, clientWritesAlt, ignoredIds, s
   const total = built.items.length
   const redItems = useMemo(() => built.items.filter((i) => i.severity === 'red'), [built.items])
   const amberItems = useMemo(() => built.items.filter((i) => i.severity === 'amber'), [built.items])
+  const decideNeeds = useMemo(() => fixItemsToNeeds(built.items), [built.items])
   const shown = band === 'all' ? built.items : band === 'red' ? redItems : amberItems
   const extraNotes = useMemo(() => (extraTech ?? []).map((n) => n.trim()).filter(Boolean), [extraTech])
+  const onSelectRef = useRef(onSelect)
+  onSelectRef.current = onSelect
+  const itemsRef = useRef(built.items)
+  itemsRef.current = built.items
+  useEffect(() => {
+    if (!jumpToId) return
+    const item = itemsRef.current.find((i) => i.id === jumpToId.id)
+    if (!item) return
+    setBand('all')
+    if (item.severity === 'red' && redGroupRef.current) redGroupRef.current.open = true
+    if (item.severity === 'amber' && amberGroupRef.current) amberGroupRef.current.open = true
+    onSelectRef.current(item)
+    const timer = setTimeout(() => {
+      if (item.severity === 'red' && redGroupRef.current) redGroupRef.current.open = true
+      if (item.severity === 'amber' && amberGroupRef.current) amberGroupRef.current.open = true
+      goToNeed(fixCardId(item.id))
+    }, 0)
+    return () => clearTimeout(timer)
+  }, [jumpToId])
   const renderCard = (item: FixItem) => (
     <li key={item.id}>
-      <article className={`fix-card ${item.severity}${selectedId === item.id ? ' on' : ''}`}>
+      <article id={fixCardId(item.id)} className={`fix-card ${item.severity}${selectedId === item.id ? ' on' : ''}`}>
         <button type="button" className="fix-open" aria-pressed={selectedId === item.id} onClick={() => onSelect(item)}>
           <strong>{item.title}</strong>
           {item.where && <span className="fix-where">{item.where}</span>}
@@ -56,12 +84,17 @@ export function FixList({ sections, bookSections, clientWritesAlt, ignoredIds, s
       </article>
     </li>
   )
+  const decideBtn = onOpenDecide && decideNeeds.length > 0 ? (
+    <button type="button" className="small" onClick={() => onOpenDecide(decideNeeds)}>
+      Decide {decideNeeds.length} {decideNeeds.length === 1 ? 'item' : 'items'}…
+    </button>
+  ) : null
   return (
     <div className="fix-list-wrap">
       <div className={`traffic-bar ${built.status}`} role="status">
         <span className="lights" aria-hidden="true"><i /><i /><i /></span>
         <strong>{built.headline}</strong>
-        {headerAction && <span className="traffic-action">{headerAction}</span>}
+        {(decideBtn || headerAction) && <span className="traffic-action">{decideBtn}{headerAction}</span>}
       </div>
       <div className="fix-filters" role="group" aria-label="Which problems to show">
         <button type="button" className={`chip${band === 'all' ? ' on' : ''}`} aria-pressed={band === 'all'} onClick={() => setBand('all')}>All ({total})</button>
@@ -85,13 +118,13 @@ export function FixList({ sections, bookSections, clientWritesAlt, ignoredIds, s
       ) : band === 'all' ? (
         <>
           {redItems.length > 0 && (
-            <details className="fix-group red" open>
+            <details ref={redGroupRef} className="fix-group red" open>
               <summary>Must fix first ({redItems.length})</summary>
               <ul className="fix-list">{redItems.map(renderCard)}</ul>
             </details>
           )}
           {amberItems.length > 0 && (
-            <details key={redItems.length > 0 ? 'amber-closed' : 'amber-open'} className="fix-group amber" open={redItems.length === 0}>
+            <details ref={amberGroupRef} key={redItems.length > 0 ? 'amber-closed' : 'amber-open'} className="fix-group amber" open={redItems.length === 0}>
               <summary>Quick things to check ({amberItems.length})</summary>
               <ul className="fix-list">{amberItems.map(renderCard)}</ul>
             </details>

@@ -28,6 +28,8 @@ import { launchFile, type FileRole, type FlowLaunch } from './smart-drop.ts'
 import { AUTOSAVE_MS, beginBook, bookGeneration, clearSession, collectInputs, filesForRole, isPlain, saveNote, saveSession, stringList, type SavedSession } from './autosave.ts'
 import { settings, setSettings, houseSettings } from '../engine/settings.ts'
 import { ReviewBoard } from './ReviewBoard.tsx'
+import { buildQc } from '../engine/review/qc.ts'
+import { buildFixItems } from './fix-items.ts'
 import { applyHtmlFix, bookMetaPatch, headingRoleFor, matchStyleKey, repackEpub, samePicture, sectionIndexFor, stampSectionTypes, type FixAction } from './fix-actions.ts'
 import { GatedDownload } from './GatedDownload.tsx'
 import { plainCard } from './plain-cards.ts'
@@ -35,7 +37,8 @@ import { openSpec, applyBookDetailsToSpec, applySpec, type Spec } from '../engin
 import { specHash } from '../engine/spec/layers.ts'
 import { collectGate, uiStages, type ExportGate } from '../engine/check/exportgate.ts'
 import { outputViolations, defaultFor } from '../engine/output/standards.ts'
-import { structureNeeds, detailNeeds, targetId, keepStylePatch, type Need } from './needs.ts'
+import { structureNeeds, detailNeeds, targetId, keepStylePatch, fixItemsToNeeds, type Need } from './needs.ts'
+import { highlightNeeds } from './NeedsDialog.ts'
 import { useReviewNotes, ReviewSummary } from './ReviewNotes.tsx'
 import { aiDetails, frontMatterText } from '../engine/review/ai-fix.ts'
 import { decideDetails, decideStructure, leftNote, missingDetails, reviewNotes, whereOfItem, withLeft, type DecisionNote } from '../engine/review/decisions.ts'
@@ -128,6 +131,8 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
   const [navs, setNavs] = useState<Record<number, string>>({})
   const [types, setTypes] = useState<Record<number, SectionType>>({})
   const [ignoredIds, setIgnoredIds] = useState<Set<string>>(() => new Set())
+  const [jumpToId, setJumpToId] = useState<{ id: string; seq: number }>()
+  const [decideReq, setDecideReq] = useState(0)
   const [acked, setAcked] = useState<Set<string>>(new Set())
   /** settings the tool set to fit the kind of e-book chosen (Fix with AI); they apply to this book's builds only */
   const [fixedSettings, setFixedSettings] = useState<Record<string, unknown>>({})
@@ -864,6 +869,26 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
   const showInlineProgress = step === 1 && !result && jobCtrl.job.active
   const jobStep = jobCtrl.job.step && jobCtrl.job.totalSteps ? { current: jobCtrl.job.step, total: jobCtrl.job.totalSteps } : undefined
   const jobProgress = jobCtrl.job.done !== undefined && jobCtrl.job.total !== undefined ? { done: jobCtrl.job.done, total: jobCtrl.job.total } : undefined
+  const clientWritesAlt = jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt
+  const step2Items = step === 1 && result && report
+    ? buildFixItems({
+        sections: buildQc({ files: result.files, base: 'OEBPS/', report, review: result.review, ec, a11y, left: leftNow() }),
+        bookSections: sectionsNow,
+        clientWritesAlt,
+        ignoredIds,
+      }).items
+    : []
+  const step2Needs = fixItemsToNeeds(step2Items)
+  const onStep2GoTo = (need: Need) => {
+    const id = need.fixItemId ?? need.id
+    setJumpToId((prev) => ({ id, seq: (prev?.seq ?? 0) + 1 }))
+  }
+  const onStep2QuickAction = (need: Need) => {
+    const item = step2Items.find((i) => i.id === (need.fixItemId ?? need.id))
+    if (!item || !need.quickAction) return
+    if (need.quickAction.kind === 'decorative') onFixAction({ type: 'mark-decorative', item })
+    else onFixAction({ type: 'ignore', item })
+  }
 
   return (
     <div className="flow">
@@ -874,7 +899,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
         <section className="card">
           <h2>2. Check and fix</h2>
           {result && report ? (
-            <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={sectionsNow} printPdf={pdf?.data} printPages={layout} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} onFixAction={onFixAction} />
+            <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={sectionsNow} printPdf={pdf?.data} printPages={layout} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} onFixAction={onFixAction} jumpToId={jumpToId} onOpenDecide={() => setDecideReq((n) => n + 1)} />
           ) : busy ? (
             <ProgressCard title={jobCtrl.job.title} detail={jobCtrl.job.detail} step={jobCtrl.job.step} totalSteps={jobCtrl.job.totalSteps} done={jobCtrl.job.done} total={jobCtrl.job.total} onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined} />
           ) : (
@@ -1063,7 +1088,16 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
 
       {step === 1 && result && (
         <div className="stepnav-download">
-          <StepNav onNext={() => (stale || !result ? buildAnd(2) : setStep(2))} next="Next: Download" nextDisabled={!!busy} />
+          <StepNav
+            onNext={() => (stale || !result ? buildAnd(2) : setStep(2))}
+            next="Next: Download"
+            nextDisabled={!!busy}
+            openRequest={decideReq}
+            onGoTo={onStep2GoTo}
+            onQuickAction={onStep2QuickAction}
+            onMyself={() => { if (step2Needs[0]) onStep2GoTo(step2Needs[0]); setTimeout(() => highlightNeeds(step2Needs), 0) }}
+            {...rn.choices('Check and fix', step2Needs, async () => { await fixAll(); return { notes: [], over: true } }, (fixed) => (fixed ? setStep(2) : stale || !result ? buildAnd(2) : setStep(2)))}
+          />
         </div>
       )}
 
