@@ -2,8 +2,9 @@ import { type PdfBook, type PLine, type PdfRole, type PdfStyleInfo, columnStarts
 import { extractFootnotes } from './notes.ts'
 import { noteRef, noteLabel, figureWrap, longDescHtml } from '../epub/markup.ts'
 import { joinRaisedLines, markSmallCapRuns, repairOrdinalHtml, type ImgBox, type FillBox } from '../pdf/layout.ts'
+import { detectVectorRegions, maskToTransparentPng } from '../pdf/decor.ts'
 import { smallCapsSpan } from '../indesign/inline.ts'
-import type { Raster } from '../pdf/raster.ts'
+import { imageObject, type Raster } from '../pdf/raster.ts'
 import { esc } from '../xml.ts'
 import { labelsFor, sectionTypeOf, SECTION_META, type SectionType } from '../epub/locale.ts'
 import { packageEpub, type BookMeta, type ReviewItem, type Section, type ImageOut } from '../epub/package.ts'
@@ -496,6 +497,29 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   const bodyColWidth = colWidths.length ? colWidths[Math.floor(colWidths.length / 2)] : (book.pages[0]?.width ?? 480) * 0.72
   const openerOrnaments = detectOpenerOrnaments(book.pages, roleOf, bodyColWidth)
   for (const a of openerOrnaments.assets) images.push({ path: a.path, data: a.data })
+  // Contents page decorative border (full-page ImageMask, e.g. leafy corner frame): rasterise to a transparent PNG background
+  let tocFramePath: string | undefined
+  if (book.contents?.pages.length && book.doc) {
+    for (const tocIdx of book.contents.pages) {
+      const tocP = book.pages[tocIdx]
+      const mask = tocP?.masks?.[0]
+      if (!mask?.id) continue
+      try {
+        const pdfPage = await book.doc.getPage((tocP.src ?? tocIdx) + 1)
+        await pdfPage.getOperatorList()
+        const obj = (await imageObject(pdfPage, mask.id)) as { width?: number; height?: number; data?: Uint8Array } | null
+        pdfPage.cleanup()
+        if (obj?.data && obj.width && obj.height) {
+          const png = maskToTransparentPng(obj.data, obj.width, obj.height, 900, mask.color, mask.alpha)
+          tocFramePath = 'images/toc-border.png'
+          images.push({ path: tocFramePath, data: png })
+          break
+        }
+      } catch {
+        // leave contents plain if the mask cannot be decoded
+      }
+    }
+  }
   const markerDone = new Set<string>()
   let anchorNo = 0 // ids given to subheads the contents links to
   let tableNo = 0
@@ -1311,6 +1335,52 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
             },
           })
         }
+        // Recover meaningful vector artwork on the title page (e.g. publisher logo) as a real <img> at print size/position
+        if (type === 'title' && p.drawings?.length && book.doc) {
+          const vx0 = p.xOrigin ?? 0
+          const regions = detectVectorRegions(
+            p.drawings,
+            p.lines.map((l) => ({ x0: l.x0, y0: l.y, x1: l.x1, y1: l.y + l.size })),
+            p.images,
+            p.width,
+            p.height,
+            { vx0, isTitlePage: true },
+          ).filter((r) => r.kind === 'meaningful')
+          if (regions.length) {
+            const pdfPage = await book.doc.getPage((p.src ?? idx) + 1)
+            const pageTextLower = p.lines.map((l) => l.text).join(' ').toLowerCase()
+            const pubName = meta.publisher.trim()
+            const usePubAlt = !!pubName && !pageTextLower.includes(pubName.toLowerCase())
+            for (const [k, reg] of regions.entries()) {
+              const pad = 4
+              const rect = {
+                x0: Math.max(0, reg.x0 - vx0 - pad),
+                y0: Math.max(0, reg.y0 - pad),
+                x1: Math.min(p.width, reg.x1 - vx0 + pad),
+                y1: Math.min(p.height, reg.y1 + pad),
+              }
+              const png = await raster.page(pdfPage, Math.max(120, Math.round((rect.y1 - rect.y0) * 2.5)), rect, 'png')
+              const path = `images/${stem}-logo${k ? `-${k + 1}` : ''}.png`
+              images.push({ path, data: png })
+              const altText = input.alt?.[path] ?? (usePubAlt && k === 0 ? pubName : '')
+              const choice: AltChoice = altText
+                ? { alt: altText, decorative: false, longDesc: '', source: input.alt?.[path] ? 'typed' : 'spec', approved: true }
+                : pdfPictureAlt({ name: path, typed: input.alt?.[path], pictures: input.pictures, ai: input.ai?.[path], width: reg.x1 - reg.x0, height: reg.y1 - reg.y0, page: p })
+              pictures.push({ path, alt: choice.alt, caption: '', decorative: choice.decorative, longDesc: choice.longDesc, source: choice.source, approved: choice.approved })
+              const { img, extra } = pdfImgHtml(path, choice, '', meta.language)
+              const f = figureWrap('img_cont')
+              art.push({
+                y0: reg.y0, y1: reg.y1, width: Math.max(1, reg.x1 - reg.x0),
+                html: (wPct, mtEm) => {
+                  const sizedImg = img.replace('<img ', `<img style="width:${wPct}%;height:auto;" `)
+                  const styledOpen = f.open.replace('<figure ', `<figure style="margin-top:${mtEm}em;margin-bottom:0;" `)
+                  return `${styledOpen}\n<p class="image_Container">${sizedImg}</p>${extra}\n${f.close}`
+                },
+              })
+            }
+            pdfPage.cleanup()
+          }
+        }
         front.push({ type, stem, title: [], headRole: 'title', blocks: titleText(once(p.lines), mk, p.width, art).map((html) => ({ kind: 'raw' as const, html })), raw: [], nav: type === 'halftitle' ? L.halftitle : L.title })
         continue
       }
@@ -1495,6 +1565,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     if (s.type === 'toc' || s.type === 'list') body += renderToc(s)
     else if (s.type === 'index') body += renderIndex(s)
     else body += renderBlocks(s.blocks)
+    if (s.type === 'toc' && tocFramePath) body = `<div class="toc-frame">\n${body}\n</div>`
     // the notes whose numbers are in this section, at its end
     const here = [...body.matchAll(/id="fnr-(\d+)"/g)].map((m) => footnotes.find((n) => n.id === Number(m[1]))).filter((n) => !!n)
     // NOTE-05: the number shown in the text and in front of the note
@@ -1547,9 +1618,10 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   }
   for (const r of dec.refused) review.push({ level: 'warn', msg: `A page decision was left out: ${r}.` })
   const printPictures = Math.max(0, book.pages.reduce((n, p) => n + p.images.length, 0) - openerOrnaments.byPage.size)
-  const ornCss = openerOrnaments.assets
-    .map((a) => `.${a.cls} { background-image: url('../${a.path}'); background-repeat: no-repeat; background-position: center top; background-size: ${a.widthPct}% auto; padding-top: ${a.padTopEm}em; }`)
-    .join('\n')
+  const ornCss = [
+    ...openerOrnaments.assets.map((a) => `.${a.cls} { background-image: url('../${a.path}'); background-repeat: no-repeat; background-position: center top; background-size: ${a.widthPct}% auto; padding-top: ${a.padTopEm}em; }`),
+    ...(tocFramePath ? [`.toc-frame { background-image: url('../${tocFramePath}'); background-repeat: no-repeat; background-position: center top; background-size: 100% 100%; padding: 6% 8%; }`] : []),
+  ].join('\n')
   const { epub, files, sections: planned, renames } = packageEpub({
     meta: ship, sections: navSections, cover, images, review,
     usedClasses: new Map(), bodyDecls: {}, css: pdfBookCss(book.brand, boxColours(book), typo) + (ornCss ? `\n/* repeating opener ornaments */\n${ornCss}\n` : ''),

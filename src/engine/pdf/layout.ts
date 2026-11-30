@@ -1,4 +1,6 @@
 import { pdfOpen } from './wasm.ts'
+import type { MaskBox } from './decor.ts'
+export type { MaskBox }
 // Page layout from a print PDF via pdf.js: text lines with real font names, placed images
 // (visible area after frame clipping) and filled boxes (tinted panels). Coordinates are
 // top-down page points. pdf.js is injected (browser worker build or Node legacy build).
@@ -112,11 +114,15 @@ export interface PageLayout {
   ox?: number
   width: number
   height: number
+  /** PDF x of the page's left edge (the view box left, vx0), needed to crop regions in viewport coordinates */
+  xOrigin?: number
   /** PDF y of the top edge the lines are measured from (the view box top, vy1); height alone is wrong when the crop box does not start at 0 */
   yOrigin?: number
   lines: Line[]
   images: ImgBox[]
   fills: FillBox[]
+  /** full-page / border decorative image masks (paintImageMaskXObject) */
+  masks?: MaskBox[]
   /** path boxes that are neither hairlines nor a page tint (a chart drawn as vectors) */
   drawings?: { x0: number; y0: number; x1: number; y1: number }[]
   /** boxes of text turned a quarter on an upright page (the state names under a bar chart's axis), which are not lines */
@@ -207,37 +213,46 @@ export async function pageLayout(pdfjs: Any, page: Any, index: number, opts: { /
 
   // ---- images and filled boxes from the operator list ----
   const images: ImgBox[] = []
+  const masks: MaskBox[] = []
   const drawings: { x0: number; y0: number; x1: number; y1: number }[] = []
   const fills: FillBox[] = []
   const rules: { h: Rule[]; v: Rule[] } = { h: [], v: [] }
   const shades: FillBox[] = []
   let ctm: M = [1, 0, 0, 1, 0, 0]
   let fill = '#000000'
+  let fillAlpha = 1
   let clip = null as { x0: number; y0: number; x1: number; y1: number } | null
   let pendingClip = false
-  const stack: { ctm: M; fill: string; clip: typeof clip }[] = []
+  const stack: { ctm: M; fill: string; fillAlpha: number; clip: typeof clip }[] = []
   for (let i = 0; i < ops.fnArray.length; i++) {
     const fn = ops.fnArray[i]
     const args = ops.argsArray[i]
     switch (opName[fn]) {
       case 'save':
-        stack.push({ ctm, fill, clip })
+        stack.push({ ctm, fill, fillAlpha, clip })
         break
       case 'restore':
-        ;({ ctm, fill, clip } = stack.pop() ?? { ctm, fill, clip })
+        ;({ ctm, fill, fillAlpha, clip } = stack.pop() ?? { ctm, fill, fillAlpha, clip })
         break
       case 'transform':
         ctm = mul(args as M, ctm)
         break
       case 'paintFormXObjectBegin':
-        stack.push({ ctm, fill, clip })
+        stack.push({ ctm, fill, fillAlpha, clip })
         if (Array.isArray(args[0]) || args[0]?.length === 6) ctm = mul(Array.from(args[0]) as M, ctm)
         break
       case 'paintFormXObjectEnd':
-        ;({ ctm, fill, clip } = stack.pop() ?? { ctm, fill, clip })
+        ;({ ctm, fill, fillAlpha, clip } = stack.pop() ?? { ctm, fill, fillAlpha, clip })
         break
       case 'setFillRGBColor':
         fill = String(args[0])
+        break
+      case 'setGState':
+        if (Array.isArray(args[0])) {
+          for (const entry of args[0]) {
+            if (Array.isArray(entry) && entry[0] === 'ca' && typeof entry[1] === 'number') fillAlpha = entry[1]
+          }
+        }
         break
       case 'clip':
       case 'eoClip':
@@ -261,7 +276,8 @@ export async function pageLayout(pdfjs: Any, page: Any, index: number, opts: { /
             else if (w <= 1.6 && h > 3) rules.v.push({ a: H - b.y1, b: H - b.y0, p: (b.x0 + b.x1) / 2 })
             else if (w > 8 && h > 8 && w * h < (vx1 - vx0) * (vy1 - vy0) * 0.5) shades.push({ x0: b.x0, x1: b.x1, y0: H - b.y1, y1: H - b.y0, color: fill })
           }
-          if (w > 6 && h > 6 && w * h < (vx1 - vx0) * (vy1 - vy0) * 0.5) drawings.push({ x0: b.x0, x1: b.x1, y0: H - b.y1, y1: H - b.y0 })
+          const filledOnly = /^fill|^eoFill/i.test(kind) && !/stroke/i.test(kind)
+          if (((w > 6 && h > 6) || (filledOnly && w >= 3 && h >= 5)) && w * h < (vx1 - vx0) * (vy1 - vy0) * 0.5) drawings.push({ x0: b.x0, x1: b.x1, y0: H - b.y1, y1: H - b.y0 })
           if (/stroke/i.test(kind)) {
             // stroked path: every horizontal or vertical segment is a rule (a rectangle gives its four sides)
             const path = (Array.isArray(args[1]) ? (args[1] as Any[])[0] : undefined) as ArrayLike<number> | undefined
@@ -291,6 +307,17 @@ export async function pageLayout(pdfjs: Any, page: Any, index: number, opts: { /
               }
             }
           }
+        }
+        break
+      }
+      case 'paintImageMaskXObject': {
+        const a0 = args[0] as { data?: unknown; width?: number; height?: number } | undefined
+        const full = bboxOf(ctm, 0, 0, 1, 1)
+        const vis = clip ? { x0: Math.max(full.x0, clip.x0), y0: Math.max(full.y0, clip.y0), x1: Math.min(full.x1, clip.x1), y1: Math.min(full.y1, clip.y1) } : full
+        const vw = vis.x1 - vis.x0
+        const vh = vis.y1 - vis.y0
+        if (vw >= (vx1 - vx0) * 0.6 && vh >= (vy1 - vy0) * 0.6 && typeof a0?.data === 'string') {
+          masks.push({ id: a0.data, x0: vis.x0, x1: vis.x1, y0: H - vis.y1, y1: H - vis.y0, color: fill, alpha: fillAlpha, width: a0.width, height: a0.height })
         }
         break
       }
@@ -414,7 +441,7 @@ export async function pageLayout(pdfjs: Any, page: Any, index: number, opts: { /
     emit()
   }
 
-  return { index, width: pageW, height: pageH, yOrigin: turned ? undefined : H, lines: liftScripts(lines.filter((l) => l.text.trim() || l.marker)), images, fills, rules, shades, drawings, sideways: turned ? [] : sideways, scTokens: smallCapTokens(glyphChunks(ops, OPS)) }
+  return { index, width: pageW, height: pageH, xOrigin: turned ? undefined : vx0, yOrigin: turned ? undefined : H, lines: liftScripts(lines.filter((l) => l.text.trim() || l.marker)), images, fills, ...(masks.length ? { masks } : {}), rules, shades, drawings, sideways: turned ? [] : sideways, scTokens: smallCapTokens(glyphChunks(ops, OPS)) }
 
   function makeLine(its: Item[]): Line {
     const runs: Run[] = []
