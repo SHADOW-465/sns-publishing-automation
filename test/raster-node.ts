@@ -4,7 +4,7 @@ import { toRGBA, type Raster } from '../src/engine/pdf/raster.ts'
 import { settings } from '../src/engine/settings.ts'
 
 export const nodeRaster: Raster = {
-  async image(obj, crop, maxSide) {
+  async image(obj, crop, maxSide, alpha) {
     const o = obj as { width: number; height: number; kind?: number; data?: Uint8Array }
     const rgba = toRGBA(o)
     if (!rgba) return null
@@ -16,7 +16,11 @@ export const nodeRaster: Raster = {
     const sh = (crop.b - crop.t) * o.height
     const k = Math.min(1, maxSide / Math.max(sw, sh))
     const out = createCanvas(Math.max(1, Math.round(sw * k)), Math.max(1, Math.round(sh * k)))
-    out.getContext('2d').drawImage(full, sx, sy, sw, sh, 0, 0, out.width, out.height)
+    const ctx = out.getContext('2d')
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, out.width, out.height)
+    if (alpha !== undefined && alpha < 0.99) ctx.globalAlpha = Math.max(0, Math.min(1, alpha))
+    ctx.drawImage(full, sx, sy, sw, sh, 0, 0, out.width, out.height)
     return new Uint8Array(await out.encode('jpeg', settings().imageJpegQuality))
   },
   async page(page, height, rect, format) {

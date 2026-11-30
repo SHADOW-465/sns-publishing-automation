@@ -1,9 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { buildPdfEpub, detectOpenerOrnaments, imageWidthPct, pdfImgHtml } from '../src/engine/pdfepub/build.ts'
+import { pageLayout } from '../src/engine/pdf/layout.ts'
 import type { PdfBook, PLine } from '../src/engine/pdfepub/analyze.ts'
 import { rulesFor } from '../src/engine/epub/imprint.ts'
 import { text } from '../src/engine/zip.ts'
+import { nodeRaster } from './raster-node.ts'
 
 const TINY_JPG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xff, 0xd9])
 const OTHER_JPG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 2, 0, 2, 0, 0, 0xff, 0xd9])
@@ -153,4 +156,67 @@ test('opener ornament sits behind first head line only (number or label) with ov
   assert.match(intro, /<span class="ch-label opener-orn"[^>]*>INTRODUCTION<\/span>/)
   assert.doesNotMatch(intro, /<h1[^>]*\bopener-orn\b/)
   assert.doesNotMatch(intro, /<span class="ch2[^"]*\bopener-orn\b/)
+})
+
+test('image painted under ExtGState ca 0.3 records alpha and rasterises at ~70%+ white', async () => {
+  const OPS = { save: 1, restore: 2, transform: 3, setGState: 4, beginGroup: 5, endGroup: 6, paintImageXObject: 7 }
+  const fakePage = {
+    view: [0, 0, 400, 600],
+    rotate: 0,
+    getTextContent: async () => ({ items: [], styles: {} }),
+    getOperatorList: async () => ({
+      fnArray: [
+        OPS.save,
+        OPS.setGState,
+        OPS.beginGroup,
+        OPS.setGState,
+        OPS.transform,
+        OPS.paintImageXObject,
+        OPS.endGroup,
+        OPS.restore,
+        OPS.save,
+        OPS.transform,
+        OPS.paintImageXObject,
+        OPS.restore,
+      ],
+      argsArray: [
+        [],
+        [[['ca', 0.3], ['CA', 0.3]]],
+        [{}],
+        [[['ca', 1], ['CA', 1]]],
+        [100, 0, 0, 100, 150, 400],
+        ['img_tinted', 100, 100],
+        [{}],
+        [],
+        [],
+        [100, 0, 0, 100, 150, 200],
+        ['img_solid', 100, 100],
+        [],
+      ],
+    }),
+  }
+  const lay = await pageLayout({ OPS }, fakePage, 0)
+  assert.equal(lay.images.length, 2)
+  assert.ok(Math.abs((lay.images[0].alpha ?? 1) - 0.3) < 0.01, `expected alpha ~0.3, got ${lay.images[0].alpha}`)
+  assert.equal(lay.images[1].alpha, undefined, 'full-ink image should leave alpha undefined')
+
+  // Solid black 16x16 RGB image (kind 2)
+  const black = { width: 16, height: 16, kind: 2, data: new Uint8Array(16 * 16 * 3) }
+  const minLum = async (jpegBytes: Uint8Array) => {
+    const img = await loadImage(Buffer.from(jpegBytes))
+    const c = createCanvas(img.width, img.height)
+    const ctx = c.getContext('2d')
+    ctx.drawImage(img, 0, 0)
+    const d = ctx.getImageData(0, 0, img.width, img.height).data
+    let m = 255
+    for (let i = 0; i < d.length; i += 4) m = Math.min(m, Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]))
+    return m
+  }
+  const tintedJpg = await nodeRaster.image(black, { l: 0, t: 0, r: 1, b: 1 }, 64, lay.images[0].alpha)
+  const solidJpg = await nodeRaster.image(black, { l: 0, t: 0, r: 1, b: 1 }, 64, lay.images[1].alpha)
+  assert.ok(tintedJpg && solidJpg)
+  const tintedMin = await minLum(tintedJpg)
+  const solidMin = await minLum(solidJpg)
+  assert.ok(tintedMin >= 170 && tintedMin <= 190, `expected ca=0.3 darkest pixel ~178 (70% white), got ${tintedMin}`)
+  assert.ok(solidMin <= 15, `expected full-ink darkest pixel ~0, got ${solidMin}`)
 })

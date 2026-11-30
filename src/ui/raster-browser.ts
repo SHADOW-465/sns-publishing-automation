@@ -6,7 +6,7 @@ const jpeg = async (c: OffscreenCanvas, q: number) => new Uint8Array(await (awai
 const quality = () => Math.min(0.95, Math.max(0.4, settings().imageJpegQuality / 100))
 
 export const browserRaster: Raster = {
-  async image(obj, crop, maxSide) {
+  async image(obj, crop, maxSide, alpha) {
     const o = obj as { width: number; height: number; kind?: number; data?: Uint8Array; bitmap?: ImageBitmap }
     let src: CanvasImageSource
     let w = o.width
@@ -29,6 +29,7 @@ export const browserRaster: Raster = {
     const ctx = out.getContext('2d')!
     ctx.fillStyle = '#fff'
     ctx.fillRect(0, 0, out.width, out.height)
+    if (alpha !== undefined && alpha < 0.99) ctx.globalAlpha = Math.max(0, Math.min(1, alpha))
     ctx.drawImage(src, sx, sy, sw, sh, 0, 0, out.width, out.height)
     return jpeg(out, quality())
   },

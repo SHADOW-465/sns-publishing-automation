@@ -218,7 +218,7 @@ export async function analyzePdf(
     for (const im of layout.images) {
       if (im.jpeg) continue
       const obj = await imageObject(page, im.id)
-      im.jpeg = obj ? await raster.image(obj, im.crop, settings().imageMaxPx).catch(() => null) : null
+      im.jpeg = obj ? await raster.image(obj, im.crop, settings().imageMaxPx, im.alpha).catch(() => null) : null
     }
     // full-page decorative masks (e.g. leafy contents border): decode to a compact transparent PNG while page.objs is live
     if (layout.masks?.length) {

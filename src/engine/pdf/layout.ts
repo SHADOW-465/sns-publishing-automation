@@ -82,6 +82,8 @@ export interface ImgBox {
   y1: number
   /** visible part of the image, as fractions of its full size (frame clipping) */
   crop: { l: number; t: number; r: number; b: number }
+  /** effective ExtGState / group fill alpha in force when the image was painted (omitted when 1) */
+  alpha?: number
   /** encoded picture (filled in by the caller that owns a Raster) */
   jpeg?: Uint8Array | null
 }
@@ -340,10 +342,12 @@ export async function pageLayout(pdfjs: Any, page: Any, index: number, opts: { /
         const vw = vis.x1 - vis.x0
         const vh = vis.y1 - vis.y0
         if (vw < 10 || vh < 10 || vw * vh < 400 || w <= 0 || h <= 0) break // tiny / invisible (keep wide wordmarks & logos)
+        const effAlpha = groupAlphas.reduce((a, b) => a * b, fillAlpha)
         images.push({
           id,
           x0: vis.x0, x1: vis.x1, y0: H - vis.y1, y1: H - vis.y0,
           crop: { l: (vis.x0 - full.x0) / w, r: (vis.x1 - full.x0) / w, t: (full.y1 - vis.y1) / h, b: (full.y1 - vis.y0) / h },
+          ...(effAlpha < 0.99 ? { alpha: Math.max(0, Math.min(1, effAlpha)) } : {}),
         })
         break
       }
