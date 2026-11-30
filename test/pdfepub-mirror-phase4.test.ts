@@ -126,3 +126,30 @@ test('isBoldFont recognises Smbd / SmbdIt semibold italic fonts (e.g. GaramondPr
   assert.equal(isBoldFont('GaramondPremrPro-It'), false)
   assert.equal(isBoldFont('GaramondPremrPro'), false)
 })
+
+test('2-line centred italic verse quotation keeps its line breaks and centre alignment', async () => {
+  setSettings(DEFAULT_SETTINGS)
+  const doc = await PDFDocument.create()
+  const serif = await doc.embedFont(StandardFonts.TimesRoman)
+  const italic = await doc.embedFont(StandardFonts.TimesRomanItalic)
+  const bold = await doc.embedFont(StandardFonts.TimesRomanBold)
+  const W = 477, H = 684
+  const p = doc.addPage([W, H])
+  p.drawText('1', { x: 230, y: H - 60, size: 22, font: bold })
+  p.drawText('Periphery', { x: 185, y: H - 90, size: 26, font: bold })
+  const bodyLine = 'Prostaglandins are essential fatty acids that control the thickness or thinness of the'
+  const bodyW = serif.widthOfTextAtSize(bodyLine, 12)
+  const v1 = 'Sassafras root bark in the spring to thin the blood,'
+  const v2 = 'sassafras leaf gumbo in the fall to thicken the blood.'
+  p.drawText(v1, { x: 90 + (bodyW - italic.widthOfTextAtSize(v1, 11.5)) / 2, y: H - 150, size: 11.5, font: italic })
+  p.drawText(v2, { x: 90 + (bodyW - italic.widthOfTextAtSize(v2, 11.5)) / 2, y: H - 167, size: 11.5, font: italic })
+  for (let i = 0; i < 8; i++) {
+    p.drawText(bodyLine, { x: 90, y: H - 210 - i * 17, size: 12, font: serif })
+  }
+  const b = await analyzePdf(pdfjs, await doc.save(), nodeRaster)
+  const r = await buildPdfEpub(b, { styles: b.styles, meta: { ...b.meta, title: 'Herbs', authors: 'Author', eisbn: '9780306406157', language: 'en-US' }, rules: rulesFor('en'), cover: { name: 'cover.png', data: COVER } }, nodeRaster)
+  const ch1 = text(r.files.get('OEBPS/chapter01.xhtml')!)
+  assert.match(ch1, /<div class="poem al-center">/, `2-line italic verse should be a centred poem: ${ch1}`)
+  assert.match(ch1, /<p class="verse al-center"><em>Sassafras root bark in the spring to thin the blood,<\/em><\/p>/, ch1)
+  assert.match(ch1, /<p class="verse-end al-center"><em>sassafras leaf gumbo in the fall to thicken the blood\.<\/em><\/p>/, ch1)
+})

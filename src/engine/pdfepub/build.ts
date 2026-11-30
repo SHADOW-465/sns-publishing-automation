@@ -447,7 +447,14 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     for (const f of due.filter(early)) sec.blocks.push({ kind: 'raw', html: f.html })
     if (p.kind === 'extract' || block) sec.blocks.push({ kind: 'extract', html, cls: p.cont ? 'cont' : 'start' })
     else if (p.kind === 'li') sec.blocks.push({ kind: 'li', html })
-    else if (p.kind === 'verse') sec.blocks.push({ kind: 'verse', html })
+    else if (p.kind === 'verse') {
+      const col = p.ls?.length ? pageCol.get(p.ls[0].page) : undefined
+      const centred = !!col && col.R - col.L >= 50 && p.ls!.every((x) => {
+        const cm = (col.L + col.R) / 2
+        return Math.abs((x.x0 + x.x1) / 2 - cm) <= Math.max(8, x.size) && x.x0 - col.L > x.size * 2 && col.R - x.x1 > x.size * 2
+      })
+      sec.blocks.push({ kind: 'verse', ...(centred ? { cls: 'al-center' } : {}), html })
+    }
     else {
       const cls =
         p.kind === 'caption' ? 'caption1'
@@ -834,9 +841,15 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       let run: PLine[] = []
       const endRun = () => {
         const closing = run.filter((x) => /[.!?]$/.test(x.text.trim())).length
-        if (run.length >= 3 && closing < run.length * 0.8) {
+        const isItalicCouplet =
+          run.length === 2 &&
+          closing <= 1 &&
+          run[1].y - run[0].y <= lead * 1.45 &&
+          run.every((x) => x.runs.length > 0 && x.runs.every((r) => r.italic || !r.text.trim())) &&
+          run.every((x) => x.x0 - x.col >= step * 1.5)
+        if ((run.length >= 3 && closing < run.length * 0.8) || isItalicCouplet) {
           // a run of names or terms (herbs, ingredients) is a list, not a poem
-          const core = listCore(run)
+          const core = run.length >= 3 ? listCore(run) : []
           if (core.length >= 3 && looksLikeList(core)) core.forEach((x) => listLine.add(x))
           else run.forEach((x, j) => verse.set(x, j && x.y - run[j - 1].y > lead * 1.45 ? 'stanza' : 'line'))
         }
@@ -989,6 +1002,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         v.segs.push(...segsOf(l))
         v.last = l
         v.lastPage = l.page
+        ;(v.ls ??= []).push(l)
         continue
       }
       // ---- paragraph logic ----
@@ -1438,17 +1452,20 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       if (b.kind === 'verse') {
         // stanzas of one poem: one paragraph per line, last line of each stanza gets verse-end spacing
         const stanzas: string[] = []
+        let allCentred = true
         while (i < blocks.length && (blocks[i].kind === 'verse' || (blocks[i].kind === 'raw' && blocks[i].html.startsWith('<span') && blocks[i + 1]?.kind === 'verse'))) {
           if (blocks[i].kind === 'verse') {
+            const al = blocks[i].cls ? ` ${blocks[i].cls}` : ''
+            if (blocks[i].cls !== 'al-center') allCentred = false
             const lines = blocks[i].html.split(/<br\s*\/>/).map((x) => x.trim()).filter(Boolean)
-            lines.forEach((ln, idx) => stanzas.push(`<p class="${idx === lines.length - 1 ? 'verse-end' : 'verse'}">${ln}</p>`))
+            lines.forEach((ln, idx) => stanzas.push(`<p class="${idx === lines.length - 1 ? 'verse-end' : 'verse'}${al}">${ln}</p>`))
           } else {
             stanzas.push(blocks[i].html)
           }
           i++
         }
         i--
-        out.push(`<div class="poem">\n${stanzas.join('\n')}\n</div>`)
+        out.push(`<div class="poem${allCentred ? ' al-center' : ''}">\n${stanzas.join('\n')}\n</div>`)
         continue
       }
       if (b.kind !== 'extract') {

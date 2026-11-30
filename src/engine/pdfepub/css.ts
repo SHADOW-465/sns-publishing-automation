@@ -109,6 +109,7 @@ p.extractint0 { margin: 0 0 0 1.5em; text-indent: 1.5em; text-align: left;${t.ex
 
 /* verse: one paragraph per line, extra space after the last line of a stanza */
 div.poem { margin: 1em 0 1em 1.5em; }
+div.poem.al-center { margin-left: 0; }
 p.verse { margin: 0 0 0.25em 0; text-indent: 0; text-align: left;${t.extractSizePct < 100 ? ` font-size: ${t.extractSizePct}%;` : ''} }
 p.verse-end { margin: 0 0 1em 0; text-indent: 0; text-align: left;${t.extractSizePct < 100 ? ` font-size: ${t.extractSizePct}%;` : ''} }
 
