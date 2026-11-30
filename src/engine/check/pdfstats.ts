@@ -3,6 +3,7 @@
 // diff (refscore-pdf.ts) to compare our accessible PDF with the client's finished file. pdf-lib only, so it runs in the
 // browser as well as in Node; given pdfjs it also reads the text in tag-tree order (the reading-order dimension).
 import { PDFDocument, PDFName, PDFDict, PDFArray, PDFRef, PDFNumber, PDFString, PDFHexString, PDFRawStream, PDFStream, PDFBool, decodePDFRawStream, type PDFObject } from 'pdf-lib'
+import { pdfOpen } from '../pdf/wasm.ts'
 
 export interface PdfStats {
   pages: number
@@ -251,7 +252,7 @@ export async function pdfStats(data: Uint8Array, pdfjs?: any): Promise<PdfStats>
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function markedText(pdfjs: any, data: Uint8Array): Promise<Map<string, string>> {
   const out = new Map<string, string>()
-  const doc = await pdfjs.getDocument({ data: data.slice(), disableFontFace: true, isEvalSupported: false }).promise
+  const doc = await pdfjs.getDocument(pdfOpen(data)).promise
   for (let n = 1; n <= doc.numPages; n++) {
     const page = await doc.getPage(n)
     const items = (await page.getTextContent({ includeMarkedContent: true })).items

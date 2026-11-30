@@ -3,6 +3,7 @@
 // running heads and folios. pdf.js is injected so the same code runs in the browser (worker
 // build) and in Node (legacy build, tests/CLI).
 import { fillNumbers } from './numbers.ts'
+import { pdfOpen } from './wasm.ts'
 
 export interface PrintLine {
   text: string
@@ -38,7 +39,7 @@ type Raw = { lines: PrintLine[]; segs: PrintLine[]; pdfPage: number; half?: 0 | 
 
 /** Text lines of every printed page (spreads split in two), top to bottom. */
 async function pageLines(pdfjs: PdfJs, data: Uint8Array, onProgress?: (done: number, total: number) => void): Promise<Raw[]> {
-  const doc = await pdfjs.getDocument({ data: data.slice(), disableFontFace: true, isEvalSupported: false }).promise
+  const doc = await pdfjs.getDocument(pdfOpen(data)).promise
   const out: Raw[] = []
   for (let i = 1; i <= doc.numPages; i++) {
     const page = await doc.getPage(i)

@@ -1,5 +1,6 @@
 import type { Raster } from '../pdf/raster.ts'
 import type { ReviewItem } from '../epub/package.ts'
+import { pdfOpen } from '../pdf/wasm.ts'
 
 // Front cover from the print cover spread PDF (back | spine | front), as supplied with the
 // Word→EPUB sample. The front panel is the right-hand part of the trim box, one book-page wide.
@@ -10,7 +11,7 @@ export async function coverFromSpread(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   pdfjs: any, data: Uint8Array, book: { width: number; height: number }, raster: Raster, review: ReviewItem[], height = 1600,
 ): Promise<Uint8Array> {
-  const task = pdfjs.getDocument({ data: data.slice(), disableFontFace: true, isEvalSupported: false })
+  const task = pdfjs.getDocument(pdfOpen(data))
   const doc = await task.promise
   const page = await doc.getPage(1)
   const [mx0, my0, mx1, my1] = page.view as number[]

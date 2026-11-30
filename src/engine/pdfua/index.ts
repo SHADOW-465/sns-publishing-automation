@@ -11,6 +11,7 @@ import { trimOf, trimBoxOf } from './pages.ts'
 import { checkUa } from './check.ts'
 import { labelsFor } from '../epub/locale.ts'
 import { resolveAlt, type SpecPicture } from '../epub/alt.ts'
+import { pdfOpen } from '../pdf/wasm.ts'
 
 // =============================================================================================
 // Accessible PDF (PDF/UA) workflow: inputs → merged PDF → analysis → human review → tagged PDF.
@@ -183,7 +184,7 @@ export async function analyzeUa(
   }))
   // charts drawn as vectors have no image to show the reviewer: render their page region
   if (figures.some((f) => !f.thumb)) {
-    const task = pdfjs.getDocument({ data: merged.slice(), disableFontFace: true, isEvalSupported: false })
+    const task = pdfjs.getDocument(pdfOpen(merged))
     const doc = await task.promise
     for (const f of figures.filter((x) => !x.thumb)) {
       const H = pageTop(book.pages[f.page])

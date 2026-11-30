@@ -7,6 +7,7 @@ import { settings } from '../settings.ts'
 import { imageSize } from '../epub/image.ts'
 import type { PrintPage } from '../pdf/pages.ts'
 import type { Export } from './read.ts'
+import { pdfOpen } from '../pdf/wasm.ts'
 
 /** A box on a PDF page, in points, top-down. */
 export interface Rect {
@@ -60,7 +61,7 @@ export async function readPdfPictures(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   pdfjs: any, data: Uint8Array, raster: Raster, printPages: PrintPage[] = [], onProgress?: (done: number, total: number) => void,
 ): Promise<PdfPicture[]> {
-  const doc = await pdfjs.getDocument({ data: data.slice(), disableFontFace: true, isEvalSupported: false }).promise
+  const doc = await pdfjs.getDocument(pdfOpen(data)).promise
   const labelOf = (pdfPage: number, half: 0 | 1 | undefined) => printPages.find((p) => p.pdfPage === pdfPage && (p.half ?? half) === half)?.n ?? ''
   const out: PdfPicture[] = []
   try {
@@ -117,7 +118,7 @@ export function pdfRenderer(
   return async (jobs, onProgress) => {
     const out = new Map<string, Uint8Array>()
     if (!jobs.length) return out
-    const doc = await pdfjs.getDocument({ data: data.slice(), disableFontFace: true, isEvalSupported: false }).promise
+    const doc = await pdfjs.getDocument(pdfOpen(data)).promise
     try {
       const byPage = [...new Set(jobs.map((j) => j.pdfPage))].sort((a, b) => a - b)
       let done = 0
