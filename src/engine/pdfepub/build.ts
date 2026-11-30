@@ -350,6 +350,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   // a style of 10+ subhead lines that sit only on the contents or front pages (the entries of a contents page) is not a level of the body's headings
   const hideFront = new Set([...(book.contents?.pages ?? []), ...book.front])
   const subheadStyleInBody = book.styles.some((x) => x.role === 'subhead' && book.pages.filter((p) => !hideFront.has(p.index)).reduce((n, p) => n + p.lines.filter((l) => l.key === x.key).length, 0) >= 10)
+  const maxSubheadSize = Math.max(0, ...book.pages.filter((p) => !hideFront.has(p.index)).flatMap((p) => p.lines.filter((l) => roleOf(l) === 'subhead').map((l) => l.size)))
   const lead = book.lead
   const step = book.step
 
@@ -966,7 +967,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         // subheads sit one level under the chapter heading (h1, or the chapter-title template's tag); a book with a single subhead style uses one level for it
         const tplTag = cur?.type === 'chapter' ? settings().markup['chapter-title']?.tag : undefined
         const base = tplTag && /^h[1-6]$/.test(tplTag) ? Number(tplTag[1]) : 1
-        const h = `h${Math.min(6, base + (r === 'subhead' || !subheadStyleInBody ? 1 : 2))}`
+        const h = `h${Math.min(6, base + (r === 'subhead' || !subheadStyleInBody || (maxSubheadSize > 0 && l.size >= maxSubheadSize - 0.5) ? 1 : 2))}`
         if (lastBlock?.kind === 'raw' && lastBlock.html.startsWith(`<${h}`) && prev && roleOf(prev) === r && l.y - prev.y < l.size * 2) {
           lastBlock.html = lastBlock.html.replace(`</${h}>`, ` ${segHtml(segsOf(l))}</${h}>`) // two-line subhead
           continue

@@ -398,10 +398,15 @@ export function checkEpub(files: Files, src: CheckSource = {}): CheckReport {
     const out = new Map<string, number>()
     for (const w of sourceWords) out.set(w, (out.get(w) ?? 0) + 1)
     const lost = new Map<string, number>()
-    for (const w of src.words) {
+    for (let i = 0; i < src.words.length; i++) {
+      const w = src.words[i]
       if ((out.get(w) ?? 0) > 0) out.set(w, out.get(w)! - 1)
       else if ((dropped.get(w) ?? 0) > 0) dropped.set(w, dropped.get(w)! - 1)
-      else lost.set(w, (lost.get(w) ?? 0) + 1)
+      else if (i + 1 < src.words.length && (out.get(w + src.words[i + 1]) ?? 0) > 0) {
+        // split word in source text layer ("expans ion") matched by joined word ("expansion") in EPUB
+        const joined = w + src.words[++i]
+        out.set(joined, out.get(joined)! - 1)
+      } else lost.set(w, (lost.get(w) ?? 0) + 1)
     }
     const nLost = [...lost.values()].reduce((a, b) => a + b, 0)
     const share = nLost / src.words.length
