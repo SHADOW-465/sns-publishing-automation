@@ -48,9 +48,23 @@ async function book(): Promise<Uint8Array> {
       for (const e of ['Adams, J. A History of the River Valley and of its Market Towns in the Middle Ages and After. London: Penguin, 1990.', 'Brown, K. The Market Towns of the Coast and their Trade with the Low Countries in the Early Modern Period. York: Northern Press, 2001.', 'Clark, L. Bridges and Roads of the Northern Counties from Roman Times to the Coming of the Railway. Leeds: Calder, 2005.'])
         wrap(e.split(' '), serif, 11, 0, 18).forEach((t, i) => (p.drawText(t, { x: X + (i ? 18 : 0), y, size: 11, font: serif }), (y -= 13)))
     }
+    if (ch === 4) normalIndent(p, serif, () => y, (v) => (y = v))
     p.drawText(String(ch + 10), { x: 195, y: 25, size: 9, font: serif })
   }
   return doc.save()
+}
+
+/** a flush paragraph whose full last line lost its full stop (as a print text layer can), then a normal
+ *  paragraph with an indented first line ending in a word broken at a hyphen */
+function normalIndent(p: PDFPage, serif: PDFFont, get: () => number, set: (y: number) => void) {
+  let y = get() - 6
+  for (const t of wrap(PROSE, serif, 11, 0, 0).slice(0, -1)) (p.drawText(t, { x: X, y, size: 11, font: serif }), (y -= 13))
+  const words = ['Afterwards', ...PROSE.slice(0, 20)]
+  const l1 = wrap(words, serif, 11, 14 + serif.widthOfTextAtSize(' Shein-', 11), 0)[0]
+  p.drawText(`${l1} Shein-`, { x: X + 14, y, size: 11, font: serif })
+  y -= 13
+  for (const t of wrap(['baum', ...words.slice(l1.split(' ').length), 'and', 'the', 'mayor', 'spoke', 'in', 'the', 'square.'], serif, 11, 0, 0)) (p.drawText(t, { x: X, y, size: 11, font: serif }), (y -= 13))
+  set(y - 13)
 }
 
 /** a paragraph whose second line is mostly a bold name, the sentence running on */
@@ -77,4 +91,15 @@ test('a line that is mostly bold stays in its paragraph; a hanging-indent list i
     assert.equal(entry.length, 1, `${who}: ${ps.filter((t) => /Adams|Brown|Clark|London|York|Leeds|Press|Penguin|Calder/.test(t)).join(' | ')}`)
     assert.match(entry[0], /\d{4}\.$/, `${who}: the entry runs to its year`)
   }
+})
+
+test('a normal indented first line starts its own paragraph and a paragraph never breaks mid-word', async () => {
+  const b = await analyzePdf(pdfjs, await book(), nodeRaster)
+  const r = await buildPdfEpub(b, { styles: b.styles, meta: { ...b.meta, title: 'The Town', authors: 'A. Author', eisbn: '9780306406157', language: 'en-GB' }, rules: rulesFor('en'), cover: { name: 'cover.png', data: COVER } }, nodeRaster)
+  const all = [...r.files].filter(([p]) => p.endsWith('.xhtml')).map(([, d]) => text(d)).join('\n')
+  const ps = [...all.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/g)].map((m) => m[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim())
+  const near = ps.filter((t) => /Afterwards|Shein|baum|mayor/.test(t)).join(' | ')
+  assert.ok(ps.some((t) => t.startsWith('Afterwards the town')), near)
+  assert.ok(!ps.some((t) => t.startsWith('baum')), near)
+  assert.ok(ps.some((t) => /Shein-?baum/.test(t) && t.endsWith('in the square.')), near)
 })

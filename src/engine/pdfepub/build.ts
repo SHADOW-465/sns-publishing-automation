@@ -856,8 +856,13 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
           // same left edge as the line above: text wrapped around a drop cap or picture, not an indent
         } else if (para.kind === 'body') {
           // a hanging-indent run anywhere (references in a chapter): a flush line, then turnovers set in under it
-          const turnover = para.first === 'flush' && !!prev && sameFlow && prev.x1 - prev.col >= (colRight - prev.col) * 0.85 && !/[.!?…:]["”’»)\]]*$/u.test(prev.text.trim())
-          if (para.hang && k === 'flush') start = true
+          // a turnover is followed by another set-in line, or it closes its entry and the next entry starts in a capital;
+          // a normal indented first line is followed by a flush line that goes on with its sentence
+          const ends = (x: PLine) => /[.!?…)\]]["”’»]*$/u.test(x.text.trim())
+          const turnover = para.first === 'flush' && !!prev && sameFlow && prev.x1 - prev.col >= (colRight - prev.col) * 0.85 && !/[.!?…:]["”’»)\]]*$/u.test(prev.text.trim()) &&
+            (nk !== 'flush' || (ends(l) && !!next && /^[\p{Lu}(“‘"]/u.test(next.text.trim())))
+          // a new entry starts only after one has closed, never in the middle of a word
+          if (para.hang && k === 'flush') start = !!prev && ends(prev) && !/^\p{Ll}/u.test(l.text.trim())
           else if ((k === 'step' || k === 'step2') && (para.hang || turnover)) para.hang = true
           else if (k === 'step' || k === 'step2') {
             start = true
