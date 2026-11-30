@@ -496,9 +496,9 @@ ${pageList.length ? `<pageList>\n<navLabel><text>${esc(L.pageList)}</text></navL
   if (/<th[\s>]/.test(html)) features.push('tableHeaders') // only when tables really have header cells
   if (/<math[\s>]/.test(html)) features.push('MathML')
   if (sections.some((s) => s.type === 'index')) features.push('index')
-  const imgTags = html.match(/<img[^>]*>/g) ?? []
+  const imgTags = html.match(/<img\b[^>]*>/g) ?? []
   const hasPictures = imgTags.length > 0
-  const allDescribed = imgTags.every((t) => /alt="[^"]+"/.test(t) || (/alt=""/.test(t) && /role="presentation"/.test(t)))
+  const allDescribed = imgTags.every((t) => /\balt="[^"]+"/.test(t) || (/\balt=""/.test(t) && /role="presentation"/.test(t)))
   const a11yMeta = [
     ...features.map((f) => `<meta property="schema:accessibilityFeature">${f}</meta>`),
     '<meta property="schema:accessibilityHazard">noFlashingHazard</meta>',
