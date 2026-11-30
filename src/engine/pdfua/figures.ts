@@ -2,6 +2,7 @@ import type { Box, Paint } from './content.ts'
 import type { PLine } from '../pdfepub/analyze.ts'
 import type { Figure } from './structure.ts'
 import { insideBox } from './pages.ts'
+import { pageTop } from '../pdf/layout.ts'
 
 // Figures on a page: placed images, and charts/diagrams drawn as vector paths (the Medium sample
 // has 13 such charts and no images at all). Text boxes with a tinted background are not figures.
@@ -26,10 +27,11 @@ const meets = (a: Box, b: Box) => a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 &
 const union = (a: Box, b: Box): Box => ({ x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) })
 
 export function detectFigures(
-  page: { index: number; width: number; height: number; lines: PLine[]; images: { x0: number; y0: number; x1: number; y1: number; jpeg?: Uint8Array | null }[] },
+  page: { index: number; width: number; height: number; yOrigin?: number; lines: PLine[]; images: { x0: number; y0: number; x1: number; y1: number; jpeg?: Uint8Array | null }[] },
   paints: (Paint | null)[], bodySize: number, opts: { logos?: 'artifact' | 'figure'; /** the trim box in user space: what lies outside it is slug */ trim?: Box } = {},
 ): Figure[] {
   const H = page.height
+  const T = pageTop(page)
   const W = page.width
   const pageArea = W * H
   const figs: Figure[] = []
@@ -37,7 +39,7 @@ export function detectFigures(
   const onPage = (b: Box) => !opts.trim || insideBox(b, opts.trim)
   const flat = leaves(paints)
   // prose lines that sit in a box (labels of a chart are short; sentences are not)
-  const prose = (b: Box) => page.lines.filter((l) => l.text.trim().length >= PROSE_CHARS && l.x0 >= b.x0 - 2 && l.x1 <= b.x1 + 2 && H - l.base >= b.y0 - 2 && H - l.base <= b.y1 + 2).length
+  const prose = (b: Box) => page.lines.filter((l) => l.text.trim().length >= PROSE_CHARS && l.x0 >= b.x0 - 2 && l.x1 <= b.x1 + 2 && T - l.base >= b.y0 - 2 && T - l.base <= b.y1 + 2).length
   const textPage = (b: Box) => area(b) >= pageArea * PAGE_COVER && prose(b) >= MIN_PROSE
   const add = (box: Box, image?: Uint8Array | null) => {
     if (box.x1 - box.x0 < MIN_PICTURE || box.y1 - box.y0 < MIN_PICTURE || !onPage(box)) return
@@ -46,7 +48,7 @@ export function detectFigures(
     else figs.push({ page: page.index, box, lines: [], caption: '', image, vector: false })
   }
   // placed images (layout boxes are top-down: flip to PDF space). The text layer misses masks and inline images, so the painted ones are read from the content stream too (PFG-001).
-  for (const im of page.images) add({ x0: im.x0, x1: im.x1, y0: H - im.y1, y1: H - im.y0 }, im.jpeg)
+  for (const im of page.images) add({ x0: im.x0, x1: im.x1, y0: T - im.y1, y1: T - im.y0 }, im.jpeg)
   for (const p of flat) if (p.kind === 'image') add(p.box)
   for (const f of figs) if (textPage(f.box)) f.textOver = true // a picture behind a page of text stays a Figure; the text is not its label (U1)
   // vector drawings: cluster path boxes that touch (with a small margin)
@@ -73,7 +75,7 @@ export function detectFigures(
     const logo = !chart && opts.logos !== 'artifact' && c.n >= 8 && w >= 12 && h >= 12 && w <= W * 0.4 && h <= H * 0.4
     if (!chart && !logo) continue
     // a panel behind body text (tip box, table) is not a figure
-    const inside = page.lines.filter((l) => l.x0 >= c.box.x0 - 2 && l.x1 <= c.box.x1 + 2 && H - l.base >= c.box.y0 - 2 && H - l.base <= c.box.y1 + 2)
+    const inside = page.lines.filter((l) => l.x0 >= c.box.x0 - 2 && l.x1 <= c.box.x1 + 2 && T - l.base >= c.box.y0 - 2 && T - l.base <= c.box.y1 + 2)
     if (inside.filter((l) => Math.abs(l.size - bodySize) < 0.6).length >= 3) continue
     if (logo && inside.length) continue
     // rules and boxes that add up to most of the page, with sentences in them: a form or a text page, so the text stays text (U1)
@@ -91,13 +93,14 @@ export function detectFigures(
 }
 
 /** Drawn marks (curves, polygons) that group into an ornament: small enough, and with no text in them (a panel or a speech bubble is not one). */
-export function ornamentMarks(shapes: Box[], page: { width: number; height: number; lines: PLine[] }): Box[] {
+export function ornamentMarks(shapes: Box[], page: { width: number; height: number; yOrigin?: number; lines: PLine[] }): Box[] {
   const H = page.height
+  const T = pageTop(page)
   return clusterBoxes(shapes.filter((b) => area(b) < page.width * H * 0.2), 4).filter((c) => {
     const w = c.x1 - c.x0
     const h = c.y1 - c.y0
     if (w < MIN_ORNAMENT || h < MIN_ORNAMENT || w > page.width * 0.4 || h > H * 0.4) return false
-    return !page.lines.some((l) => l.x1 > c.x0 && l.x0 < c.x1 && l.y + l.size > H - c.y1 && l.y < H - c.y0)
+    return !page.lines.some((l) => l.x1 > c.x0 && l.x0 < c.x1 && l.y + l.size > T - c.y1 && l.y < T - c.y0)
   })
 }
 

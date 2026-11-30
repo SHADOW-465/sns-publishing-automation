@@ -1,6 +1,7 @@
 import { PDFDocument, PDFName, PDFArray, PDFDict, PDFNumber, PDFString, PDFHexString, type PDFObject } from 'pdf-lib'
 import { analyzePdf, titleCase, type PdfBook } from '../pdfepub/analyze.ts'
 import type { Raster } from '../pdf/raster.ts'
+import { pageTop } from '../pdf/layout.ts'
 import type { ReviewItem } from '../epub/package.ts'
 import { inferUaStyles, buildStructure, imageList, type UaOptions, type UaStyle, type Figure, type UaRole, type SNode } from './structure.ts'
 import { detectFigures } from './figures.ts'
@@ -185,7 +186,7 @@ export async function analyzeUa(
     const task = pdfjs.getDocument({ data: merged.slice(), disableFontFace: true, isEvalSupported: false })
     const doc = await task.promise
     for (const f of figures.filter((x) => !x.thumb)) {
-      const H = book.pages[f.page].height
+      const H = pageTop(book.pages[f.page])
       f.thumb = await raster.page(await doc.getPage(f.page + 1), 360, { x0: f.box.x0, y0: H - f.box.y1, x1: f.box.x1, y1: H - f.box.y0 }).catch(() => null)
     }
     await task.destroy()

@@ -96,6 +96,8 @@ export interface PageLayout {
   ox?: number
   width: number
   height: number
+  /** PDF y of the top edge the lines are measured from (the view box top, vy1); height alone is wrong when the crop box does not start at 0 */
+  yOrigin?: number
   lines: Line[]
   images: ImgBox[]
   fills: FillBox[]
@@ -106,6 +108,9 @@ export interface PageLayout {
   /** lowercase words drawn as small caps on this page (glyph widths). The runs are marked later, on the EPUB path only. */
   scTokens?: string[]
 }
+
+/** PDF y of the page's top edge: what a top-down y is measured from (y_pdf = pageTop(p) - y). */
+export const pageTop = (p: { height: number; yOrigin?: number }) => p.yOrigin ?? p.height
 
 type M = number[]
 const mul = (m: M, n: M): M => [
@@ -387,7 +392,7 @@ export async function pageLayout(pdfjs: Any, page: Any, index: number, opts: { /
     emit()
   }
 
-  return { index, width: pageW, height: pageH, lines: liftScripts(lines.filter((l) => l.text.trim() || l.marker)), images, fills, rules, shades, drawings, sideways: turned ? [] : sideways, scTokens: smallCapTokens(glyphChunks(ops, OPS)) }
+  return { index, width: pageW, height: pageH, yOrigin: turned ? undefined : H, lines: liftScripts(lines.filter((l) => l.text.trim() || l.marker)), images, fills, rules, shades, drawings, sideways: turned ? [] : sideways, scTokens: smallCapTokens(glyphChunks(ops, OPS)) }
 
   function makeLine(its: Item[]): Line {
     const runs: Run[] = []
@@ -685,7 +690,7 @@ export function splitSpread(l: PageLayout, src: number): PageLayout[] {
     const mine = (a: number, b: number) => ((a + b) / 2 >= mid) === !!h
     const runs = (ln: Line): Line => ({ ...ln, x0: ln.x0 - ox, x1: ln.x1 - ox, runs: ln.runs.map((r) => ({ ...r, x0: r.x0 - ox, x1: r.x1 - ox })) })
     return {
-      index: 0, src, half: h, ox, width: mid, height: l.height,
+      index: 0, src, half: h, ox, width: mid, height: l.height, yOrigin: l.yOrigin,
       lines: l.lines.filter((ln) => mine(ln.x0, ln.x1)).map(runs),
       images: l.images.filter((im) => mine(im.x0, im.x1)).map((im) => ({ ...im, x0: im.x0 - ox, x1: im.x1 - ox })),
       fills: l.fills.filter((f) => mine(f.x0, f.x1)).map((f) => ({ ...f, x0: f.x0 - ox, x1: f.x1 - ox })),

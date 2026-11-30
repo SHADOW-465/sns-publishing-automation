@@ -2,7 +2,7 @@ import { type PdfBook, type PLine, columnStarts, columnOf, titleCase } from '../
 import { sectionTypeOf } from '../epub/locale.ts'
 import { isDecorative } from '../epub/alt.ts'
 import { detectTables } from '../pdf/tables.ts'
-import { LIST_MARK, rowOrder, isItalicFont } from '../pdf/layout.ts'
+import { LIST_MARK, rowOrder, isItalicFont, pageTop } from '../pdf/layout.ts'
 import type { Box } from './content.ts'
 import { splitBulletEntries, type TocSplit } from './tocsplit.ts'
 import { centreIn, decideBook, uaRoleOf, type PageDecision } from '../pdf/decision.ts'
@@ -385,7 +385,7 @@ export function buildStructure(book: PdfBook, roles: Map<string, UaRole>, figure
     // pictures a decision says are one Figure: the pieces become one figure over their union
     const figs = [...(figuresByPage.get(page.index) ?? [])]
     for (const g of dec.groups.get(page.index + 1) ?? []) {
-      const mine = figs.filter((f) => g.some((b) => centreIn((f.box.x0 + f.box.x1) / 2, page.height - (f.box.y0 + f.box.y1) / 2, b)))
+      const mine = figs.filter((f) => g.some((b) => centreIn((f.box.x0 + f.box.x1) / 2, pageTop(page) - (f.box.y0 + f.box.y1) / 2, b)))
       if (mine.length < 2) continue
       const merged: Figure = {
         ...mine[0], lines: [], caption: '', node: undefined, image: undefined, ornament: undefined,
@@ -404,8 +404,8 @@ export function buildStructure(book: PdfBook, roles: Map<string, UaRole>, figure
       return overlapsY && outsideX
     })
     const inFig = (l: PLine) => figs.find((f) => {
-      const top = page.height - f.box.y1
-      const bottom = page.height - f.box.y0
+      const top = pageTop(page) - f.box.y1
+      const bottom = pageTop(page) - f.box.y0
       // a sentence beside a QR is body text, even when the figure box was grown over it
       if (squareBeside(l) || f.textOver) return false
       // a label of a chart may run a little past the edge of the drawing: it belongs to the picture when most of it lies inside (PHD-007)
@@ -490,7 +490,7 @@ export function buildStructure(book: PdfBook, roles: Map<string, UaRole>, figure
     const LABEL = /^(abb\.|abbildung|fig\.|figure|figura|ilustraci[oó]n|gr[aá]fic[oa]|tab\.|tabelle|table|tabla|cuadro|plate|map|mapa|lámina|imagen)\s*[\divxlc]/i
     // a page of pictures (plates) has no other text than captions, whatever their font
     const pictured = figs.length > 1 && lines.length <= 30 && figs.every((f) => !f.vector) && figs.reduce((t, f) => t + (f.box.x1 - f.box.x0) * (f.box.y1 - f.box.y0), 0) > page.width * page.height * 0.25
-    const box = (f: Figure) => ({ x0: f.box.x0, x1: f.box.x1, top: page.height - f.box.y1, bottom: page.height - f.box.y0 })
+    const box = (f: Figure) => ({ x0: f.box.x0, x1: f.box.x1, top: pageTop(page) - f.box.y1, bottom: pageTop(page) - f.box.y0 })
     // a body-style line within 3 em of a figure, set in italic or smaller than the body, is a caption whatever its style says (T10);
     // a caption_style instruction keeps only the signal it names
     const sig = options.captionStyle?.signal
@@ -529,7 +529,7 @@ export function buildStructure(book: PdfBook, roles: Map<string, UaRole>, figure
     const usedBlk = new Set<Blk>()
     // a caption a decision links to a figure: that figure's, whatever the look says
     for (const c of dec.captions.get(page.index + 1) ?? []) {
-      const f = figs.find((f) => !capOf.has(f) && centreIn((f.box.x0 + f.box.x1) / 2, page.height - (f.box.y0 + f.box.y1) / 2, c.box))
+      const f = figs.find((f) => !capOf.has(f) && centreIn((f.box.x0 + f.box.x1) / 2, pageTop(page) - (f.box.y0 + f.box.y1) / 2, c.box))
       const ls = c.lines.filter((l) => lines.includes(l))
       if (!f || !ls.length) continue
       const k: Blk = { lines: ls, x0: Math.min(...ls.map((l) => l.x0)), x1: Math.max(...ls.map((l) => l.x1)), top: Math.min(...ls.map((l) => l.y)), bottom: Math.max(...ls.map((l) => l.y + l.size)) }
@@ -903,8 +903,8 @@ export function buildStructure(book: PdfBook, roles: Map<string, UaRole>, figure
           const w = f.box.x1 - f.box.x0
           const h = f.box.y1 - f.box.y0
           if (w < 28 || h < 28 || w > 140 || h > 140 || w / h < 0.75 || w / h > 1.35) continue
-          const top = page.height - f.box.y1
-          const bottom = page.height - f.box.y0
+          const top = pageTop(page) - f.box.y1
+          const bottom = pageTop(page) - f.box.y0
           const overlapsY = x.y < bottom + 8 && x.y + x.size > top - 8
           const outsideX = x.x1 < f.box.x0 - 3 || x.x0 > f.box.x1 + 3
           if (overlapsY && outsideX && x.text.trim().length > 12) return `f${f.box.x0.toFixed(0)}`

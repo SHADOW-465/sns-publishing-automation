@@ -11,7 +11,7 @@ import { indexNumberSpans } from './indexlinks.ts'
 import { headingGuards, structureGuards } from './guards.ts'
 import { cutPage } from './tocsplit.ts'
 import { cutLabels, opText } from './labelcut.ts'
-import { LIST_MARK } from '../pdf/layout.ts'
+import { LIST_MARK, pageTop } from '../pdf/layout.ts'
 
 // =============================================================================================
 // Accessible PDF writer: re-tags the document from scratch (PDF/UA-1).
@@ -205,7 +205,7 @@ export function writeUa(
   pages.forEach((page, i) => {
     const pp = plan.pages[i]
     const layout = book.pages[i]
-    const H = layout.height
+    const H = pageTop(layout)
     const figs = st.figures.filter((f) => f.page === i && f.node)
     const trim = trimOf(page)
     const trimBox = trimBoxOf(page)
@@ -337,7 +337,7 @@ export function writeUa(
     const covered = (d: PDFDict) => {
       const r = d.lookupMaybe(PDFName.of('Rect'), PDFArray)?.asArray().map((x) => (x as PDFNumber).asNumber()) ?? [0, 0, 0, 0]
       const b: Box = { x0: Math.min(r[0], r[2]), y0: Math.min(r[1], r[3]), x1: Math.max(r[0], r[2]), y1: Math.max(r[1], r[3]) }
-      return { b, text: book.pages[i].lines.some((l) => l.x1 > b.x0 && l.x0 < b.x1 && book.pages[i].height - l.base >= b.y0 - 2 && book.pages[i].height - l.base <= b.y1 + 2) }
+      return { b, text: book.pages[i].lines.some((l) => l.x1 > b.x0 && l.x0 < b.x1 && pageTop(book.pages[i]) - l.base >= b.y0 - 2 && pageTop(book.pages[i]) - l.base <= b.y1 + 2) }
     }
     const links = annots.asArray().flatMap((a) => {
       const d = a instanceof PDFRef ? ctx.lookup(a, PDFDict) : (a as PDFDict)
@@ -380,7 +380,7 @@ export function writeUa(
       d.delete(PDFName.of('StructParent'))
       if (sub !== '/Link' || !(a instanceof PDFRef)) continue
       const r = d.lookupMaybe(PDFName.of('Rect'), PDFArray)?.asArray().map((x) => (x as PDFNumber).asNumber()) ?? [0, 0, 0, 0]
-      const H = book.pages[i].height
+      const H = pageTop(book.pages[i])
       const under = book.pages[i].lines.filter((l) => l.x1 > r[0] && l.x0 < r[2] && H - l.base >= Math.min(r[1], r[3]) - 2 && H - l.base <= Math.max(r[1], r[3]) + 2)
       const host = under.map((l) => st.owner.get(l)).find(Boolean)
       const link: SNode = { id: -1, tag: 'Link', kids: [], lines: [], text: under.map((l) => l.text.trim()).join(' ') }
@@ -411,7 +411,7 @@ export function writeUa(
     return true
   }
   const boxOf = (ls: PLine[]): Box => {
-    const H = book.pages[ls[0].page].height
+    const H = pageTop(book.pages[ls[0].page])
     return { x0: Math.min(...ls.map((l) => l.x0)), x1: Math.max(...ls.map((l) => l.x1)), y0: H - Math.max(...ls.map((l) => l.base)) - 3, y1: H - Math.min(...ls.map((l) => l.y)) + 1 }
   }
   const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/^[\divxlc]+[.:)]?\s+/i, '').replace(/[^\p{L}\p{N}]+/gu, '')
@@ -424,7 +424,7 @@ export function writeUa(
     const target = st.headings.find((h) => h.lines.length && label.length > 2 && (norm(h.text ?? '') === label || norm(h.text ?? '').startsWith(label))) ?? st.headings.find((h) => h.lines.length && book.numbers[h.lines[0].page] === pageNo)
     const destPage = target ? target.lines[0].page : book.numbers.indexOf(pageNo)
     if (destPage < 0) continue
-    const top = target ? book.pages[destPage].height - target.lines[0].y + target.lines[0].size : book.pages[destPage].height
+    const top = target ? pageTop(book.pages[destPage]) - target.lines[0].y + target.lines[0].size : pageTop(book.pages[destPage])
     // one link per page the entry sits on
     const byPage = new Map<number, PLine[]>()
     for (const l of e.lines) byPage.set(l.page, [...(byPage.get(l.page) ?? []), l])
@@ -449,7 +449,7 @@ export function writeUa(
       const w = l.x1 - l.x0
       const a = l.x0 + (w * m.index!) / l.text.length
       const b = l.x0 + (w * (m.index! + m[0].length)) / l.text.length
-      const H = book.pages[l.page].height
+      const H = pageTop(book.pages[l.page])
       const uri = m[0].startsWith('www.') ? `https://${m[0]}` : m[0]
       if (addLink(l.page, { x0: a, x1: b, y0: H - l.base - 3, y1: H - l.y + 1 }, host, { A: ctx.obj({ S: 'URI', URI: PDFString.of(uri) }) }, m[0])) urlLinks++
     }
@@ -460,7 +460,7 @@ export function writeUa(
       const w = l.x1 - l.x0
       const a = l.x0 + (w * m.index!) / l.text.length
       const b = l.x0 + (w * (m.index! + m[0].length)) / l.text.length
-      const H = book.pages[l.page].height
+      const H = pageTop(book.pages[l.page])
       if (addLink(l.page, { x0: a, x1: b, y0: H - l.base - 3, y1: H - l.y + 1 }, host, { A: ctx.obj({ S: 'URI', URI: PDFString.of(`mailto:${m[0]}`) }) }, m[0])) urlLinks++
     }
   }
@@ -498,7 +498,7 @@ export function writeUa(
       figLinks++
     }
     const dest = pageLine ? book.numbers.indexOf(Number(pageLine.text.trim())) : -1
-    if (pageLine && dest >= 0 && li.kids[1]) addLink(pageLine.page, boxOf([pageLine]), li.kids[1], { Dest: ctx.obj([pageRefs[dest], PDFName.of('XYZ'), ctx.obj(null), PDFNumber.of(book.pages[dest].height), ctx.obj(null)]) }, `Page ${pageLine.text.trim()}`)
+    if (pageLine && dest >= 0 && li.kids[1]) addLink(pageLine.page, boxOf([pageLine]), li.kids[1], { Dest: ctx.obj([pageRefs[dest], PDFName.of('XYZ'), ctx.obj(null), PDFNumber.of(pageTop(book.pages[dest])), ctx.obj(null)]) }, `Page ${pageLine.text.trim()}`)
   }
   if (figLinks) review.push({ level: 'info', msg: `Linked ${figLinks} list-of-illustrations entr${figLinks === 1 ? 'y' : 'ies'} to their figures.` })
   if (entries.length > figLinks) review.push({ level: 'warn', msg: `PLK-004: ${entries.length - figLinks} of ${entries.length} entries of the list of illustrations name a figure that was not found, so they are not linked (for example “${entries.find((e) => !st.figures[byLabel.get(e.illus!.label) ?? -1])?.illus?.label}”).` })
@@ -523,11 +523,11 @@ export function writeUa(
   for (const plan of opts.noteLinks === false ? [] : notePlans) {
     const refBox = boxOf([plan.refLine])
     const nl = plan.noteLine
-    const Hn = book.pages[nl.page].height
+    const Hn = pageTop(book.pages[nl.page])
     const numW = Math.min(nl.x1 - nl.x0, Math.max(8, ((nl.x1 - nl.x0) * (plan.id.length + 1)) / Math.max(nl.text.trim().length, plan.id.length + 1)))
     const back = { x0: nl.x0, x1: nl.x0 + numW, y0: Hn - nl.base - 3, y1: Hn - nl.y + 1 }
     if (refBox.x1 - refBox.x0 < 2 || back.x1 - back.x0 < 2) continue
-    const refTop = book.pages[plan.refLine.page].height - plan.refLine.y + plan.refLine.size
+    const refTop = pageTop(book.pages[plan.refLine.page]) - plan.refLine.y + plan.refLine.size
     const noteTop = Hn - nl.y + nl.size
     annotate(plan.refLine.page, refBox, ctx.obj([pageRefs[nl.page], PDFName.of('XYZ'), ctx.obj(null), PDFNumber.of(noteTop), ctx.obj(null)]), `Note ${plan.id}`, plan.link)
     const dest = ctx.obj([pageRefs[plan.refLine.page], PDFName.of('XYZ'), ctx.obj(null), PDFNumber.of(refTop), ctx.obj(null)])
@@ -545,7 +545,7 @@ export function writeUa(
     if (n.indexEntry) {
       for (const l of n.lines) {
         const w = Math.max(l.x1 - l.x0, 1)
-        const H = book.pages[l.page].height
+        const H = pageTop(book.pages[l.page])
         for (const span of indexNumberSpans(l.text)) {
           const dest = book.numbers.indexOf(span.pageNo)
           // "301n.66": the note numbered 66 that is printed on page 301 (U3: the notes are pages of their own). No such note found: the page number's own link is enough.
@@ -554,8 +554,8 @@ export function writeUa(
           const a = l.x0 + (w * span.start) / Math.max(l.text.length, 1)
           const b = l.x0 + (w * span.end) / Math.max(l.text.length, 1)
           const rect = { x0: a, x1: Math.max(b, a + 4), y0: H - l.base - 3, y1: H - l.y + 1 }
-          if (plan) addLink(l.page, rect, n, { Dest: ctx.obj([pageRefs[plan.noteLine.page], PDFName.of('XYZ'), ctx.obj(null), PDFNumber.of(book.pages[plan.noteLine.page].height - plan.noteLine.y + plan.noteLine.size), ctx.obj(null)]) }, `Note ${span.note} on page ${span.pageNo}`) && indexNoteLinks++
-          else addLink(l.page, rect, n, { Dest: ctx.obj([pageRefs[dest], PDFName.of('XYZ'), ctx.obj(null), PDFNumber.of(book.pages[dest].height), ctx.obj(null)]) }, `Page ${span.pageNo}`)
+          if (plan) addLink(l.page, rect, n, { Dest: ctx.obj([pageRefs[plan.noteLine.page], PDFName.of('XYZ'), ctx.obj(null), PDFNumber.of(pageTop(book.pages[plan.noteLine.page]) - plan.noteLine.y + plan.noteLine.size), ctx.obj(null)]) }, `Note ${span.note} on page ${span.pageNo}`) && indexNoteLinks++
+          else addLink(l.page, rect, n, { Dest: ctx.obj([pageRefs[dest], PDFName.of('XYZ'), ctx.obj(null), PDFNumber.of(pageTop(book.pages[dest])), ctx.obj(null)]) }, `Page ${span.pageNo}`)
           indexLinks++
         }
       }
@@ -678,7 +678,7 @@ export function writeUa(
         const dict: Record<string, PDFObject> = {
           Title: PDFHexString.fromText((x.h.text ?? '').replace(/\s+/g, ' ').trim()),
           Parent: parentRef,
-          Dest: ctx.obj([pageRefs[l.page], PDFName.of('XYZ'), PDFNumber.of(Math.max(0, l.x0 - 10)), PDFNumber.of(book.pages[l.page].height - l.y + l.size), ctx.obj(null)]),
+          Dest: ctx.obj([pageRefs[l.page], PDFName.of('XYZ'), PDFNumber.of(Math.max(0, l.x0 - 10)), PDFNumber.of(pageTop(book.pages[l.page]) - l.y + l.size), ctx.obj(null)]),
         }
         if (i > 0) dict.Prev = xs[i - 1].ref
         if (i < xs.length - 1) dict.Next = xs[i + 1].ref
