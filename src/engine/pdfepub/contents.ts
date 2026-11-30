@@ -233,6 +233,48 @@ export interface HeadingMatch {
   lines: PLine[]
 }
 
+/** Match a printed contents entry to its section: printed page number first, then best title, preferring unused sections. */
+export function matchContentsSection<T extends { type: string; number?: string; firstPage?: number }>(
+  e: ContentsEntry,
+  others: T[],
+  titleText: (x: T) => string,
+  taken: Set<T>,
+  listMode = false,
+): T | undefined {
+  const n = norm(e.text)
+  const titleOf = (x: T) => norm(titleText(x))
+  const full = (x: T) => norm(`${x.number ?? ''}${titleText(x)}`)
+  const pick = (cands: T[]) => cands.find((x) => !taken.has(x)) ?? cands[0]
+  if (e.kind === 'part') {
+    return pick(others.filter((x) => x.type === 'part' && (full(x) === n || (n.startsWith(norm(x.number ?? '#')) && (titleOf(x) === n.slice(norm(x.number ?? '').length) || !titleOf(x))))))
+  }
+  if (e.kind === 'label') {
+    return pick(others.filter((x) => x.type === 'chapter' && x.number && norm(x.number) === n))
+  }
+  if (listMode) return undefined
+  const byExact = (xs: T[]) => xs.filter((x) => full(x) === n || (titleOf(x).length > 3 && n === titleOf(x)))
+  const byFuzzy = (xs: T[]) => {
+    const starts = xs.filter((x) => x.type === 'chapter' && titleOf(x).length > 3 && titleOf(x).startsWith(n))
+    const ends = xs.filter((x) => titleOf(x).length > 3 && n.endsWith(titleOf(x)) && !starts.includes(x))
+    return [...starts, ...ends]
+  }
+  const unused = others.filter((x) => !taken.has(x))
+  if (e.page !== undefined) {
+    const onPage = others.filter((x) => x.firstPage === e.page && x.type !== 'part')
+    const onPageUnused = onPage.filter((x) => !taken.has(x))
+    const hit = byExact(onPageUnused)[0] ?? byFuzzy(onPageUnused)[0] ?? onPageUnused[0]
+    if (hit) return hit
+  }
+  const hitUnused = byExact(unused)[0] ?? byFuzzy(unused)[0]
+  if (hitUnused) return hitUnused
+  if (e.page !== undefined) {
+    const onPage = others.filter((x) => x.firstPage === e.page && x.type !== 'part')
+    const hit = byExact(onPage)[0] ?? byFuzzy(onPage)[0] ?? onPage[0]
+    if (hit) return hit
+  }
+  return byExact(others)[0] ?? byFuzzy(others)[0]
+}
+
 /** Find each entry's heading in the body: the lines on (or right after) its printed page whose text, joined, is the entry. */
 export function matchHeadings(
   c: Contents, pages: { index: number; lines: PLine[]; width: number; height: number }[], numbers: number[], isBody: (l: PLine) => boolean,

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readContents } from '../src/engine/pdfepub/contents.ts'
+import { readContents, matchContentsSection, type ContentsEntry } from '../src/engine/pdfepub/contents.ts'
 import { frontParas, isTitleLike, paragraphAlign, textColumn } from '../src/engine/pdfepub/frontpage.ts'
 import type { PLine } from '../src/engine/pdfepub/analyze.ts'
 
@@ -51,4 +51,22 @@ test('a title page is a few short lines over small type; a page of wrapped text 
   assert.equal(isTitleLike(title), true)
   const text = Array.from({ length: 12 }, (_, i) => ln(0, 'x'.repeat(50), 60, 360, 100 + i * 14))
   assert.equal(isTitleLike(text), false)
+})
+
+test('matchContentsSection prefers printed page number and unused sections over fuzzy title reuse', () => {
+  const secs = [
+    { stem: 'chapter09', type: 'chapter', number: '9', title: 'Innate Immune System', firstPage: 213 },
+    { stem: 'chapter10', type: 'chapter', number: '10', title: 'Herbs for the Innate Immune System: Essential Fatty Acids', firstPage: 263 },
+  ]
+  const mk = (text: string, page?: number): ContentsEntry => ({ text, page, kind: 'entry', lines: [], on: 0 })
+  const taken = new Set<(typeof secs)[number]>()
+  const m9 = matchContentsSection(mk('Innate Immune System', 213), secs, (x) => x.title, taken)
+  assert.equal(m9?.stem, 'chapter09')
+  taken.add(m9!)
+  // With page number: must match chapter10, not reuse chapter09 via endsWith
+  const m10 = matchContentsSection(mk('Herbs for the Innate Immune System', 263), secs, (x) => x.title, taken)
+  assert.equal(m10?.stem, 'chapter10')
+  // Even without page number: must still pick unused chapter10, not taken chapter09
+  const m10NoPage = matchContentsSection(mk('Herbs for the Innate Immune System'), secs, (x) => x.title, taken)
+  assert.equal(m10NoPage?.stem, 'chapter10')
 })

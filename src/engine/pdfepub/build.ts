@@ -12,7 +12,7 @@ import { wordsOf, type CheckSource } from '../check/epub.ts'
 import { withRealExt } from '../epub/image.ts'
 import { pdfBookCss, type PdfTypography } from './css.ts'
 import { bodyAlignment, columnAlignment, fontFamilyOf, lineAlignment } from './align.ts'
-import { entriesOf, rowsOf, norm as cnorm, type ContentsEntry } from './contents.ts'
+import { entriesOf, rowsOf, norm as cnorm, matchContentsSection, type ContentsEntry } from './contents.ts'
 import { detectTables, type PdfTable } from '../pdf/tables.ts'
 import { resolveAlt, matchSpecPicture, readImageMetadata, isDecorative, isPlaceholderAlt, type SpecPicture, type AltSource, type AltChoice } from '../epub/alt.ts'
 import { settings } from '../settings.ts'
@@ -1411,21 +1411,9 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   /** Contents page of a book with parts and chapters, from the entries read in the analysis: every entry linked to its section. */
   function renderEntries(s: PSec, entries: ContentsEntry[]): string {
     const others = all.filter((x) => x !== s && x.type !== 'toc')
-    const full = (x: PSec) => cnorm(`${x.number ?? ''}${x.title.map(plain).join(' ')}`)
-    const titleOf = (x: PSec) => cnorm(x.title.map(plain).join(' '))
-    const findSec = (e: ContentsEntry): PSec | undefined => {
-      const n = cnorm(e.text)
-      if (e.kind === 'part') return others.find((x) => x.type === 'part' && (full(x) === n || n.startsWith(cnorm(x.number ?? '#')) && (titleOf(x) === n.slice(cnorm(x.number ?? '').length) || !titleOf(x))))
-      if (e.kind === 'label') return others.find((x) => x.type === 'chapter' && x.number && cnorm(x.number) === n)
-      // a list of exercises names things inside the chapters, not the chapters themselves
-      if (s.type === 'list') return undefined
-      return (
-        others.find((x) => full(x) === n) ??
-        others.find((x) => titleOf(x).length > 3 && (n === titleOf(x) || n.endsWith(titleOf(x)))) ??
-        others.find((x) => e.page !== undefined && x.firstPage === e.page && x.type !== 'part') ??
-        others.find((x) => x.type === 'chapter' && titleOf(x).length > 3 && titleOf(x).startsWith(n))
-      )
-    }
+    const taken = new Set<PSec>()
+    const findSec = (e: ContentsEntry): PSec | undefined =>
+      matchContentsSection(e, others, (x) => x.title.map(plain).join(' '), taken, s.type === 'list')
     // an exercise under a chapter label links to the subhead with its wording, in the chapter that holds its page
     const anchor = (e: ContentsEntry): string | undefined => {
       if (e.page === undefined) return undefined
@@ -1444,28 +1432,41 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     }
     const out: string[] = []
     let prevCls = ''
+    let prevEntry: { label: string; kind: ContentsEntry['kind'] } | undefined
     const first = new Map<number, ContentsEntry>()
     for (const e of entries) if (!first.has(e.on)) first.set(e.on, e)
     for (const e of entries) {
       const mk = (first.get(e.on) === e && e.on !== entries[0].on ? (s.marks?.get(e.on) ?? '') : '') + e.lines.map((l) => l.mark ?? '').join('')
       const target = findSec(e)
+      if (e.kind === 'label' && !target && s.type !== 'list' && prevEntry?.kind === 'entry' && out.length && !sectionTypeOf(e.text)) {
+        const sub = e.text.trim()
+        if (sub && !cnorm(prevEntry.label).includes(cnorm(sub))) {
+          out[out.length - 1] = out[out.length - 1].replace(/(<\/a>)?<\/p>$/, (_, a) => `: ${esc(sub)}${a ?? ''}</p>`)
+          prevEntry.label = `${prevEntry.label}: ${sub}`
+        }
+        if (mk) out[out.length - 1] = `${out[out.length - 1]}\n${mk}`
+        continue
+      }
+      if (target && e.kind !== 'label') taken.add(target)
       let cls: string
       let html: string
+      let label = e.text
       if (e.kind === 'part' && target) {
         cls = 'toc_2'
-        const label = (target.number ?? '').toLocaleUpperCase()
-        html = `<a href="${target.stem}.xhtml">${esc(label)} <span class="toc_2a">${esc(titleCase(target.title.map(plain).join(' ')))}</span></a>`
+        const pLabel = (target.number ?? '').toLocaleUpperCase()
+        html = `<a href="${target.stem}.xhtml">${esc(pLabel)} <span class="toc_2a">${esc(titleCase(target.title.map(plain).join(' ')))}</span></a>`
       } else if (e.kind === 'label') {
         cls = 'toc_3'
         html = target ? `<a href="${target.stem}.xhtml">${esc(titleCase(target.number ?? e.text))}</a>` : esc(e.text)
       } else {
         const href = target ? `${target.stem}.xhtml` : anchor(e)
         cls = target?.type === 'chapter' || (!target && href) ? 'toc_1a' : prevCls === 'toc_1a' ? 'toc_1t' : 'toc_1'
-        const label = target ? target.nav : e.text
+        label = target ? target.nav : e.text
         html = href ? `<a href="${href}">${esc(label)}</a>` : esc(label)
         if (!href) review.push({ level: 'warn', msg: `Contents entry "${e.text}" could not be linked to a section.`, where: 'toc.xhtml' })
       }
       prevCls = cls
+      prevEntry = { label, kind: e.kind }
       out.push(`${mk ? mk + '\n' : ''}<p class="${cls}">${html}</p>`)
     }
     return out.join('\n')
