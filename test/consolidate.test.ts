@@ -45,7 +45,7 @@ test('an accessible EPUB refuses a chapter opening that is not a heading', () =>
   assert.equal(tag[0].level, 'error')
   const img = outputViolations('accessible-pdf', { ...DEFAULT_SETTINGS, markup: { 'chapter-title': { tag: 'img' } } })
   assert.equal(img[0].level, 'error')
-  assert.match(outputViolations('accessible-epub', { ...DEFAULT_SETTINGS, altRequired: 'warn' })[0].message, /warn/i)
+  assert.match(outputViolations('accessible-epub', { ...DEFAULT_SETTINGS, tableHeaders: 'reference' })[0].message, /header cells/i)
 })
 
 test('post-build guards name a leaked running head, a bare index number, a broken contents link, and a picture title', () => {

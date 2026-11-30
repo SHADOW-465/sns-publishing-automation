@@ -342,7 +342,7 @@ export function buildWordEpub(book0: WordBook, input: WordBuildInput): WordBuild
   const noAlt = pictures.filter((p) => !p.alt && !p.decorative)
   const draft = pictures.filter((p) => p.alt && p.source === 'ai' && !p.approved)
   if (draft.length) review.push({ level: 'warn', msg: `${draft.length} picture(s) have an AI-drafted description to approve before the book is certified.` })
-  if (noAlt.length) review.push({ level: 'error', msg: `${noAlt.length} picture(s) need a description (alt text): ${noAlt.slice(0, 8).map((p) => p.path.replace('images/', '')).join(', ')}` })
+  if (noAlt.length) review.push({ level: settings().altRequired, msg: `${noAlt.length} picture(s) need a description (alt text): ${noAlt.slice(0, 8).map((p) => p.path.replace('images/', '')).join(', ')}` })
   const pendingAi = pictures
     .filter((p) => p.source === 'ai' && !p.approved && !!p.alt.trim() && !isPlaceholderAlt(p.alt))
     .map((p) => p.path)

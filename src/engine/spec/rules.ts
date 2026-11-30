@@ -411,7 +411,7 @@ export const RULES: Rule[] = [
 
   // ---- quality check ----
   {
-    id: 'A11Y-01', group: 'Quality check', title: 'Pictures without a description', kind: 'advisory', type: 'choice', key: 'altRequired', safe: 'error',
+    id: 'A11Y-01', group: 'Quality check', title: 'Pictures without a description', kind: 'advisory', type: 'choice', key: 'altRequired', safe: 'warn',
     help: 'A picture with no description is invisible to blind readers. Accessible books stop delivery until each picture is described or marked decorative.',
     choices: [['error', 'Must be fixed before download'], ['warn', 'Only a warning']],
     keywords: ['alt text', 'texto alternativo', 'image description', 'descripción de imagen'],

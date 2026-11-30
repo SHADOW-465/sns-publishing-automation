@@ -57,7 +57,7 @@ test('quality check catches the faults of the first test delivery', () => {
   assert.match(all, /error Title “La cara oculta de la presidenta_Grijalbo” looks like a file name/)
   assert.match(all, /warn Author “LA CARA OCULTADE SHEINBAUM” is in capitals/)
   assert.match(all, /warn Navigation entries with only a number \(2\.\)/)
-  assert.match(all, /error Picture images\/cover.jpg has no description/)
+  assert.match(all, /warn Picture images\/cover.jpg has no description/)
   assert.match(all, /source words .* not in the e-book|source word\(s\) not found/)
   assert.ok(r.errors >= 5)
 })

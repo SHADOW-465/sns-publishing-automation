@@ -245,8 +245,8 @@ const SCHEMA = {
   tocEntryIndentEm: { def: 1.5, min: 0, max: 5 },
   /** class of indented blocks without an InDesign style of their own */
   blockClass: { def: 'extract1', choices: ['extract1', 'extract'] },
-  /** a picture with no description stops delivery (accessible) or only warns */
-  altRequired: { def: 'error', choices: ['error', 'warn'] },
+  /** a picture with no description warns (default) or stops delivery */
+  altRequired: { def: 'warn', choices: ['error', 'warn'] },
   /** short picture description, in characters (Börsenverein aim). A chart's long description is separate. */
   altMaxChars: { def: 140, min: 40, max: 500 },
   /** resolution tag written on every JPEG and PNG, and the render size of a picture taken from a PDF (points × this / 72) */

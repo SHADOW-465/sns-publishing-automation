@@ -251,10 +251,11 @@ test('V3 rows 16–20: heading space and size, contents indent, footnote indent 
   assert.match(css, /p\.Nota-al-pie\n\{\ntext-indent:0em;/)
 })
 
-test('A11Y-01: a picture without a description stops delivery unless the client waived it', () => {
-  assert.equal(ruleById.get('A11Y-01')!.safe, 'error')
-  setSettings({ altRequired: 'warn' })
-  assert.equal(settings().altRequired, 'warn')
+test('A11Y-01: a picture without a description warns by default and can be tightened to error', () => {
+  assert.equal(ruleById.get('A11Y-01')!.safe, 'warn')
+  setSettings({ altRequired: 'error' })
+  assert.equal(settings().altRequired, 'error')
+  setSettings({})
 })
 
 test('phase 2: plain settings come from one schema; the new structural rules change the package', async () => {

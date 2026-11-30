@@ -38,7 +38,7 @@ test('a missing setting falls back to the standard of the chosen type, not to on
   assert.equal(acc.titlePageAs, 'text', 'Accessible EPUB: real text (WCAG 1.4.5)')
   assert.equal(std.stdEmphasis, 'semantic')
   assert.equal(std.altRequired, 'warn')
-  assert.equal(acc.altRequired, 'error')
+  assert.equal(acc.altRequired, 'warn')
   assert.equal(std.defaultProfile, 'standard')
   assert.equal(acc.defaultProfile, 'accessible')
   assert.equal(pdf.uaChapterLevel, 2)

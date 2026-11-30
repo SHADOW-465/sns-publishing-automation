@@ -4,6 +4,7 @@ import { PDFDocument, StandardFonts } from 'pdf-lib'
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs'
 import { packageEpub } from '../src/engine/epub/package.ts'
 import { claimsCheck } from '../src/engine/check/gate.ts'
+import { checkEpubBytes } from '../src/engine/check/epub.ts'
 import { conformance } from '../src/engine/check/conform.ts'
 import { DEFAULT_SETTINGS, setSettings } from '../src/engine/settings.ts'
 import { analyzePdf } from '../src/engine/pdfepub/analyze.ts'
@@ -107,6 +108,27 @@ describe('Phase 5 export gate fixes', () => {
       assert.doesNotMatch(tocStripped, /class="toc_pg"/)
       assert.match(tocStripped, /class="toc_c"/)
       assert.deepEqual(conformance(stripped.files, { ...DEFAULT_SETTINGS, tocPageNumbers: 'strip' }).filter((m) => m.startsWith('NAV-02')), [])
+    } finally {
+      setSettings({})
+    }
+  })
+
+  it('A11Y-01: missing picture descriptions warn by default without blocking and keep warning text', () => {
+    assert.equal(DEFAULT_SETTINGS.altRequired, 'warn')
+    try {
+      setSettings({})
+      const built = packageEpub({
+        meta: META,
+        sections: [{ file: 'ch1.xhtml', id: 'ch1', type: 'chapter', nav: 'Ch 1', title: 'Ch 1', body: '<section><h1>Ch 1</h1><p><img alt="" src="images/pg-1.jpg"/></p></section>' }],
+        cover: { path: 'images/cover.png', data: PNG },
+        images: [{ path: 'images/pg-1.jpg', data: PNG }],
+        usedClasses: new Map(), bodyDecls: {}, review: [],
+      })
+      const report = checkEpubBytes(built.epub)
+      const findings = report.groups.flatMap((g) => g.findings).filter((f) => /has no description/.test(f.msg))
+      assert.equal(findings.length, 1)
+      assert.equal(findings[0].level, 'warn')
+      assert.match(findings[0].msg, /Picture images\/pg-1\.png has no description\. Describe it, or mark it as decorative\./)
     } finally {
       setSettings({})
     }

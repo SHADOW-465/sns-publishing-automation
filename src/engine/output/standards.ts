@@ -60,7 +60,7 @@ put(EPUB, 'PG-02', T('A Word manuscript with no page breaks takes its page marke
 put(EPUB, 'PG-03', T('Small caps a Word file dropped are recovered from the print PDF, where the letters are drawn at capital width.', 'The client’s finished files set small caps; a PDF-to-Word file often loses the property', true))
 put(A, 'NAV-02', T('Print-PDF books copy the printed contents page (with page-list); other routes strip printed page numbers from the contents page.', 'EPUB Accessibility 1.1 (page navigation)', 'auto'))
 put(A, 'TBL-01', T('A table has header cells, so a screen reader can say which column a cell is in.', 'WCAG 2.2 1.3.1 (H43)', 'th'))
-put(A, 'A11Y-01', T('A picture that carries information must have a description, or be marked as decoration, before delivery.', 'WCAG 2.2 1.1.1', 'error'))
+put(A, 'A11Y-01', T('Pictures without a description are listed as warnings so a person can describe them or mark them as decoration before certification.', 'WCAG 2.2 1.1.1', 'warn'))
 put(A, 'STD-13', T('A decorative picture gets an empty description, which a screen reader skips.', 'WCAG 2.2 1.1.1; HTML 4.7.5.1', 'empty'))
 put(A, 'TYP-01', T('Body text follows the printed page. Justified text is allowed but harder for some readers.', 'WCAG 2.2 1.4.8 (advanced level)'))
 put(A, 'TYP-07', T('Extracts and verse are sized as a percentage of the body text, so readers can still enlarge them.', 'WCAG 2.2 1.4.4 Resize text'))
@@ -149,7 +149,6 @@ export function outputViolations(kind: OutputKind, s: HouseSettings, claims: Pac
     if (tag && !/^h[1-6]$/.test(tag)) err('HD-07', `This Accessible EPUB would write chapter titles as <${tag}>, which is not a heading. Screen readers need real headings (EPUB Accessibility 1.1, WCAG 2.2 1.3.1). Change the chapter-title template to a heading, or choose Standard EPUB.`)
     if (s.chapterOpener === 'split') err('HD-10', 'This Accessible EPUB would turn each chapter opening into two ordinary paragraphs, with no heading. Screen readers need a real heading (WCAG 2.2 1.3.1). Use “Number and title inside one heading”, or choose Standard EPUB.')
     if (s.titlePageAs === 'image') err('FM-03', 'This Accessible EPUB would show the title page as a picture of text. A picture of text cannot be resized or read by software (WCAG 2.2 1.4.5). Rebuild the title page as text, or choose Standard EPUB.')
-    if (s.altRequired === 'warn') warn('A11Y-01', 'Pictures without a description will only warn, not stop delivery. WCAG 2.2 1.1.1 asks for a description of every picture that carries information. A person should confirm the empty ones are decorative.')
     if (s.tocPageNumbers === 'show') warn('NAV-02', 'The contents page would show printed page numbers. In an Accessible EPUB the print page numbers belong in the page list (EPUB Accessibility 1.1); the numbers in the contents are not wrong, but they are not what the standard asks.')
     if (s.tableHeaders === 'reference') warn('TBL-01', 'Tables would have no header cells, so a screen reader cannot say which column a cell belongs to (WCAG 2.2 1.3.1). This needs the accessibility waiver.')
   }
