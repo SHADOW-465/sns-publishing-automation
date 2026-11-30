@@ -1,7 +1,7 @@
 import { type PdfBook, type PLine, type PdfRole, type PdfStyleInfo, columnStarts, columnOf, titleCase } from './analyze.ts'
 import { extractFootnotes } from './notes.ts'
 import { noteRef, noteLabel, figureWrap, longDescHtml } from '../epub/markup.ts'
-import { joinRaisedLines, markSmallCapRuns, repairOrdinalHtml, type ImgBox, type FillBox } from '../pdf/layout.ts'
+import { isBoldFont, joinRaisedLines, markSmallCapRuns, repairOrdinalHtml, type ImgBox, type FillBox } from '../pdf/layout.ts'
 import { detectVectorRegions, maskToTransparentPng } from '../pdf/decor.ts'
 import { smallCapsSpan } from '../indesign/inline.ts'
 import { imageObject, type Raster } from '../pdf/raster.ts'
@@ -279,6 +279,49 @@ export function detectOpenerOrnaments(
     }
   }
   return { byPage, assets }
+}
+
+/**
+ * Inline CSS declarations to preserve a print opener label or chapter-number span's font look
+ * relative to its title line: font-family (sans-serif/serif), font-weight (bold/normal),
+ * letter-spacing from measured character advance, and font-size from cap-height ratio.
+ */
+export function openerHeadSpanStyle(line: PLine, titleLine: PLine | undefined, isLabel: boolean): string {
+  const decls: string[] = []
+  const fam = fontFamilyOf([line.font])
+  const titleFam = titleLine ? fontFamilyOf([titleLine.font]) : undefined
+  if ((isLabel && fam === 'sans-serif') || (titleFam && fam !== titleFam)) {
+    decls.push(`font-family:${fam};`)
+  }
+  const bold = isBoldFont(line.font) || (line.runs.length > 0 && line.runs.every((r) => r.bold))
+  const titleBold = titleLine ? isBoldFont(titleLine.font) || (titleLine.runs.length > 0 && titleLine.runs.every((r) => r.bold)) : false
+  if (isLabel) {
+    if (bold) decls.push('font-weight:bold;')
+  } else if (titleLine && bold !== titleBold) {
+    decls.push(`font-weight:${bold ? 'bold' : 'normal'};`)
+  }
+  const txt = line.text.trim()
+  const n = txt.length
+  if (n >= 2 && line.size > 0 && line.x1 > line.x0) {
+    const allCaps = txt === txt.toLocaleUpperCase() && /\p{Lu}/u.test(txt)
+    const normalEm = allCaps ? 0.62 : 0.5
+    const measuredEm = (line.x1 - line.x0) / (n * line.size)
+    const extra = measuredEm - normalEm
+    if (extra >= 0.06) {
+      const ls = Math.min(0.5, Math.round(extra * 100) / 100)
+      decls.push(`letter-spacing:${ls}em;`)
+    }
+  }
+  if (titleLine && titleLine.size > 0 && line.size > 0) {
+    const capFactor = (f: string) => (fontFamilyOf([f]) === 'sans-serif' ? 0.72 : 0.68)
+    const capRatio = (line.size * capFactor(line.font)) / (titleLine.size * capFactor(titleLine.font))
+    const pct = Math.max(30, Math.min(180, Math.round(capRatio * 100)))
+    const thresh = isLabel ? 8 : 15
+    if (Math.abs(pct - 100) >= thresh) {
+      decls.push(`font-size:${pct}%;`)
+    }
+  }
+  return decls.join('')
 }
 
 /** The <img> for a resolved picture, plus a long-description paragraph when the spec gave one. */
@@ -1568,14 +1611,18 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
           h0.font !== h1.font ||
           (h0.text === h0.text.toLocaleUpperCase() && /\p{Ll}/u.test(h1.text))
         if (separated && shortLabel && diffStyle) {
-          const pct = h0.size < h1.size * 0.85 ? Math.max(35, Math.min(85, Math.round((h0.size / h1.size) * 100))) : undefined
-          labelStyleStr = `${pct ? `font-size:${pct}%;` : ''}${ornPadDecl}`
+          const spanLook = openerHeadSpanStyle(h0, h1, true)
+          labelStyleStr = `${spanLook}${ornPadDecl}`
           const styleAttr = labelStyleStr ? ` style="${labelStyleStr}"` : ''
           labelHtml = `<span class="ch-label${ornCls}"${styleAttr}>${segHtml(s.title[0])}</span>`
           restTitleHtml = `<span class="${titCls}">${s.title.slice(1).map(segHtml).join(' ')}</span>`
         }
       }
-      const numStyleAttr = ornPadDecl ? ` style="${ornPadDecl}"` : ''
+      const numLook = s.number !== undefined && s.headLines && s.headLines.length >= 2 && s.headLines[0].font !== s.headLines[1].font
+        ? openerHeadSpanStyle(s.headLines[0], s.headLines[1], false)
+        : ''
+      const numStyleStr = `${numLook}${ornPadDecl}`
+      const numStyleAttr = numStyleStr ? ` style="${numStyleStr}"` : ''
       // split: two plain paragraphs and no chapter id (one correction sheet). The default keeps number and title
       // inside one heading, which is what the Crowood ceramics reference does.
       heading = s.type === 'chapter' && settings().chapterOpener === 'split'

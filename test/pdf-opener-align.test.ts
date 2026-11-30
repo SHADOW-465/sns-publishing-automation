@@ -120,3 +120,73 @@ test('PDF chapter opener keeps print centre alignment with default settings', as
     setSettings(prev)
   }
 })
+
+test('opener label line keeps print bold, sans-serif, letter-spacing, and cap-height size ratio', async () => {
+  const prev = settings()
+  try {
+    setSettings({ ...prev, markup: {} })
+    const pages = [
+      {
+        index: 0, width: 477, height: 684,
+        lines: [
+          mkLine(0, 'INTRODUCTION', 216, 321, 108, 11, 'GillSansMTPro-Bold', { bold: true }),
+          mkLine(0, 'Immune Nation', 171, 366, 132, 28, 'AngieSansStd-Regular'),
+          mkLine(0, 'Body line one with full text column width for alignment check.', 90, 447, 250, 12, 'GaramondPremrPro'),
+          mkLine(0, 'Body line two with full text column width for alignment check.', 90, 447, 266, 12, 'GaramondPremrPro'),
+        ],
+        images: [], fills: [], rules: { h: [], v: [] }, shades: [], drawings: [],
+      },
+      {
+        index: 1, width: 477, height: 684,
+        lines: [
+          mkLine(1, 'CHAPTER 1', 210, 310, 102, 12, 'Helvetica-Bold', { bold: true }),
+          mkLine(1, 'First Steps', 171, 366, 132, 28, 'GaramondPremrPro'),
+          mkLine(1, 'Body line one on chapter one with full column width here.', 90, 447, 250, 12, 'GaramondPremrPro'),
+          mkLine(1, 'Body line two on chapter one with full column width here.', 90, 447, 266, 12, 'GaramondPremrPro'),
+        ],
+        images: [], fills: [], rules: { h: [], v: [] }, shades: [], drawings: [],
+      },
+    ]
+    const book = {
+      doc: null as never,
+      pages,
+      numbers: [7, 15],
+      styles: [
+        { key: 'GillSansMTPro-Bold 11', role: 'subhead' as const, count: 1, samples: ['INTRODUCTION'], unsure: false, reason: '' },
+        { key: 'Helvetica-Bold 12', role: 'chapter-number' as const, count: 1, samples: ['CHAPTER 1'], unsure: false, reason: '' },
+        { key: 'AngieSansStd-Regular 28', role: 'title' as const, count: 1, samples: ['Immune Nation'], unsure: false, reason: '' },
+        { key: 'GaramondPremrPro 28', role: 'title' as const, count: 1, samples: ['First Steps'], unsure: false, reason: '' },
+        { key: 'GaramondPremrPro 12', role: 'body' as const, count: 4, samples: ['Body'], unsure: false, reason: '' },
+      ],
+      bodyKey: 'GaramondPremrPro 12',
+      bodySize: 12,
+      brand: '#333333',
+      front: [],
+      meta: { title: 'Test Book', subtitle: '', authors: 'Author', publisher: 'Pub', language: 'en', printIsbn: '', eisbn: '', rights: '', certifiedBy: '', conformsTo: '' },
+    } as unknown as PdfBook
+    const res = await buildPdfEpub(book, { styles: book.styles, meta: book.meta, rules: rulesFor('en'), cover: { name: 'cover.jpg', data: TINY_JPG } }, { page: async () => null } as never)
+    const intro = text(res.files.get('OEBPS/intro.xhtml')!)
+    const ch1 = text(res.files.get('OEBPS/chapter01.xhtml')!)
+
+    const labelMatch = intro.match(/<span class="ch-label" style="([^"]+)">/)
+    assert.ok(labelMatch, `expected styled span.ch-label in intro:\n${intro}`)
+    const labelStyle = labelMatch[1]
+    assert.match(labelStyle, /font-family:sans-serif;/)
+    assert.match(labelStyle, /font-weight:bold;/)
+    assert.match(labelStyle, /letter-spacing:0\.\d+em;/)
+    const pctMatch = labelStyle.match(/font-size:(\d+)%;/)
+    assert.ok(pctMatch, `expected font-size in ${labelStyle}`)
+    const pct = Number(pctMatch[1])
+    const expectedRatioPct = (11 / 28) * 100
+    assert.ok(Math.abs(pct - expectedRatioPct) / expectedRatioPct <= 0.1, `expected font-size within ±10% of ${expectedRatioPct.toFixed(1)}%, got ${pct}%`)
+
+    // Chapter number in distinct bold sans font also keeps its font look
+    const numMatch = ch1.match(/<span class="ch-num" style="([^"]+)">CHAPTER 1<\/span>/)
+    assert.ok(numMatch, `expected styled span.ch-num in ch1:\n${ch1}`)
+    assert.match(numMatch[1], /font-family:sans-serif;/)
+    assert.match(numMatch[1], /font-weight:bold;/)
+    assert.match(numMatch[1], /letter-spacing:0\.\d+em;/)
+  } finally {
+    setSettings(prev)
+  }
+})
