@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { buildPdfEpub, detectOpenerOrnaments, imageWidthPct, pdfImgHtml } from '../src/engine/pdfepub/build.ts'
 import { pageLayout } from '../src/engine/pdf/layout.ts'
+import { sampleInkRatio } from '../src/engine/pdf/raster.ts'
 import type { PdfBook, PLine } from '../src/engine/pdfepub/analyze.ts'
 import { rulesFor } from '../src/engine/epub/imprint.ts'
 import { text } from '../src/engine/zip.ts'
@@ -224,4 +225,93 @@ test('image painted under ExtGState ca 0.3 records alpha and rasterises at ~70%+
   const solidMin = await minLum(solidJpg)
   assert.ok(tintedMin >= 170 && tintedMin <= 190, `expected ca=0.3 darkest pixel ~178 (70% white), got ${tintedMin}`)
   assert.ok(solidMin <= 15, `expected full-ink darkest pixel ~0, got ${solidMin}`)
+})
+
+test('opener ornament samples rendered page above first line: synthetic ink ratio 0.35 fades asset median to 255 - 0.35*(255 - orig)', async () => {
+  // Original ornament: 64x64 with a dark grey (100) motif on white (255) background
+  const origVal = 100
+  const mkMotif = (val: number, w = 64, h = 64) => {
+    const data = new Uint8ClampedArray(w * h * 4)
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const inside = x >= 16 && x < 48 && y >= 8 && y < h - 8
+        const v = inside ? val : 255
+        const i = (y * w + x) * 4
+        data[i] = data[i + 1] = data[i + 2] = v
+        data[i + 3] = 255
+      }
+    }
+    return { width: w, height: h, kind: 3, data }
+  }
+  const origJpg = await nodeRaster.image(mkMotif(origVal), { l: 0, t: 0, r: 1, b: 1 }, 64)
+  assert.ok(origJpg)
+
+  // Synthetic rendered page slice (top 75% of the ornament, above first head line) at 0.35 effective opacity
+  const expectedVal = Math.round(255 - 0.35 * (255 - origVal)) // 201
+  const sliceCanvas = createCanvas(64, 48)
+  const sctx = sliceCanvas.getContext('2d')
+  sctx.fillStyle = '#ffffff'
+  sctx.fillRect(0, 0, 64, 48)
+  sctx.fillStyle = `rgb(${expectedVal},${expectedVal},${expectedVal})`
+  sctx.fillRect(16, 8, 32, 40)
+  const slicePng = new Uint8Array(await sliceCanvas.encode('png'))
+
+  // Direct ratio check
+  const decSlice = (await nodeRaster.decode!(slicePng))!
+  const decOrig = (await nodeRaster.decode!(origJpg))!
+  const ratio = sampleInkRatio(decSlice, decOrig, 48 / 64)
+  assert.ok(ratio !== undefined && Math.abs(ratio - 0.35) < 0.04, `expected ink ratio ~0.35, got ${ratio}`)
+
+  // End-to-end through buildPdfEpub
+  const orn = { id: 'flower', x0: 210, y0: 54, x1: 300, y1: 144, crop: { l: 0, t: 0, r: 1, b: 1 }, jpeg: origJpg }
+  const pages = [
+    {
+      index: 0, width: 477, height: 684,
+      lines: [
+        mkLine(0, '1', 260, 278, 129, 36, 'NumFont'),
+        mkLine(0, 'First Chapter', 160, 377, 165, 33, 'HeadFont'),
+        mkLine(0, 'Body line one with full column width for alignment.', 90, 447, 250, 12, 'BodyFont'),
+      ],
+      images: [orn], fills: [], rules: { h: [], v: [] }, shades: [], drawings: [],
+    },
+    {
+      index: 1, width: 477, height: 684,
+      lines: [
+        mkLine(1, '2', 260, 278, 129, 36, 'NumFont'),
+        mkLine(1, 'Second Chapter', 160, 377, 165, 33, 'HeadFont'),
+        mkLine(1, 'Body line two with full column width for alignment.', 90, 447, 250, 12, 'BodyFont'),
+      ],
+      images: [orn], fills: [], rules: { h: [], v: [] }, shades: [], drawings: [],
+    },
+  ]
+  const book = {
+    doc: { getPage: async () => ({}) },
+    pages,
+    numbers: [1, 10],
+    styles: [
+      { key: 'NumFont 36', role: 'chapter-number' as const, count: 2, samples: ['1'], unsure: false, reason: '' },
+      { key: 'HeadFont 33', role: 'title' as const, count: 2, samples: ['First Chapter'], unsure: false, reason: '' },
+      { key: 'BodyFont 12', role: 'body' as const, count: 2, samples: ['Body'], unsure: false, reason: '' },
+    ],
+    bodySize: 12,
+    brand: '#333333',
+    front: [],
+    meta: { title: 'Test Book', subtitle: '', authors: 'Author', publisher: 'Pub', language: 'en', printIsbn: '', eisbn: '', rights: '', certifiedBy: '', conformsTo: '' },
+  } as unknown as PdfBook
+
+  const fakeRaster = {
+    ...nodeRaster,
+    page: async () => slicePng,
+  }
+  const res = await buildPdfEpub(book, { styles: book.styles, meta: book.meta, rules: rulesFor('en'), cover: { name: 'cover.jpg', data: TINY_JPG } }, fakeRaster)
+  const assetBytes = res.files.get('OEBPS/images/opener-ornament.jpg')!
+  const decOut = (await nodeRaster.decode!(assetBytes))!
+  const nonWhite: number[] = []
+  for (let i = 0; i < decOut.data.length; i += 4) {
+    const g = Math.round(0.299 * decOut.data[i] + 0.587 * decOut.data[i + 1] + 0.114 * decOut.data[i + 2])
+    if (g < 245) nonWhite.push(g)
+  }
+  nonWhite.sort((a, b) => a - b)
+  const median = nonWhite[Math.floor(nonWhite.length / 2)]
+  assert.ok(Math.abs(median - expectedVal) <= 10, `expected faded asset median ~${expectedVal}, got ${median}`)
 })

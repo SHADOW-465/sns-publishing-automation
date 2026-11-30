@@ -50,4 +50,18 @@ export const browserRaster: Raster = {
     out.getContext('2d')!.drawImage(canvas, box.x0 * scale, box.y0 * scale, out.width, out.height, 0, 0, out.width, out.height)
     return format === 'png' ? new Uint8Array(await (await out.convertToBlob({ type: 'image/png' })).arrayBuffer()) : jpeg(out, quality())
   },
+  async decode(bytes) {
+    const copy = new Uint8Array(bytes.byteLength)
+    copy.set(bytes)
+    const bmp = await createImageBitmap(new Blob([copy]))
+    try {
+      const c = new OffscreenCanvas(bmp.width, bmp.height)
+      const ctx = c.getContext('2d')!
+      ctx.drawImage(bmp, 0, 0)
+      const { data } = ctx.getImageData(0, 0, bmp.width, bmp.height)
+      return { width: bmp.width, height: bmp.height, data }
+    } finally {
+      bmp.close()
+    }
+  },
 }

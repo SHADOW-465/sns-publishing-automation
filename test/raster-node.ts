@@ -1,5 +1,5 @@
 // Node implementation of Raster (CLI / tests) using @napi-rs/canvas, which pdf.js installs.
-import { createCanvas, ImageData } from '@napi-rs/canvas'
+import { createCanvas, ImageData, loadImage } from '@napi-rs/canvas'
 import { toRGBA, type Raster } from '../src/engine/pdf/raster.ts'
 import { settings } from '../src/engine/settings.ts'
 
@@ -39,5 +39,13 @@ export const nodeRaster: Raster = {
     const out = createCanvas(Math.round((box.x1 - box.x0) * scale), Math.round(height))
     out.getContext('2d').drawImage(canvas, box.x0 * scale, box.y0 * scale, out.width, out.height, 0, 0, out.width, out.height)
     return new Uint8Array(format === 'png' ? await out.encode('png') : await out.encode('jpeg', settings().imageJpegQuality))
+  },
+  async decode(bytes) {
+    const img = await loadImage(Buffer.from(bytes))
+    const c = createCanvas(img.width, img.height)
+    const ctx = c.getContext('2d')
+    ctx.drawImage(img, 0, 0)
+    const { data } = ctx.getImageData(0, 0, img.width, img.height)
+    return { width: img.width, height: img.height, data }
   },
 }

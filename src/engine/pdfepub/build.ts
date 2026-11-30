@@ -4,7 +4,7 @@ import { noteRef, noteLabel, figureWrap, longDescHtml } from '../epub/markup.ts'
 import { isBoldFont, joinRaisedLines, markSmallCapRuns, repairOrdinalHtml, type ImgBox, type FillBox } from '../pdf/layout.ts'
 import { detectVectorRegions, maskToTransparentPng } from '../pdf/decor.ts'
 import { smallCapsSpan } from '../indesign/inline.ts'
-import { imageObject, type Raster } from '../pdf/raster.ts'
+import { imageObject, sampleInkRatio, type Raster } from '../pdf/raster.ts'
 import { esc } from '../xml.ts'
 import { labelsFor, sectionTypeOf, SECTION_META, type SectionType } from '../epub/locale.ts'
 import { packageEpub, type BookMeta, type ReviewItem, type Section, type ImageOut } from '../epub/package.ts'
@@ -225,8 +225,8 @@ export function detectOpenerOrnaments(
   pages: { index: number; width: number; height: number; lines: PLine[]; images: ImgBox[] }[],
   roleOf: (l: PLine) => PdfRole,
   _colWidth?: number,
-): { byPage: Map<number, { im: ImgBox; asset: OpenerOrnamentAsset; overlap: number; heightEm: number; padTopEm: number; barePadTopEm: number }>; assets: OpenerOrnamentAsset[] } {
-  type Cand = { pageIdx: number; im: ImgBox; firstLine: PLine; isNum: boolean; overlap: number; heightEm: number; padTopEm: number; barePadTopEm: number; hashKey: string; boxKey: string }
+): { byPage: Map<number, { im: ImgBox; asset: OpenerOrnamentAsset; overlap: number; heightEm: number; padTopEm: number; barePadTopEm: number; firstTop: number }>; assets: OpenerOrnamentAsset[] } {
+  type Cand = { pageIdx: number; im: ImgBox; firstLine: PLine; firstTop: number; isNum: boolean; overlap: number; heightEm: number; padTopEm: number; barePadTopEm: number; hashKey: string; boxKey: string }
   const cands: Cand[] = []
   for (const page of pages) {
     if (!page.images.length) continue
@@ -251,7 +251,7 @@ export function detectOpenerOrnaments(
       const barePadTopEm = heightEm
       const hashKey = `h:${bytesFingerprint(im.jpeg)}`
       const boxKey = `b:${Math.round(im.x0 / 8)}:${Math.round(im.y0 / 8)}:${Math.round(w / 8)}:${Math.round(h / 8)}`
-      cands.push({ pageIdx: page.index, im, firstLine, isNum, overlap, heightEm, padTopEm, barePadTopEm, hashKey, boxKey })
+      cands.push({ pageIdx: page.index, im, firstLine, firstTop, isNum, overlap, heightEm, padTopEm, barePadTopEm, hashKey, boxKey })
     }
   }
   const byHash = new Map<string, Cand[]>()
@@ -260,7 +260,7 @@ export function detectOpenerOrnaments(
     ;(byHash.get(c.hashKey) ?? (byHash.set(c.hashKey, []), byHash.get(c.hashKey)!)).push(c)
     ;(byBox.get(c.boxKey) ?? (byBox.set(c.boxKey, []), byBox.get(c.boxKey)!)).push(c)
   }
-  const byPage = new Map<number, { im: ImgBox; asset: OpenerOrnamentAsset; overlap: number; heightEm: number; padTopEm: number; barePadTopEm: number }>()
+  const byPage = new Map<number, { im: ImgBox; asset: OpenerOrnamentAsset; overlap: number; heightEm: number; padTopEm: number; barePadTopEm: number; firstTop: number }>()
   const assets: OpenerOrnamentAsset[] = []
   const usedCands = new Set<Cand>()
   const groups = [...byHash.values(), ...byBox.values()].sort((a, b) => b.length - a.length)
@@ -276,7 +276,7 @@ export function detectOpenerOrnaments(
     assets.push(asset)
     for (const c of fresh) {
       usedCands.add(c)
-      byPage.set(c.pageIdx, { im: c.im, asset, overlap: c.overlap, heightEm: c.heightEm, padTopEm: c.padTopEm, barePadTopEm: c.barePadTopEm })
+      byPage.set(c.pageIdx, { im: c.im, asset, overlap: c.overlap, heightEm: c.heightEm, padTopEm: c.padTopEm, barePadTopEm: c.barePadTopEm, firstTop: c.firstTop })
     }
   }
   return { byPage, assets }
@@ -556,6 +556,49 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     .sort((a, b) => a - b)
   const bodyColWidth = colWidths.length ? colWidths[Math.floor(colWidths.length / 2)] : (book.pages[0]?.width ?? 480) * 0.72
   const openerOrnaments = detectOpenerOrnaments(book.pages, roleOf, bodyColWidth)
+  // Calibrate opener ornament opacity against the rendered PDF page (captures group luminosity SMasks etc.)
+  if (book.doc && raster.decode && openerOrnaments.assets.length) {
+    for (const asset of openerOrnaments.assets) {
+      const entry = [...openerOrnaments.byPage.entries()].find(([, v]) => v.asset === asset)
+      if (!entry) continue
+      const [pageIdx, info] = entry
+      const p = book.pages[pageIdx]
+      if (!p) continue
+      const { im, firstTop } = info
+      const imH = im.y1 - im.y0
+      const sampleY1 = Math.min(im.y1, firstTop - 2)
+      const sliceH = sampleY1 - im.y0
+      if (imH <= 0 || sliceH < Math.max(8, imH * 0.15)) continue
+      const frac = Math.min(1, sliceH / imH)
+      try {
+        const pdfPage = await book.doc.getPage((p.src ?? pageIdx) + 1)
+        const vx0 = p.xOrigin ?? 0
+        const rect = {
+          x0: Math.max(0, im.x0 - vx0),
+          y0: Math.max(0, im.y0),
+          x1: Math.min(p.width, im.x1 - vx0),
+          y1: Math.min(p.height, sampleY1),
+        }
+        if (rect.x1 - rect.x0 < 8 || rect.y1 - rect.y0 < 8) continue
+        const heightPx = Math.max(24, Math.round((rect.y1 - rect.y0) * (120 / 72)))
+        const renderedBytes = await raster.page(pdfPage, heightPx, rect, 'png')
+        const [rendered, decoded] = await Promise.all([raster.decode(renderedBytes), raster.decode(asset.data)])
+        if (!rendered || !decoded) continue
+        const ratio = sampleInkRatio(rendered, decoded, frac)
+        if (ratio !== undefined) {
+          const faded = await raster.image(
+            { width: decoded.width, height: decoded.height, kind: 3, data: decoded.data },
+            { l: 0, t: 0, r: 1, b: 1 },
+            Math.max(decoded.width, decoded.height),
+            ratio,
+          )
+          if (faded) asset.data = faded
+        }
+      } catch {
+        // fall back to the decoded image asset if page rendering is unavailable
+      }
+    }
+  }
   for (const a of openerOrnaments.assets) images.push({ path: a.path, data: a.data })
   // Contents page decorative border (full-page ImageMask, e.g. leafy corner frame): rasterise to a transparent PNG background
   let tocFramePath: string | undefined
