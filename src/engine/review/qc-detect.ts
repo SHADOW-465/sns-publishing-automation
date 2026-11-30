@@ -184,7 +184,8 @@ function hyphens(docs: Doc[], add: Add) {
         else hy.set(k, { d, at: at + (w.index ?? 0), n: 1, shown: w[0] })
       }
       // a line-end hyphen the build left in the middle of a paragraph: "recon- figura"
-      const left = s.match(/\p{Ll}{2,}-\s+\p{Ll}{2,}/u)
+      // a suspended compound ("pro- and anti-", "pre- and post-", "up- or downstream", "Vor- und Nachteile") keeps its hyphen: never offer to join it
+      const left = [...s.matchAll(/\p{Ll}{2,}-\s+(\p{Ll}{2,})/gu)].find((m) => !SUSPENDED_JOINERS.has(m[1].toLowerCase()))
       if (left) add({ level: 'warn', heading: 'text', kind: 'Line-end hyphens left in the text', rule: 'TXT-010', msg: `A line-end hyphen is still in the text: “${left[0].replace(/\s+/g, ' ')}”.`, file: d.file, ...pageAt(d, at), source: 'Hyphen check', snippet: left[0] })
     }
     if (soft) add({ level: 'warn', heading: 'text', kind: 'Soft hyphens', rule: 'TXT-010', msg: `${soft} soft hyphen${soft === 1 ? '' : 's'} (invisible, from InDesign) in this file. The rule says there are none.`, file: d.file, ...pageAt(d, firstSoft), source: 'Hyphen check' })
@@ -195,6 +196,9 @@ function hyphens(docs: Doc[], add: Add) {
     add({ level: 'warn', heading: 'text', kind: 'Hyphens: kept in one place, joined in another', rule: 'TXT-010', msg: `“${v.shown}” is hyphenated ${v.n} time${v.n === 1 ? '' : 's'} but also written “${joined}”. Which does the book use?`, file: v.d.file, ...pageAt(v.d, v.at), source: 'Hyphen check', snippet: v.shown })
   }
 }
+
+/** Words that follow the hyphen of a suspended compound ("pro- and anti-"); a line-end split before one of these is not a split word. */
+export const SUSPENDED_JOINERS = new Set(['and', 'or', 'nor', 'to', 'than', 'versus', 'vs', 'und', 'oder', 'bis', 'sowie', 'noch', 'et', 'ou', 'ni'])
 
 // ------------------------------------------------------------------ Footnote links (SEM-005)
 function noteLinks(docs: Doc[], add: Add) {
