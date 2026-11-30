@@ -77,8 +77,10 @@ interface PSec {
   /** marker of the page the heading is on, in front of it */
   lead?: string
   parent?: string
-  /** CSS class of a repeating decorative ornament placed behind this section's opener heading */
+  /** CSS class of a repeating decorative ornament placed behind this section's first opener line */
   openerOrnament?: string
+  /** PDF page index of the opener ornament, for per-page padding-top calculation */
+  openerOrnPage?: number
   /** PDF lines of the section's opener heading, for measuring print alignment */
   headLines?: PLine[]
 }
@@ -211,35 +213,42 @@ export interface OpenerOrnamentAsset {
   cls: string
   widthPct: number
   padTopEm: number
+  overlap: number
 }
 
 /**
  * Detect decorative ornaments that repeat at the same position (or with the same image bytes)
  * on 2+ chapter/section opener pages. Returns the matched images by PDF page index and the
- * deduplicated assets to place as CSS backgrounds behind the opener headings.
+ * deduplicated assets to place as CSS backgrounds behind the first opener line only.
  */
 export function detectOpenerOrnaments(
   pages: { index: number; width: number; height: number; lines: PLine[]; images: ImgBox[] }[],
   roleOf: (l: PLine) => PdfRole,
   colWidth: number,
-): { byPage: Map<number, { im: ImgBox; asset: OpenerOrnamentAsset }>; assets: OpenerOrnamentAsset[] } {
-  type Cand = { pageIdx: number; im: ImgBox; headTop: number; headSize: number; hashKey: string; boxKey: string }
+): { byPage: Map<number, { im: ImgBox; asset: OpenerOrnamentAsset; overlap: number; padTopEm: number; barePadTopEm: number }>; assets: OpenerOrnamentAsset[] } {
+  type Cand = { pageIdx: number; im: ImgBox; firstLine: PLine; isNum: boolean; overlap: number; padTopEm: number; barePadTopEm: number; hashKey: string; boxKey: string }
   const cands: Cand[] = []
   for (const page of pages) {
     if (!page.images.length) continue
-    const headLines = page.lines.filter((l) => l.y < page.height * 0.5 && (roleOf(l) === 'chapter-number' || roleOf(l) === 'title' || isLabelLine(l.text.trim())))
+    const headLines = page.lines.filter((l) => l.y < page.height * 0.5 && (roleOf(l) === 'chapter-number' || roleOf(l) === 'title' || isLabelLine(l.text.trim()) || (roleOf(l) === 'subhead' && !!sectionTypeOf(l.text.trim()))))
     if (!headLines.length) continue
-    const headTop = Math.min(...headLines.map((l) => l.y - l.size))
-    const headSize = Math.max(...headLines.map((l) => l.size))
+    const firstLine = headLines.reduce((a, b) => (a.y <= b.y ? a : b))
+    const firstTop = firstLine.y
+    const lineHeight = Math.max(firstLine.size, (firstLine.base ?? firstLine.y + firstLine.size) - firstLine.y)
+    const lineSize = Math.max(8, firstLine.size)
+    const isNum = roleOf(firstLine) === 'chapter-number'
     for (const im of page.images) {
       if (!im.jpeg) continue
       const w = Math.abs(im.x1 - im.x0)
       const h = Math.abs(im.y1 - im.y0)
       if (w <= 0 || h <= 0) continue
       if (im.y0 >= page.height * 0.5 || w >= page.width * 0.85 || h >= page.height * 0.5) continue
+      const overlap = Math.max(0, Math.min(1, (im.y1 - firstTop) / lineHeight))
+      const padTopEm = Math.max(0, Math.min(12, Math.round(((h - overlap * lineHeight) / lineSize) * 100) / 100))
+      const barePadTopEm = Math.max(0.5, Math.min(12, Math.round((h / lineSize) * 100) / 100))
       const hashKey = `h:${bytesFingerprint(im.jpeg)}`
       const boxKey = `b:${Math.round(im.x0 / 8)}:${Math.round(im.y0 / 8)}:${Math.round(w / 8)}:${Math.round(h / 8)}`
-      cands.push({ pageIdx: page.index, im, headTop, headSize, hashKey, boxKey })
+      cands.push({ pageIdx: page.index, im, firstLine, isNum, overlap, padTopEm, barePadTopEm, hashKey, boxKey })
     }
   }
   const byHash = new Map<string, Cand[]>()
@@ -248,7 +257,7 @@ export function detectOpenerOrnaments(
     ;(byHash.get(c.hashKey) ?? (byHash.set(c.hashKey, []), byHash.get(c.hashKey)!)).push(c)
     ;(byBox.get(c.boxKey) ?? (byBox.set(c.boxKey, []), byBox.get(c.boxKey)!)).push(c)
   }
-  const byPage = new Map<number, { im: ImgBox; asset: OpenerOrnamentAsset }>()
+  const byPage = new Map<number, { im: ImgBox; asset: OpenerOrnamentAsset; overlap: number; padTopEm: number; barePadTopEm: number }>()
   const assets: OpenerOrnamentAsset[] = []
   const usedCands = new Set<Cand>()
   const groups = [...byHash.values(), ...byBox.values()].sort((a, b) => b.length - a.length)
@@ -256,19 +265,17 @@ export function detectOpenerOrnaments(
     const fresh = g.filter((c) => !usedCands.has(c) && !byPage.has(c.pageIdx))
     const distinctPages = new Set(fresh.map((c) => c.pageIdx))
     if (distinctPages.size < 2) continue
-    const rep = fresh[0]
+    const rep = fresh.find((c) => c.isNum) ?? fresh[0]
     const idx = assets.length
     const cls = idx === 0 ? 'opener-orn' : `opener-orn-${idx + 1}`
     const path = idx === 0 ? 'images/opener-ornament.jpg' : `images/opener-ornament-${idx + 1}.jpg`
     const w = Math.abs(rep.im.x1 - rep.im.x0)
     const widthPct = imageWidthPct(w, colWidth)
-    const overlapTop = Math.max(0, rep.headTop - rep.im.y0)
-    const padTopEm = Math.min(3.5, Math.max(0.6, Math.round((overlapTop / Math.max(12, rep.headSize)) * 10) / 10))
-    const asset: OpenerOrnamentAsset = { path, data: rep.im.jpeg!, cls, widthPct, padTopEm }
+    const asset: OpenerOrnamentAsset = { path, data: rep.im.jpeg!, cls, widthPct, padTopEm: rep.padTopEm, overlap: rep.overlap }
     assets.push(asset)
     for (const c of fresh) {
       usedCands.add(c)
-      byPage.set(c.pageIdx, { im: c.im, asset })
+      byPage.set(c.pageIdx, { im: c.im, asset, overlap: c.overlap, padTopEm: c.padTopEm, barePadTopEm: c.barePadTopEm })
     }
   }
   return { byPage, assets }
@@ -545,7 +552,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     closePara()
     flushFloats(lastPdf.page - 1, false) // this page's pictures and openers belong to the new section
     const orn = openerOrnaments.byPage.get(lastPdf.page)
-    const s: PSec = { type, stem: '', title: [], headRole, blocks: [], raw: [], nav: '', firstPage: first, openerOrnament: orn?.asset.cls }
+    const s: PSec = { type, stem: '', title: [], headRole, blocks: [], raw: [], nav: '', firstPage: first, openerOrnament: orn?.asset.cls, openerOrnPage: orn ? lastPdf.page : undefined }
     // the marker of the page the heading is on goes in front of the heading
     if (pending) (s.lead = pending), (pending = '')
     secs.push(s)
@@ -1540,12 +1547,16 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       const headAlign = blockAlignOf(s.headLines, true) ?? (s.type === 'chapter' || s.headRole === 'title' ? typo.chapterTitle : undefined)
       const headAlCls = headAlign && (headAlign === 'center' || headAlign === 'right' || headAlign === 'justify') ? ` al-${headAlign}` : ''
       const ornCls = s.openerOrnament ? ` ${s.openerOrnament}` : ''
-      const cls = (tpl?.class ? tpl.class.replace('{style}', own) : own) + headAlCls + ornCls
+      const ornInfo = s.openerOrnPage !== undefined ? openerOrnaments.byPage.get(s.openerOrnPage) : undefined
+      const ornPadDecl = ornInfo && Math.abs(ornInfo.padTopEm - ornInfo.asset.padTopEm) >= 0.05 ? `padding-top:${ornInfo.padTopEm}em;` : ''
+      const bareOrnStyle = ornInfo && Math.abs(ornInfo.barePadTopEm - ornInfo.asset.padTopEm) >= 0.05 ? ` style="padding-top:${ornInfo.barePadTopEm}em;"` : ''
+      const cls = (tpl?.class ? tpl.class.replace('{style}', own) : own) + headAlCls
       const numCls = settings().pdfChapterNumClass
       const titCls = settings().pdfChapterTitleClass
       // A separate print label line above the title in a different size/font/case (e.g. INTRODUCTION above Immune Nation,
       // PREFACE, FOREWORD, PART I) keeps its own block line and relative print size above the title through any rename.
       let labelHtml: string | undefined
+      let labelStyleStr = ''
       let restTitleHtml: string | undefined
       if (s.number === undefined && s.title.length >= 2 && s.headLines?.length === s.title.length) {
         const h0 = s.headLines[0]
@@ -1558,20 +1569,26 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
           (h0.text === h0.text.toLocaleUpperCase() && /\p{Ll}/u.test(h1.text))
         if (separated && shortLabel && diffStyle) {
           const pct = h0.size < h1.size * 0.85 ? Math.max(35, Math.min(85, Math.round((h0.size / h1.size) * 100))) : undefined
-          const styleAttr = pct ? ` style="font-size:${pct}%;"` : ''
-          labelHtml = `<span class="ch-label"${styleAttr}>${segHtml(s.title[0])}</span>`
+          labelStyleStr = `${pct ? `font-size:${pct}%;` : ''}${ornPadDecl}`
+          const styleAttr = labelStyleStr ? ` style="${labelStyleStr}"` : ''
+          labelHtml = `<span class="ch-label${ornCls}"${styleAttr}>${segHtml(s.title[0])}</span>`
           restTitleHtml = `<span class="${titCls}">${s.title.slice(1).map(segHtml).join(' ')}</span>`
         }
       }
+      const numStyleAttr = ornPadDecl ? ` style="${ornPadDecl}"` : ''
       // split: two plain paragraphs and no chapter id (one correction sheet). The default keeps number and title
       // inside one heading, which is what the Crowood ceramics reference does.
       heading = s.type === 'chapter' && settings().chapterOpener === 'split'
-        ? (s.number !== undefined ? `<p class="${numCls}${headAlCls}${ornCls}">${esc(s.number)}</p>\n<p class="${titCls}${headAlCls}">${t}</p>` : `<p class="${titCls}${headAlCls}${ornCls}">${t}</p>`)
+        ? (s.number !== undefined
+            ? `<p class="${numCls}${headAlCls}${ornCls}"${numStyleAttr}>${esc(s.number)}</p>\n<p class="${titCls}${headAlCls}">${t}</p>`
+            : labelHtml && restTitleHtml
+              ? `<p class="ch-label${headAlCls}${ornCls}"${labelStyleStr ? ` style="${labelStyleStr}"` : ''}>${segHtml(s.title[0])}</p>\n<p class="${titCls}${headAlCls}">${s.title.slice(1).map(segHtml).join(' ')}</p>`
+              : `${s.openerOrnament ? `<p class="opener-orn-bar ${s.openerOrnament}"${bareOrnStyle} aria-hidden="true"></p>\n` : ''}<p class="${titCls}${headAlCls}">${t}</p>`)
         : s.number !== undefined
-          ? `<${h} class="${cls}" id="${headId}"${extra}><span class="${numCls}">${esc(s.number)}</span> <span class="${titCls}">${t}</span></${h}>`
+          ? `<${h} class="${cls}" id="${headId}"${extra}><span class="${numCls}${ornCls}"${numStyleAttr}>${esc(s.number)}</span> <span class="${titCls}">${t}</span></${h}>`
           : labelHtml && restTitleHtml
             ? `<${h} class="${cls}" id="${headId}"${extra}>${labelHtml} ${restTitleHtml}</${h}>`
-            : `<${h} class="${cls}" id="${headId}"${extra}>${t}</${h}>`
+            : `<${h} class="${cls}" id="${headId}"${extra}>${s.openerOrnament ? `<span class="opener-orn-bar ${s.openerOrnament}"${bareOrnStyle} aria-hidden="true"></span>` : ''}${t}</${h}>`
       if (s.subtitle?.length) heading += `\n<p class="ch-subtitle" role="doc-subtitle">${s.subtitle.map(segHtml).join(' ')}</p>`
     }
     // omit a standalone page marker directly preceding a chapter/front-body first heading (unless a standard EPUB places anchors inside the heading)
@@ -1634,8 +1651,13 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   }
   for (const r of dec.refused) review.push({ level: 'warn', msg: `A page decision was left out: ${r}.` })
   const printPictures = Math.max(0, book.pages.reduce((n, p) => n + p.images.length, 0) - openerOrnaments.byPage.size)
+  const ornNumCls = settings().pdfChapterNumClass
   const ornCss = [
-    ...openerOrnaments.assets.map((a) => `.${a.cls} { background-image: url('../${a.path}'); background-repeat: no-repeat; background-position: center top; background-size: ${a.widthPct}% auto; padding-top: ${a.padTopEm}em; }`),
+    ...openerOrnaments.assets.map(
+      (a) =>
+        `span.${ornNumCls}.${a.cls}, span.ch-label.${a.cls}, span.opener-orn-bar.${a.cls}, p.${ornNumCls}.${a.cls}, p.ch-label.${a.cls}, p.opener-orn-bar.${a.cls} { display: block; background-image: url('../${a.path}'); background-repeat: no-repeat; background-position: center top; background-size: ${a.widthPct}% auto; padding-top: ${a.padTopEm}em; }`
+    ),
+    ...(openerOrnaments.assets.length ? [`.opener-orn-bar { display: block; height: 0; margin: 0; }`] : []),
     ...(tocFramePath ? [`.toc-frame { background-image: url('../${tocFramePath}'); background-repeat: no-repeat; background-position: center top; background-size: 100% 100%; padding: 6% 8%; }`] : []),
   ].join('\n')
   const { epub, files, sections: planned, renames } = packageEpub({

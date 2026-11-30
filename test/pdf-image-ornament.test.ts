@@ -81,11 +81,76 @@ test('detectOpenerOrnaments detects repeating opener art and excludes it from pi
   const ch1 = text(res.files.get('OEBPS/chapter01.xhtml')!)
   const ch2 = text(res.files.get('OEBPS/chapter02.xhtml')!)
   const css = text(res.files.get('OEBPS/css/style.css')!)
-  assert.match(ch1, /class="[^"]*\bopener-orn\b/)
+  assert.match(ch1, /<span class="ch-num opener-orn"/)
+  assert.doesNotMatch(ch1, /<h1[^>]*\bopener-orn\b/)
   assert.doesNotMatch(ch1, /<figure class="img_cont">/)
-  assert.match(ch2, /class="[^"]*\bopener-orn\b/)
+  assert.match(ch2, /<span class="ch-num opener-orn"/)
   assert.match(ch2, /<img [^>]*style="max-width:50%;height:auto;"/)
-  assert.match(css, /\.opener-orn\s*\{[\s\S]*?background-image:\s*url\('\.\.\/images\/opener-ornament\.jpg'\);[\s\S]*?background-size:\s*33% auto;/)
+  assert.match(css, /span\.ch-num\.opener-orn[\s\S]*?background-image:\s*url\('\.\.\/images\/opener-ornament\.jpg'\);[\s\S]*?background-size:\s*33% auto;/)
   assert.ok(res.files.has('OEBPS/images/opener-ornament.jpg'))
   assert.ok(text(res.files.get('OEBPS/content.opf')!).includes('images/opener-ornament.jpg'))
+})
+
+test('opener ornament sits behind first head line only (number or label) with overlap < first-line height', async () => {
+  const orn = { id: 'flower', x0: 210, y0: 54, x1: 300, y1: 144, crop: { l: 0, t: 0, r: 1, b: 1 }, jpeg: TINY_JPG }
+  const pages = [
+    {
+      index: 0, width: 477, height: 684,
+      lines: [
+        mkLine(0, 'INTRODUCTION', 216, 321, 132, 18, 'LabelFont'),
+        mkLine(0, 'Immune Nation', 160, 377, 165, 33, 'HeadFont'),
+        mkLine(0, 'Body line one on intro page with full column width for alignment.', 90, 447, 250, 12, 'BodyFont'),
+        mkLine(0, 'Body line two on intro page with full column width for alignment.', 90, 447, 266, 12, 'BodyFont'),
+      ],
+      images: [orn], fills: [], rules: { h: [], v: [] }, shades: [], drawings: [],
+    },
+    {
+      index: 1, width: 477, height: 684,
+      lines: [
+        mkLine(1, '5', 260, 278, 129, 36, 'NumFont'),
+        mkLine(1, 'The Thermoregulatory', 130, 405, 165, 33, 'HeadFont'),
+        mkLine(1, 'System', 220, 315, 198, 33, 'HeadFont'),
+        mkLine(1, 'Body line one on chapter page with full column width for alignment.', 90, 447, 250, 12, 'BodyFont'),
+        mkLine(1, 'Body line two on chapter page with full column width for alignment.', 90, 447, 266, 12, 'BodyFont'),
+      ],
+      images: [orn], fills: [], rules: { h: [], v: [] }, shades: [], drawings: [],
+    },
+  ]
+  const roleOf = (l: PLine) => (l.font === 'NumFont' ? 'chapter-number' : l.font === 'HeadFont' ? 'title' : l.font === 'LabelFont' ? 'subhead' : 'body') as 'chapter-number' | 'title' | 'subhead' | 'body'
+  const det = detectOpenerOrnaments(pages, roleOf, 357)
+  assert.equal(det.assets.length, 1)
+  const chInfo = det.byPage.get(1)!
+  assert.ok(chInfo.overlap > 0 && chInfo.overlap < 1, `expected partial overlap on number, got ${chInfo.overlap}`)
+  assert.ok(chInfo.overlap * 36 < 36, 'overlap in pt must be less than number height')
+  const introInfo = det.byPage.get(0)!
+  assert.ok(introInfo.overlap > 0 && introInfo.overlap < 1, `expected partial overlap on label, got ${introInfo.overlap}`)
+
+  const book = {
+    doc: null as never,
+    pages,
+    numbers: [7, 100],
+    styles: [
+      { key: 'LabelFont 18', role: 'subhead' as const, count: 1, samples: ['INTRODUCTION'], unsure: false, reason: '' },
+      { key: 'NumFont 36', role: 'chapter-number' as const, count: 1, samples: ['5'], unsure: false, reason: '' },
+      { key: 'HeadFont 33', role: 'title' as const, count: 3, samples: ['The Thermoregulatory'], unsure: false, reason: '' },
+      { key: 'BodyFont 12', role: 'body' as const, count: 4, samples: ['Body'], unsure: false, reason: '' },
+    ],
+    bodySize: 12,
+    brand: '#333333',
+    front: [],
+    meta: { title: 'Test Book', subtitle: '', authors: 'Author', publisher: 'Pub', language: 'en', printIsbn: '', eisbn: '', rights: '', certifiedBy: '', conformsTo: '' },
+  } as unknown as PdfBook
+  const res = await buildPdfEpub(book, { styles: book.styles, meta: book.meta, rules: rulesFor('en'), cover: { name: 'cover.jpg', data: TINY_JPG } }, { page: async () => null } as never)
+  const intro = text(res.files.get('OEBPS/intro.xhtml')!)
+  const ch1 = text(res.files.get('OEBPS/chapter01.xhtml')!)
+
+  // Numbered chapter: opener-orn on span.ch-num only, NOT on h1 and NOT on span.ch2
+  assert.match(ch1, /<span class="ch-num opener-orn"[^>]*>5<\/span>/)
+  assert.doesNotMatch(ch1, /<h1[^>]*\bopener-orn\b/)
+  assert.doesNotMatch(ch1, /<span class="ch2[^"]*\bopener-orn\b/)
+
+  // Label + title page: opener-orn on span.ch-label only, NOT on h1 and NOT on span.ch2
+  assert.match(intro, /<span class="ch-label opener-orn"[^>]*>INTRODUCTION<\/span>/)
+  assert.doesNotMatch(intro, /<h1[^>]*\bopener-orn\b/)
+  assert.doesNotMatch(intro, /<span class="ch2[^"]*\bopener-orn\b/)
 })
