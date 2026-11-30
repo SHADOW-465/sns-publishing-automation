@@ -56,7 +56,7 @@ export interface PdfBuildResult {
 }
 
 type Seg = { t: string; b?: boolean; i?: boolean; raw?: boolean }
-type Block = { kind: 'p' | 'extract' | 'raw' | 'li' | 'verse'; cls?: string; html: string }
+type Block = { kind: 'p' | 'extract' | 'raw' | 'li' | 'verse'; cls?: string; align?: 'center' | 'right' | 'justify'; html: string }
 interface PSec {
   type: SectionType
   stem: string
@@ -78,6 +78,8 @@ interface PSec {
   parent?: string
   /** CSS class of a repeating decorative ornament placed behind this section's opener heading */
   openerOrnament?: string
+  /** PDF lines of the section's opener heading, for measuring print alignment */
+  headLines?: PLine[]
 }
 interface Float {
   page: number // pdf page
@@ -343,6 +345,8 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       copyright: st.copyrightAlign === 'print' ? lineAlignment(book.pages.filter((p) => p.index === book.imprintPage), (l) => !!l.imprint) : st.copyrightAlign,
       extractSizePct: st.extractSizePct,
       chapterClass: st.pdfChapterClass,
+      chapterTag: st.markup['chapter-title']?.tag && /^h[1-6]$/.test(st.markup['chapter-title'].tag) ? st.markup['chapter-title'].tag : 'h1',
+      chapterActualClass: st.markup['chapter-title']?.class ? st.markup['chapter-title'].class.replace('{style}', st.pdfChapterClass) : st.pdfChapterClass,
       numClass: st.pdfChapterNumClass,
       titleClass: st.pdfChapterTitleClass,
     }
@@ -355,12 +359,12 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     const srcLs = bodyLs.length >= 3 ? bodyLs : p.lines
     if (srcLs.length >= 2) pageCol.set(p.index, textColumn(srcLs))
   }
-  const blockAlignOf = (ls: PLine[] | undefined): 'left' | 'center' | 'right' | 'justify' | undefined => {
+  const blockAlignOf = (ls: PLine[] | undefined, fullWidth = false): 'left' | 'center' | 'right' | 'justify' | undefined => {
     if (!ls?.length) return undefined
     const col = pageCol.get(ls[0].page)
     if (!col || col.R - col.L < 50) return undefined
-    // only measure single-column paragraphs on one page
-    if (ls.some((l) => l.page !== ls[0].page || l.col !== ls[0].col)) return undefined
+    // only measure single-column paragraphs on one page (full-width headings span the page column regardless of col assignment)
+    if (ls.some((l) => l.page !== ls[0].page || (!fullWidth && l.col !== ls[0].col))) return undefined
     return paragraphAlign(ls, col.L, col.R, ls[0].size)
   }
   /** a title or half-title page rebuilt as text: lines and images in reading order by y, relative sizes and gaps from print */
@@ -528,6 +532,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   const lastPdf = { page: 0 }
   const tocLike = (s: PSec | null) => s?.type === 'toc' || s?.type === 'index' || s?.type === 'list'
 
+  let lastExtractBox: { sec: PSec; page: number; L: number; R: number } | undefined
   function closePara() {
     if (!para || !cur) {
       para = null
@@ -547,9 +552,29 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     floats = floats.filter((f) => !due.includes(f))
     const early = (f: Float) => f.armedPara === p && (f.armedLines ?? 0) * 2 < (p.n ?? 0)
     for (const f of due.filter(early)) sec.blocks.push({ kind: 'raw', html: f.html })
-    if (p.kind === 'extract' || block) sec.blocks.push({ kind: 'extract', html, cls: p.cont ? 'cont' : 'start' })
-    else if (p.kind === 'li') sec.blocks.push({ kind: 'li', html })
+    if (p.kind === 'extract' || block) {
+      let exAlign: 'center' | 'right' | 'justify' | undefined
+      if (p.ls?.length) {
+        const L = Math.min(...p.ls.map((x) => x.x0))
+        const R = Math.max(...p.ls.map((x) => x.x1))
+        const pageMeas = blockAlignOf(p.ls)
+        if (pageMeas === 'center' || pageMeas === 'right') exAlign = pageMeas
+        else if (p.ls.length >= 2 && R - L >= 50) {
+          const ownMeas = paragraphAlign(p.ls, L, R, p.ls[0].size)
+          if (ownMeas === 'justify') exAlign = 'justify'
+        }
+        lastExtractBox = {
+          sec,
+          page: p.ls[p.ls.length - 1].page,
+          L,
+          R,
+        }
+      }
+      sec.blocks.push({ kind: 'extract', html, cls: p.cont ? 'cont' : 'start', ...(exAlign ? { align: exAlign } : {}) })
+    }
+    else if (p.kind === 'li') (sec.blocks.push({ kind: 'li', html }), (lastExtractBox = undefined))
     else if (p.kind === 'verse') {
+      lastExtractBox = undefined
       const col = p.ls?.length ? pageCol.get(p.ls[0].page) : undefined
       const centred = !!col && col.R - col.L >= 50 && p.ls!.every((x) => {
         const cm = (col.L + col.R) / 2
@@ -564,7 +589,20 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         : sec.type === 'dedication' ? 'ded-1'
         : sec.type === 'acknowledgments' ? 'ack1'
         : p.first === 'step' && !p.dropcap ? 'indent' : 'noindent'
-      const measured = (p.kind === 'body' || p.kind === 'text' || p.kind === 'caption') ? blockAlignOf(p.ls) : undefined
+      let measured = (p.kind === 'body' || p.kind === 'text' || p.kind === 'caption') ? blockAlignOf(p.ls) : undefined
+      // a single-line attribution right under an indented epigraph/extract is flush-right to the extract's right edge
+      if (
+        measured !== 'right' &&
+        lastExtractBox &&
+        lastExtractBox.sec === sec &&
+        p.ls?.length === 1 &&
+        p.ls[0].page === lastExtractBox.page &&
+        Math.abs(p.ls[0].x1 - lastExtractBox.R) <= Math.max(8, p.ls[0].size) &&
+        p.ls[0].x0 > lastExtractBox.L + p.ls[0].size
+      ) {
+        measured = 'right'
+      }
+      lastExtractBox = undefined
       const defaultAlign = cls === 'indent' || cls === 'noindent' ? (typo.body === 'justify' ? 'justify' : 'left') : 'left'
       // override class alignment when print clearly centres or right-aligns a paragraph (epigraphs, attributions, centred notes)
       const alCls = measured && measured !== defaultAlign && (measured === 'center' || measured === 'right') ? ` al-${measured}` : ''
@@ -1027,6 +1065,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         const prev = ordered[i - 1]
         if (prev && prev.page === l.page && (roleOf(prev) === 'chapter-number' || roleOf(prev) === 'title') && l.y > prev.y && l.y - prev.y < l.size * 2.2) {
           cur.title.push(segsOf(l))
+          ;(cur.headLines ??= []).push(l)
           continue
         }
       }
@@ -1036,21 +1075,27 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         const kind = sectionTypeOf(l.text.trim())
         s.type = kind === 'part' || kind === 'appendix' ? kind : 'chapter'
         s.number = l.text.trim()
+        ;(s.headLines ??= []).push(l)
         continue
       }
       if (r === 'title') {
         const prev = ordered[i - 1]
         if (cur && noText(cur) && !para && ((cur.number !== undefined && !cur.title.length) || (prev && roleOf(prev) === 'title' && l.y - prev.y < l.size * 2))) {
           cur.title.push(segsOf(l))
+          ;(cur.headLines ??= []).push(l)
           continue
         }
         // a number alone in the title face ("8." above "Uma (re)leitura…") is the chapter's number: it opens a chapter, never a back-matter section
         if (/^(?:\d{1,3}|[ivxlc]{1,6})[.:)]?$/iu.test(l.text.trim())) {
-          newSec('chapter', 'title', book.numbers[page.index]).number = l.text.trim()
+          const s = newSec('chapter', 'title', book.numbers[page.index])
+          s.number = l.text.trim()
+          ;(s.headLines ??= []).push(l)
           continue
         }
         // a numbered title ("3. Relaciones intergubernamentales…") opens a chapter of an edited volume
-        newSec(sectionTypeOf(text) ?? (/^\d{1,3}[.)]\s+\p{L}/u.test(text.trim()) ? 'chapter' : 'other'), 'title', book.numbers[page.index]).title.push(segsOf(l))
+        const s = newSec(sectionTypeOf(text) ?? (/^\d{1,3}[.)]\s+\p{L}/u.test(text.trim()) ? 'chapter' : 'other'), 'title', book.numbers[page.index])
+        s.title.push(segsOf(l))
+        ;(s.headLines ??= []).push(l)
         continue
       }
       if (r === 'subhead' || r === 'subhead2') {
@@ -1058,11 +1103,14 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         const prev = ordered[i - 1]
         const lastBlock = cur?.blocks[cur.blocks.length - 1]
         if (t && t !== 'chapter' && cur?.type !== t) {
-          newSec(t, r, book.numbers[page.index]).title.push(segsOf(l))
+          const s = newSec(t, r, book.numbers[page.index])
+          s.title.push(segsOf(l))
+          ;(s.headLines ??= []).push(l)
           continue
         }
         if (cur && noText(cur) && cur.headRole === r && cur.title.length && prev && roleOf(prev) === r && l.y - prev.y < l.size * 2) {
           cur.title.push(segsOf(l)) // two-line section heading
+          ;(cur.headLines ??= []).push(l)
           continue
         }
         closePara()
@@ -1403,16 +1451,41 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       const extra = Object.entries(tpl?.attrs ?? {}).map(([k, v]) => ` ${k}="${esc(v)}"`).join('')
       const own = s.type === 'chapter' ? settings().pdfChapterClass : s.type === 'dedication' ? 'ded-h' : s.type === 'acknowledgments' ? 'ack-h' : s.headRole === 'title' ? 'ch-head' : 'subhead'
       // "{style}" in the template's class is the builder's own class, as the InDesign build puts the style's there
-      const cls = (tpl?.class ? tpl.class.replace('{style}', own) : own) + (s.openerOrnament ? ` ${s.openerOrnament}` : '')
+      const headAlign = blockAlignOf(s.headLines, true) ?? (s.type === 'chapter' || s.headRole === 'title' ? typo.chapterTitle : undefined)
+      const headAlCls = headAlign && (headAlign === 'center' || headAlign === 'right' || headAlign === 'justify') ? ` al-${headAlign}` : ''
+      const ornCls = s.openerOrnament ? ` ${s.openerOrnament}` : ''
+      const cls = (tpl?.class ? tpl.class.replace('{style}', own) : own) + headAlCls + ornCls
       const numCls = settings().pdfChapterNumClass
       const titCls = settings().pdfChapterTitleClass
+      // A separate print label line above the title in a different size/font/case (e.g. INTRODUCTION above Immune Nation,
+      // PREFACE, FOREWORD, PART I) keeps its own block line and relative print size above the title through any rename.
+      let labelHtml: string | undefined
+      let restTitleHtml: string | undefined
+      if (s.number === undefined && s.title.length >= 2 && s.headLines?.length === s.title.length) {
+        const h0 = s.headLines[0]
+        const h1 = s.headLines[1]
+        const separated = h0.page === h1.page && h1.y - h0.y > Math.min(h0.size, h1.size) * 0.5
+        const shortLabel = h0.text.trim().split(/\s+/).length <= 3
+        const diffStyle =
+          Math.abs(h0.size - h1.size) > Math.max(2, h1.size * 0.15) ||
+          h0.font !== h1.font ||
+          (h0.text === h0.text.toLocaleUpperCase() && /\p{Ll}/u.test(h1.text))
+        if (separated && shortLabel && diffStyle) {
+          const pct = h0.size < h1.size * 0.85 ? Math.max(35, Math.min(85, Math.round((h0.size / h1.size) * 100))) : undefined
+          const styleAttr = pct ? ` style="font-size:${pct}%;"` : ''
+          labelHtml = `<span class="ch-label"${styleAttr}>${segHtml(s.title[0])}</span>`
+          restTitleHtml = `<span class="${titCls}">${s.title.slice(1).map(segHtml).join(' ')}</span>`
+        }
+      }
       // split: two plain paragraphs and no chapter id (one correction sheet). The default keeps number and title
       // inside one heading, which is what the Crowood ceramics reference does.
       heading = s.type === 'chapter' && settings().chapterOpener === 'split'
-        ? (s.number !== undefined ? `<p class="${numCls}">${esc(s.number)}</p>\n<p class="${titCls}">${t}</p>` : `<p class="${titCls}">${t}</p>`)
+        ? (s.number !== undefined ? `<p class="${numCls}${headAlCls}${ornCls}">${esc(s.number)}</p>\n<p class="${titCls}${headAlCls}">${t}</p>` : `<p class="${titCls}${headAlCls}${ornCls}">${t}</p>`)
         : s.number !== undefined
           ? `<${h} class="${cls}" id="${headId}"${extra}><span class="${numCls}">${esc(s.number)}</span> <span class="${titCls}">${t}</span></${h}>`
-          : `<${h} class="${cls}" id="${headId}"${extra}>${t}</${h}>`
+          : labelHtml && restTitleHtml
+            ? `<${h} class="${cls}" id="${headId}"${extra}>${labelHtml} ${restTitleHtml}</${h}>`
+            : `<${h} class="${cls}" id="${headId}"${extra}>${t}</${h}>`
       if (s.subtitle?.length) heading += `\n<p class="ch-subtitle" role="doc-subtitle">${s.subtitle.map(segHtml).join(' ')}</p>`
     }
     // omit a standalone page marker directly preceding a chapter/front-body first heading (unless a standard EPUB places anchors inside the heading)
@@ -1592,7 +1665,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         }
         const cls = paras.length === 1 ? 'extract1' : k === 0 ? 'extractt' : k === paras.length - 1 ? 'extractint' : 'extractint0'
         k++
-        quote.push(`<p class="${cls}">${x.html}</p>`)
+        quote.push(`<p class="${cls}${x.align ? ` al-${x.align}` : ''}">${x.html}</p>`)
       }
       out.push(`<blockquote class="extract">\n${quote.join('\n')}\n</blockquote>`)
     }

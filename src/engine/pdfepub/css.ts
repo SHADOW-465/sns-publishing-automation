@@ -22,6 +22,9 @@ export interface PdfTypography {
   subhead2Font?: 'serif' | 'sans-serif'
   extractSizePct: number
   chapterClass: string
+  /** tag/class actually emitted for chapter openers when a client markup profile renames them */
+  chapterTag?: string
+  chapterActualClass?: string
   numClass: string
   titleClass: string
 }
@@ -37,6 +40,9 @@ export function pdfBookCss(brand: string, box: { panel: string }, t: PdfTypograp
   const chSize = t.chapterTitleSizePct ?? (t.chapterStacked ? 200 : 300)
   const subFont = t.subheadFont ?? 'sans-serif'
   const sub2Font = t.subhead2Font ?? subFont
+  const chSel = t.chapterTag && t.chapterActualClass && (t.chapterTag !== 'h1' || t.chapterActualClass !== t.chapterClass)
+    ? `h1.${t.chapterClass}, ${t.chapterTag}.${t.chapterActualClass}`
+    : `h1.${t.chapterClass}`
   const numRule = t.chapterStacked
     ? `span.${t.numClass} { display: block; font-weight: ${chWeight}; }`
     : `span.${t.numClass} { font-weight: bold; }`
@@ -87,8 +93,9 @@ p.fm-s1 { font-size: 120%; }
 p.fm-s2 { font-size: 150%; font-weight: bold; }
 
 /* chapter openers and headings */
-h1.${t.chapterClass} { font-family: ${t.chapterTitleFont}; font-size: ${chSize}%; font-weight: ${chWeight}; margin: 1em 0 1.5em ${t.chapterTitle === 'center' || t.chapterStacked ? '0' : '0.8em'}; text-indent: ${t.chapterTitle === 'center' || t.chapterStacked ? '0' : '-0.8em'}; text-align: ${t.chapterTitle}; color: ${brand}; }
+${chSel} { font-family: ${t.chapterTitleFont}; font-size: ${chSize}%; font-weight: ${chWeight}; margin: 1em 0 1.5em ${t.chapterTitle === 'center' || t.chapterStacked ? '0' : '0.8em'}; text-indent: ${t.chapterTitle === 'center' || t.chapterStacked ? '0' : '-0.8em'}; text-align: ${t.chapterTitle}; color: ${brand}; }
 ${numRule}
+span.ch-label { display: block; }
 ${titRule}
 p.ch-subtitle { font-family: ${t.chapterTitleFont}; font-size: 130%; margin: -1em 0 2em 0; text-indent: 0; text-align: ${t.chapterTitle}; }
 h1.subhead, h2.subhead { font-family: ${subFont}; font-size: 110%; font-weight: bold; margin: 2em 0 1em 0; text-align: ${t.subhead ?? 'left'}; color: ${brand}; page-break-after: avoid; }
@@ -101,11 +108,12 @@ p.noindent { font-family: ${bodyFont}; text-align: ${bodyAlign}; margin: 0; text
 p.indent { font-family: ${bodyFont}; text-align: ${bodyAlign}; margin: 0; text-indent: 1.5em; }
 p.hang { font-family: ${bodyFont}; text-align: left; margin: 0 0 0 1.5em; text-indent: -1.5em; }
 span.dropcap { font-family: sans-serif; font-size: 400%; float: left; margin: -0.15em 0.05em -0.31em 0; font-weight: normal; line-height: 1; color: #999693; }
-p.extract1 { margin: 1em 0 1em 1.5em; text-indent: 0; text-align: left;${t.extractSizePct < 100 ? ` font-size: ${t.extractSizePct}%;` : ''} }
-p.extractt { margin: 1em 0 0 1.5em; text-indent: 0; text-align: left;${t.extractSizePct < 100 ? ` font-size: ${t.extractSizePct}%;` : ''} }
-p.extractint { margin: 0 0 1em 1.5em; text-indent: 1.5em; text-align: left;${t.extractSizePct < 100 ? ` font-size: ${t.extractSizePct}%;` : ''} }
+p.extract1 { margin: 1em 1.5em; text-indent: 0; text-align: left;${t.extractSizePct < 100 ? ` font-size: ${t.extractSizePct}%;` : ''} }
+p.extractt { margin: 1em 1.5em 0 1.5em; text-indent: 0; text-align: left;${t.extractSizePct < 100 ? ` font-size: ${t.extractSizePct}%;` : ''} }
+p.extractint { margin: 0 1.5em 1em 1.5em; text-indent: 1.5em; text-align: left;${t.extractSizePct < 100 ? ` font-size: ${t.extractSizePct}%;` : ''} }
 blockquote.extract { margin: 0; padding: 0; }
-p.extractint0 { margin: 0 0 0 1.5em; text-indent: 1.5em; text-align: left;${t.extractSizePct < 100 ? ` font-size: ${t.extractSizePct}%;` : ''} }
+blockquote.extract + p.al-right { margin: -0.5em 1.5em 1em 1.5em; }
+p.extractint0 { margin: 0 1.5em 0 1.5em; text-indent: 1.5em; text-align: left;${t.extractSizePct < 100 ? ` font-size: ${t.extractSizePct}%;` : ''} }
 
 /* verse: one paragraph per line, extra space after the last line of a stanza */
 div.poem { margin: 1em 0 1em 1.5em; }
@@ -156,10 +164,10 @@ p.Index1 { font-family: serif; margin: 0 0 0 1.5em; text-indent: -1.5em; text-al
 p.Index1-t { font-family: serif; margin: 1em 0 0 1.5em; text-indent: -1.5em; text-align: left; }
 p.Index2 { font-family: serif; margin: 0 0 0 2.5em; text-indent: -1.5em; text-align: left; }
 /* per-block alignment overrides measured from the PDF */
-h1.al-left, h2.al-left, h3.al-left, p.al-left { text-align: left; }
-h1.al-center, h2.al-center, h3.al-center, p.al-center { text-align: center; text-indent: 0; }
-h1.al-right, h2.al-right, h3.al-right, p.al-right { text-align: right; text-indent: 0; }
-h1.al-justify, h2.al-justify, h3.al-justify, p.al-justify { text-align: justify; }
+h1.al-left, h2.al-left, h3.al-left, h4.al-left, p.al-left { text-align: left; }
+h1.al-center, h2.al-center, h3.al-center, h4.al-center, p.al-center { text-align: center; text-indent: 0; }
+h1.al-right, h2.al-right, h3.al-right, h4.al-right, p.al-right { text-align: right; text-indent: 0; }
+h1.al-justify, h2.al-justify, h3.al-justify, h4.al-justify, p.al-justify { text-align: justify; }
 .nav { margin: 0; list-style-type: none; }
 `
 }

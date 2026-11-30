@@ -7,7 +7,7 @@ export const isLabelLine = (t: string) => LABEL.test(t)
 export const PART_LABEL = /^\s*(part|partie|teil|parte|act|book|buch|libro)\b/i
 
 /** The minimum a section needs for the merge below. */
-export interface MergeSec { type: string; number?: string; numberAsTitle?: string; title: unknown[]; blocks: { kind: string; html: string }[]; lead?: string }
+export interface MergeSec { type: string; number?: string; numberAsTitle?: string; title: unknown[]; blocks: { kind: string; html: string }[]; lead?: string; headLines?: unknown[]; openerOrnament?: string }
 
 const onlyMarkers = (s: MergeSec) => s.blocks.every((b) => b.kind === 'raw' && !b.html.replace(/<span[^>]*epub:type="pagebreak"[^>]*\/>/g, '').trim())
 
@@ -84,7 +84,9 @@ export function mergeOpeners<S extends MergeSec>(secs: S[], titleText: (s: S) =>
       continue
     }
     if (nx && onlyMarkers(s) && OPENER_TYPES.test(s.type) && t.split(/\s+/).length <= 2 && (nx.type === 'other' || nx.type === s.type) && !nx.number) {
-      out.push({ ...nx, type: s.type, title: [...s.title, ...nx.title], blocks: [...s.blocks, ...nx.blocks], lead: (s.lead ?? '') + (nx.lead ?? '') } as S)
+      const mergedHead = s.headLines?.length || nx.headLines?.length ? [...(s.headLines ?? []), ...(nx.headLines ?? [])] : undefined
+      const orn = s.openerOrnament ?? nx.openerOrnament
+      out.push({ ...nx, type: s.type, title: [...s.title, ...nx.title], ...(mergedHead ? { headLines: mergedHead } : {}), ...(orn ? { openerOrnament: orn } : {}), blocks: [...s.blocks, ...nx.blocks], lead: (s.lead ?? '') + (nx.lead ?? '') } as S)
       i++
       continue
     }
