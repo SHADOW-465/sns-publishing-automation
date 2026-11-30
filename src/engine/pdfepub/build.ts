@@ -287,7 +287,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   }
 
   // ---------------------------------------------------------------- paragraphs
-  type Para = { kind: 'body' | 'extract' | 'text' | 'caption' | 'hang' | 'li' | 'verse'; first: string; segs: Seg[]; last?: PLine; lastPage: number; dropcap?: string; cont?: boolean; bx?: number; n?: number; ls?: PLine[] }
+  type Para = { kind: 'body' | 'extract' | 'text' | 'caption' | 'hang' | 'li' | 'verse'; first: string; segs: Seg[]; last?: PLine; lastPage: number; dropcap?: string; cont?: boolean; /** a hanging-indent entry: flush first line, turnovers set in */ hang?: boolean; bx?: number; n?: number; ls?: PLine[] }
   let para: Para | null = null
   let pending = '' // page marker waiting for the next text
   let tableCount = 0
@@ -699,7 +699,14 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     for (let i = 0; i < ordered.length; i++) {
       const l = ordered[i]
       armFloats(page.index, l.y, l)
-      const r = roleOf(l)
+      let r = roleOf(l)
+      // a line set mostly in bold or italic in the body size, inside a sentence that runs on, belongs to the paragraph
+      const open = para as Para | null
+      const pl = open?.kind === 'body' ? open.last : undefined
+      const nl = ordered[i + 1]
+      if (pl && r !== 'body' && r !== 'caption' && r !== 'title' && pl.page === l.page && pl.col === l.col && Math.abs(l.size - pl.size) <= 0.5 && l.y - pl.y <= lead * 1.45 &&
+        !/[.!?…:]["”’»)\]]*$/u.test(pl.text.trim()) && (/^\p{Ll}/u.test(l.text.trim()) || (!!nl && roleOf(nl) === 'body' && Math.abs(nl.size - l.size) <= 0.5 && /^\p{Ll}/u.test(nl.text.trim()))))
+        r = 'body'
       // a stray symbol glyph before a title ("=Epilogue") is not part of it
       if ((r === 'title' || r === 'subhead') && /^\s*[=~#*]+(?=\p{L})/u.test(l.text) && l.runs.length) {
         l.text = l.text.replace(/^\s*[=~#*]+/, '')
@@ -848,7 +855,11 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         else if ((para.kind === 'body' || para.kind === 'text') && prev && Math.abs(l.x0 - prev.x0) < 2 && k !== 'flush') {
           // same left edge as the line above: text wrapped around a drop cap or picture, not an indent
         } else if (para.kind === 'body') {
-          if (k === 'step' || k === 'step2') {
+          // a hanging-indent run anywhere (references in a chapter): a flush line, then turnovers set in under it
+          const turnover = para.first === 'flush' && !!prev && sameFlow && prev.x1 - prev.col >= (colRight - prev.col) * 0.85 && !/[.!?…:]["”’»)\]]*$/u.test(prev.text.trim())
+          if (para.hang && k === 'flush') start = true
+          else if ((k === 'step' || k === 'step2') && (para.hang || turnover)) para.hang = true
+          else if (k === 'step' || k === 'step2') {
             start = true
             asExtract = k === 'step' && nk !== 'flush'
           }
