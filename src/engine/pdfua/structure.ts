@@ -679,6 +679,8 @@ export function buildStructure(book: PdfBook, roles: Map<string, UaRole>, figure
       tail.splice(0, tail.length, ...wait, ...cellOrder.filter((c) => !placed.has(c)))
     }
     const emit = (cs: Cell[]) => {
+      // a picture inside a sentence (page foot, top of the next page) follows the paragraph: the P stays whole
+      if (para?.kind === 'P' && container.tag !== 'TOC' && !/[.!?…:]["”’»)\]]*$/u.test(para.last.text.trim())) return void floats.push(...cs.flatMap((c) => c.item.nodes))
       closePara()
       closeList()
       // a contents list holds only entries: a picture on its page (an ornament under the last entry) follows the list (PRO-008)
