@@ -28,7 +28,16 @@ export function Preview({ files, file, base = 'OEBPS/', anchor, highlight }: { f
     const at = (href: string) => resolvePath(path, href)
     const html = text(src)
       .replace(/<\?xml[^>]*>/, '')
-      .replace(/<link[^>]*href="([^"]+\.css)"[^>]*\/?>/g, (_, href: string) => `<style>${files.has(at(href)) ? text(files.get(at(href))!) : ''}</style>`)
+      .replace(/<link[^>]*href="([^"]+\.css)"[^>]*\/?>/g, (_, href: string) => {
+        const cssPath = at(href)
+        const raw = files.has(cssPath) ? text(files.get(cssPath)!) : ''
+        const resolved = raw.replace(/url\((['"]?)([^)'"]+)\1\)/g, (m, q: string, u: string) => {
+          if (/^(?:data:|https?:|blob:)/i.test(u.trim())) return m
+          const blob = urls.get(resolvePath(cssPath, u.trim()))
+          return blob ? `url(${q}${blob}${q})` : m
+        })
+        return `<style>${resolved}</style>`
+      })
       .replace('</head>', '<style>body{max-width:40em;margin:auto} .pb{color:#b45309;font:11px sans-serif;border:1px dashed;padding:0 3px;margin:0 2px}</style></head>')
       // show page markers so the reviewer can check them against the print book
       .replace(/<span([^>]*)id="page-([^"]+)"([^>]*)\/>/g, (_, a: string, n: string, b: string) => `<span${a}id="page-${n}"${b} class="pb">${n}</span>`)
