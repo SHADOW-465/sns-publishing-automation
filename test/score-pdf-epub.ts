@@ -64,7 +64,7 @@ function columns(ls: Line[], width: number): Line[] {
 }
 
 export async function readPdf(data: Uint8Array): Promise<PdfRead> {
-  const doc = await pdfjs.getDocument({ data: data.slice(), disableFontFace: true, isEvalSupported: false }).promise
+  const doc = await (pdfjs as any).getDocument({ data: data.slice(), disableFontFace: true, isEvalSupported: false }).promise
   const pages: { lines: Line[]; width: number; height: number }[] = []
   for (let i = 1; i <= doc.numPages; i++) {
     const lay = await pageLayout(pdfjs, await doc.getPage(i), i - 1)
@@ -84,6 +84,10 @@ export async function readPdf(data: Uint8Array): Promise<PdfRead> {
   }
   const sizeCount = new Map<number, number>()
   const body = pages.map((p) => columns(p.lines.filter((l) => !isFurniture(l, p.height)), p.width))
+  // the copyright page is rewritten on purpose (print-only lines go, the e-book rights statement and e-ISBN replace theirs): it is not scored
+  const imprintHits = body.map((ls, i) => (i < 8 || i >= body.length - 4 ? ls.filter((l) => /©|\bisbn\b|all rights reserved|library of congress|printed (in|and bound)|cataloging|cataloguing/i.test(l.text)).length : 0))
+  const top = Math.max(...imprintHits)
+  if (top >= 3) body[imprintHits.indexOf(top)] = []
   for (const ls of body) for (const l of ls) sizeCount.set(Math.round(l.size * 2) / 2, (sizeCount.get(Math.round(l.size * 2) / 2) ?? 0) + l.text.length)
   const bodySize = [...sizeCount.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 10
   const paras: PPara[] = []
@@ -108,7 +112,7 @@ export async function readPdf(data: Uint8Array): Promise<PdfRead> {
     for (const l of rows) {
       const gap = prev ? l.base - prev.base : 0
       if (prev) pitch = pitch ? Math.min(pitch, gap > 0 ? gap : pitch) : gap
-      const newPara = !prev || gap > Math.max(prev.size * 1.55, (pitch || 0) * 1.4) || l.x0 - L > l.size * 0.8 || Math.abs(l.size - prev.size) > 0.6 || prev.x1 < R - l.size * 3
+      const newPara = !prev || gap > Math.max(prev.size * 1.55, (pitch || 0) * 1.4) || l.x0 - prev.x0 > l.size * 0.8 || Math.abs(l.size - prev.size) > 0.6 || prev.x1 < R - l.size * 3
       if (newPara) flush()
       cur.push(l)
       prev = l
@@ -348,9 +352,9 @@ export function score(pdf: PdfRead, ep: EpubRead, gt?: Gt): Score {
   const listKeys = (gt?.lists ?? []).map((l) => norm(l))
   for (const b of ep.blocks) {
     if (/[-✀-➿]|(^|\s)[\]}{[](\s|$)|^[\]}]/.test(b.text)) art.ornaments.push(b.text.slice(0, 50))
-    if (/\p{Ll}- \p{Ll}/u.test(b.text)) art.hyphenSplits.push(b.text.match(/\S*\p{Ll}- \p{Ll}\S*/u)![0])
+    for (const m of b.text.matchAll(/(\S*\p{Ll}-) (\p{Ll}+)/gu)) if (!/^(and|or|to|und|oder|y|o|e|et|ou|bis)$/.test(m[2])) art.hyphenSplits.push(m[0])
     if (pdf.heads.has(norm(b.text)) && b.words.length < 12) art.runningHeads.push(b.text.slice(0, 50))
-    if (b.cls.includes('verse') && listKeys.some((k) => norm(b.text).startsWith(k))) art.listsAsVerse.push(b.text.slice(0, 50))
+    if (b.cls.includes('verse') && b.words.length <= 8 && !/\d$/.test(b.text) && listKeys.some((k) => norm(b.text).startsWith(k))) art.listsAsVerse.push(b.text.slice(0, 50))
   }
   for (const p of ep.pagebreaks) if (/-\d/.test(p.replace(/\w-\w/g, ''))) art.negativePages.push(p)
   const count = Object.values(art).reduce((n, a) => n + a.length, 0)
