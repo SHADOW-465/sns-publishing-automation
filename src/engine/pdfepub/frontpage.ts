@@ -25,7 +25,7 @@ export function paragraphAlign(lines: Box[], L: number, R: number, em: number): 
     const l = lines[0]
     if (l.x1 - l.x0 > W * 0.9) return undefined
     if (Math.abs(mid(l) - cm) < tol * 1.5 && l.x0 - L > em * 2 && R - l.x1 > em * 2) return 'center'
-    if (Math.abs(l.x1 - R) < tol && l.x0 - L > em * 3) return 'right'
+    if ((Math.abs(l.x1 - R) < tol || (l.x0 >= cm - em && l.x0 - L > (R - l.x1) * 2)) && l.x0 - L > em * 3) return 'right'
     return 'left'
   }
   const body = lines.slice(0, -1)

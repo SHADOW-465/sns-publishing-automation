@@ -225,11 +225,11 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     let stacked = 0
     let openerPairs = 0
     for (const p of book.pages) {
-      const num = p.lines.find((l) => roleOf(l) === 'chapter-number')
-      const tit = p.lines.find((l) => roleOf(l) === 'title')
+      const num = p.lines.find((l) => roleOf(l) === 'chapter-number' || (l.y < p.height * 0.45 && /^\d{1,3}\.?$/.test(l.text.trim()) && l.size > book.bodySize * 1.4))
+      const tit = p.lines.find((l) => l !== num && roleOf(l) === 'title')
       if (num && tit) {
         openerPairs++
-        if (tit.base - num.base > Math.min(num.size, tit.size) * 0.6) stacked++
+        if (tit.y - num.y > Math.min(num.size, tit.size) * 0.6) stacked++
       }
     }
     const chapterStacked = openerPairs > 0 && stacked >= openerPairs * 0.5
@@ -1003,6 +1003,10 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       // a flush-left paragraph ends on a short line that closes a sentence (bios, lists)
       const colRight = Math.max(...ordered.filter((x) => x.col === (prev?.col ?? l.col) && roleOf(x) === r).map((x) => x.x1))
       const shortEnd = !!prev && prev.x1 - prev.col < (colRight - prev.col) * 0.72 && /[.!?:)’”]$/.test(prev.text.trim()) && /^[\p{Lu}‘“(]/u.test(l.text.trim())
+      // epigraph + attribution: split when an all-italic line is followed by a non-italic line in a different size or shifted right
+      const prevAllIt = !!prev && prev.runs.length > 0 && prev.runs.every((x) => x.italic || !x.text.trim())
+      const curAllIt = l.runs.length > 0 && l.runs.every((x) => x.italic || !x.text.trim())
+      if (!start && para && prev && sameFlow && prevAllIt && !curAllIt && (Math.abs(l.size - prev.size) >= 0.6 || l.x0 - prev.x0 > l.size * 2)) start = true
       if (!start && para && shortEnd && (k === 'flush' || para.kind === 'extract') && para.kind !== 'hang') (start = true), (asExtract = para.kind === 'extract')
       else if (!start && para) {
         if (kind === 'hang') start = k === 'flush'

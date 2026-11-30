@@ -50,3 +50,33 @@ test('title page places images in y reading order with relative width and relati
   const subSz = Number(titleHtml.match(/font-size:(\d+)%[^>]*>(?:<[^>]+>)*THE HOLISTIC/)?.[1] ?? 0)
   assert.ok(herbalSz >= 250 && subSz > 0 && herbalSz > subSz * 2, `HERBAL (${herbalSz}%) should be much larger than subtitle (${subSz}%)`)
 })
+
+test('stacked chapter opener has no underline rule and splits centred epigraph from right-aligned attribution', async () => {
+  setSettings(DEFAULT_SETTINGS)
+  const doc = await PDFDocument.create()
+  const serif = await doc.embedFont(StandardFonts.TimesRoman)
+  const italic = await doc.embedFont(StandardFonts.TimesRomanItalic)
+  const W = 477, H = 684
+  for (const [num, title] of [['1', 'Inflammation'], ['2', 'Immunity']] as const) {
+    const p = doc.addPage([W, H])
+    const bodyLine = 'From the littlest cell to the biggest animal, the universal tool used by all'
+    const bodyW = serif.widthOfTextAtSize(bodyLine, 12)
+    const epiText = 'The one who controls fever controls disease.'
+    const epiW = italic.widthOfTextAtSize(epiText, 11.5)
+    p.drawText(num, { x: 90 + bodyW / 2 - 6, y: H - 102, size: 25, font: serif })
+    p.drawText(title, { x: 90 + bodyW / 2 - 70, y: H - 132, size: 28, font: serif })
+    p.drawText(epiText, { x: 90 + (bodyW - epiW) / 2, y: H - 330, size: 11.5, font: italic })
+    p.drawText('Attributed to Hippocrates', { x: 90 + bodyW - 140, y: H - 348, size: 10.5, font: serif })
+    for (let i = 0; i < 10; i++) {
+      p.drawText(bodyLine, { x: 90, y: H - 392 - i * 17, size: 12, font: serif })
+    }
+  }
+  const b = await analyzePdf(pdfjs, await doc.save(), nodeRaster)
+  const r = await buildPdfEpub(b, { styles: b.styles, meta: { ...b.meta, title: 'Test Book', authors: 'Author', eisbn: '9780306406157', language: 'en-US' }, rules: rulesFor('en'), cover: { name: 'cover.png', data: COVER } }, nodeRaster)
+  const css = text(r.files.get('OEBPS/css/style.css')!)
+  assert.match(css, /span\.ch-num\s*\{[^}]*display:\s*block/, 'stacked chapter number should be display:block')
+  assert.doesNotMatch(css, /span\.ch2\s*\{[^}]*border-bottom/, 'stacked chapter title must not have template underline bar')
+  const ch1 = text(r.files.get('OEBPS/chapter01.xhtml')!)
+  assert.match(ch1, /<p class="noindent al-center"><em>The one who controls fever controls disease\.<\/em><\/p>/, `epigraph should be centred: ${ch1}`)
+  assert.match(ch1, /<p class="noindent al-right">Attributed to Hippocrates<\/p>/, `attribution should be right-aligned on its own line: ${ch1}`)
+})
