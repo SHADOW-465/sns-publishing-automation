@@ -620,13 +620,21 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
     await buildAnd(undefined, p.over)
   }
 
-  const draftPictures = (paths: string[]) =>
-    run(paths.length === 1 ? 'Drafting a description' : 'Drafting picture descriptions', async (ctx) => {
+  const draftPictures = (paths: string[]) => {
+    if (!visionOn) {
+      setNotice('Turn on the optional online helper in Settings to draft picture words.')
+      return
+    }
+    if (paths.length === 0) {
+      setNotice('Every picture already has picture words.')
+      return
+    }
+    return run(paths.length === 1 ? 'Drafting a description' : 'Drafting picture descriptions', async (ctx) => {
       if (!result) return
       const draftedNow = await draftNext(paths, ctx)
       ctx.check()
       if (!draftedNow) {
-        setNotice('The optional online helper is off. Switch it on in Settings.')
+        setNotice('Turn on the optional online helper in Settings to draft picture words.')
         return
       }
       const { next, drafted } = draftedNow
@@ -635,6 +643,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
       setNotice(failed[0]?.error ?? `Drafted ${drafted.filter((d) => d.alt || d.decorative).length} description(s). Each one needs approval.`)
       await rebuild(undefined, { ai: next }, ctx)
     })
+  }
 
   const approve = (paths: string[]) => {
     if (!result) return
@@ -1054,7 +1063,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
 
       {step === 1 && result && (
         <div className="stepnav-download">
-          <StepNav onNext={() => (stale || !result ? buildAnd(2) : setStep(2))} next="Next: Download →" nextDisabled={!!busy} />
+          <StepNav onNext={() => (stale || !result ? buildAnd(2) : setStep(2))} next="Next: Download" nextDisabled={!!busy} />
         </div>
       )}
 
@@ -1154,7 +1163,7 @@ function Pictures({ result, alt, setAlt, onBack, onNext, choices, busy, todo, pe
       )}
       <div className="row">
         {visionOn ? (
-          <button onClick={onDraft} disabled={busy || !visionOn || todo === 0} title="Asks the vision model only for pictures that have no description">
+          <button onClick={onDraft} disabled={!!busy} title="Asks the vision model only for pictures that have no description">
             Draft the missing descriptions
           </button>
         ) : (

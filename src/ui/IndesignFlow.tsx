@@ -444,12 +444,20 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
     })
     return { next, drafted }
   }
-  const draftImages = (targets: ImageChoice[]) =>
-    run(targets.length === 1 ? 'Drafting a description' : 'Drafting picture descriptions', async (ctx) => {
+  const draftImages = (targets: ImageChoice[]) => {
+    if (!visionOn) {
+      setNotice('Turn on the optional online helper in Settings to draft picture words.')
+      return
+    }
+    if (targets.length === 0) {
+      setNotice('Every picture already has picture words.')
+      return
+    }
+    return run(targets.length === 1 ? 'Drafting a description' : 'Drafting picture descriptions', async (ctx) => {
       const draftedNow = await draftFor(targets, images, ctx)
       ctx.check()
       if (!draftedNow) {
-        setNotice('The optional online helper is off. Switch it on in Settings.')
+        setNotice('Turn on the optional online helper in Settings to draft picture words.')
         return
       }
       const { next, drafted } = draftedNow
@@ -459,6 +467,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
       const kept = drafted.filter((d) => d.alt || d.decorative).length
       setNotice(failed[0]?.error ?? `Drafted ${kept} description(s). Each one needs approval.`)
     })
+  }
   /** Fix with AI on the pictures: the vision model describes the ones without a description only when the online helper is on, every AI draft is
    *  approved, and a setting that breaks the chosen kind of e-book takes the standard's own value. What cannot be decided is written as left. */
   const fixPictures = (): Promise<{ notes: DecisionNote[]; over: { images: ImageChoice[]; spec?: Spec } } | undefined> =>
@@ -925,7 +934,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
           )}
           <div className="row">
             {visionOn ? (
-              <button onClick={() => draftImages(needAlt)} disabled={!!busy || !visionOn || needAlt.length === 0} title="Asks the vision model only for pictures that have no description">
+              <button onClick={() => draftImages(needAlt)} disabled={!!busy} title="Asks the vision model only for pictures that have no description">
                 Draft the missing descriptions
               </button>
             ) : (
@@ -990,7 +999,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
 
       {step === 1 && result && (
         <div className="stepnav-download">
-          <StepNav onNext={() => (stale || !result ? rebuild(2) : setStep(2))} next="Next: Download →" nextDisabled={!!busy} />
+          <StepNav onNext={() => (stale || !result ? rebuild(2) : setStep(2))} next="Next: Download" nextDisabled={!!busy} />
         </div>
       )}
 

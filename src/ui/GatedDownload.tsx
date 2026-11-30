@@ -136,8 +136,8 @@ export function GatedDownload({ gate, data, name, type, ctx, notes, onFix, onBac
         </div>
       )}
       <span className="row" style={{ marginTop: 0 }}>
-        <button className="primary big" onClick={() => proceed()} disabled={busy} data-tone={tone}>
-          <Icon name="download" size={17} /> {isGreen ? 'Download final book' : 'Download draft copy'}
+        <button className="primary big" onClick={() => proceed()} disabled={busy} aria-busy={busy || undefined} data-tone={tone}>
+          {busy ? <><span className="spinner" aria-hidden="true" /> Working…</> : <><Icon name="download" size={17} /> {isGreen ? 'Download final book' : 'Download draft copy'}</>}
         </button>
         {notes && <button onClick={() => download(notes(override), notesName, 'text/plain')} title="What the tool decided on its own and what it left unsure">Download review notes</button>}
         <button onClick={report}>Download check report</button>

@@ -43,7 +43,11 @@ export function PdfPagePreview({ pdfData, pageIndex, totalPages, pageLabels, hig
   const [pageSize, setPageSize] = useState<{ w: number; h: number }>()
   const [fail, setFail] = useState(false)
   const [docPages, setDocPages] = useState(0)
+  const [edgeHint, setEdgeHint] = useState('')
   const doc = useRef<{ key: Uint8Array; task: PdfTask } | undefined>(undefined)
+  useEffect(() => {
+    setEdgeHint('')
+  }, [pageIndex])
   useEffect(() => () => {
     doc.current?.task.destroy()
     doc.current = undefined
@@ -92,16 +96,39 @@ export function PdfPagePreview({ pdfData, pageIndex, totalPages, pageLabels, hig
   return (
     <div className="pdf-preview-wrap">
       <div className="row" style={{ marginTop: 0 }}>
-        <button type="button" onClick={() => at > 0 && onPageChange(at - 1)} disabled={at <= 0}><Icon name="left" size={16} /> Previous</button>
+        <button
+          type="button"
+          onClick={() => {
+            if (at <= 0) setEdgeHint('Already on the first page.')
+            else {
+              setEdgeHint('')
+              onPageChange(at - 1)
+            }
+          }}
+        >
+          <Icon name="left" size={16} /> Previous
+        </button>
         <label className="small">
           Page{' '}
-          <select aria-label="PDF page" value={at < 0 ? '' : at} onChange={(e) => onPageChange(Number(e.target.value))}>
+          <select aria-label="PDF page" value={at < 0 ? '' : at} onChange={(e) => (setEdgeHint(''), onPageChange(Number(e.target.value)))}>
             {list.map((i) => (
               <option key={i} value={i}>{labelOf(i, pageLabels)}</option>
             ))}
           </select>
         </label>
-        <button type="button" onClick={() => at < list.length - 1 && onPageChange(at + 1)} disabled={at >= list.length - 1}>Next <Icon name="right" size={16} /></button>
+        <button
+          type="button"
+          onClick={() => {
+            if (at < 0 || at >= list.length - 1) setEdgeHint('Already on the last page.')
+            else {
+              setEdgeHint('')
+              onPageChange(at + 1)
+            }
+          }}
+        >
+          Next <Icon name="right" size={16} />
+        </button>
+        {edgeHint && <span className="muted small" role="status">{edgeHint}</span>}
       </div>
       <div className="pdf-page-stage">
         {fail ? <p className="muted small">This page could not be drawn. Try another page.</p> : img ? <img src={img} alt={`PDF page ${shown}`} /> : <p className="muted small">Rendering…</p>}

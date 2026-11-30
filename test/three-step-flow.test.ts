@@ -14,7 +14,8 @@ test('the three conversion routes use the shared 3-step bar', () => {
     assert.doesNotMatch(code, /title: 'Document details'/)
     assert.match(code, /onBackToAdd\?\.\(\)/)
     assert.match(code, /Change publisher rules/)
-    assert.match(code, /Next: Download →/)
+    assert.match(code, /next="Next: Download"/)
+    assert.doesNotMatch(code, /next="[^"]*→[^"]*"/, `${file}: StepNav already draws the arrow icon`)
     assert.match(code, /setStep\(1\)/)
     assert.match(code, /<details className="flow-fold">/)
   }

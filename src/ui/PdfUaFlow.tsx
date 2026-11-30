@@ -313,19 +313,28 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
     for (const d of r.drafted) if (d.alt || d.longDesc || d.decorative) next[d.id] = { alt: d.alt, longDesc: d.longDesc, decorative: d.decorative, approved: false }
     return { ok: true as const, next, drafted: r.drafted }
   }
-  const draftFigures = (keys: string[]) =>
-    run(keys.length === 1 ? 'Drafting a description' : 'Drafting picture descriptions', async (ctx) => {
+  const draftFigures = (keys: string[]) => {
+    if (!visionOn) {
+      setNotice('Turn on the optional online helper in Settings to draft picture words.')
+      return
+    }
+    if (keys.length === 0) {
+      setNotice('Every picture already has picture words.')
+      return
+    }
+    return run(keys.length === 1 ? 'Drafting a description' : 'Drafting picture descriptions', async (ctx) => {
       if (!a) return
       const r = await draftNext(keys, ctx)
       ctx.check()
       if (!r.ok) {
-        setNotice(r.reason === 'off' ? 'The optional online helper is off. Switch it on in Settings.' : 'Those pictures have no preview to send to the vision model.')
+        setNotice(r.reason === 'off' ? 'Turn on the optional online helper in Settings to draft picture words.' : 'Those pictures have no preview to send to the vision model.')
         return
       }
       setAi(r.next)
       const failed = r.drafted.filter((d) => d.error)
       setNotice(failed[0]?.error ?? `Drafted ${r.drafted.filter((d) => d.alt || d.decorative).length} description(s). Approve each one before it is treated as final. A chart’s long description is added to the PDF description.`)
     })
+  }
 
   const pageOf = (page: number) => a?.book.numbers[page] ?? `PDF page ${page + 1}`
   const figNeed = (f: UaAnalysis['figures'][number], why: string): Need => ({ id: 'alt:' + f.key, label: `Picture on page ${pageOf(f.page)}: ${why}`, group: 'picture', kind: 'choice', target: targetId('alt:' + f.key), where: `page ${pageOf(f.page)}` })
@@ -843,7 +852,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
 
       {step === 1 && result && (
         <div className="stepnav-download">
-          <StepNav onNext={() => (result ? setStep(2) : onBuild(undefined, 2))} next="Next: Download →" nextDisabled={!!busy} />
+          <StepNav onNext={() => (result ? setStep(2) : onBuild(undefined, 2))} next="Next: Download" nextDisabled={!!busy} />
         </div>
       )}
 
@@ -884,7 +893,7 @@ function Figures({ a, alt, setAlt, decorative, setDecorative, ai, busy, visionOn
       </label>
             <div className="row">
         {visionOn ? (
-          <button onClick={onDraft} disabled={busy || !visionOn || todo.length === 0}>Draft the missing descriptions</button>
+          <button onClick={onDraft} disabled={!!busy}>Draft the missing descriptions</button>
         ) : (
           <p className="muted">The optional online helper is off. Switch it on in Settings to draft picture descriptions.</p>
         )}

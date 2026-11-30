@@ -79,8 +79,12 @@ export function StepNav({ onBack, onNext, next = 'Next', nextDisabled, children,
         {children}
       </span>
       {onNext && (
-        <button className="primary" onClick={() => (plan.opens === 'dialog' ? setOpen(true) : onNext())} disabled={plan.disabled} aria-haspopup={needs.length ? 'dialog' : undefined}>
-          {next} <Icon name="right" size={16} />
+        <button className="primary" onClick={() => (plan.opens === 'dialog' ? setOpen(true) : onNext())} disabled={plan.disabled} aria-busy={plan.disabled || undefined} aria-haspopup={needs.length ? 'dialog' : undefined}>
+          {plan.disabled ? (
+            <><span className="spinner" aria-hidden="true" /> Working…</>
+          ) : (
+            <>{next} <Icon name="right" size={16} /></>
+          )}
         </button>
       )}
       {open && needs.length > 0 && (
@@ -268,14 +272,18 @@ export function ComparePrint({ files, pages, pdf, flagged = [], page }: { files:
       if (url) URL.revokeObjectURL(url)
     }
   }, [n, pages, pdf])
+  const [edgeHint, setEdgeHint] = useState('')
+  useEffect(() => {
+    setEdgeHint('')
+  }, [n])
   const at = list.findIndex((p) => p.n === n)
   return (
     <div className="compare">
       <div className="row" style={{ marginTop: 0 }}>
-        <button onClick={() => at > 0 && setN(list[at - 1].n)} disabled={at <= 0}><Icon name="left" size={16} /> Previous</button>
+        <button onClick={() => (at <= 0 ? setEdgeHint('Already on the first page.') : (setEdgeHint(''), setN(list[at - 1].n)))}><Icon name="left" size={16} /> Previous</button>
         <label className="small">
           Printed page{' '}
-          <select value={n} onChange={(e) => setN(e.target.value)}>
+          <select value={n} onChange={(e) => (setEdgeHint(''), setN(e.target.value))}>
             {list.map((p) => (
               <option key={p.n} value={p.n}>
                 {p.n}{flagged.includes(p.n) ? ' — check' : ''}
@@ -283,7 +291,8 @@ export function ComparePrint({ files, pages, pdf, flagged = [], page }: { files:
             ))}
           </select>
         </label>
-        <button onClick={() => at < list.length - 1 && setN(list[at + 1].n)} disabled={at >= list.length - 1}>Next <Icon name="right" size={16} /></button>
+        <button onClick={() => (at < 0 || at >= list.length - 1 ? setEdgeHint('Already on the last page.') : (setEdgeHint(''), setN(list[at + 1].n)))}>Next <Icon name="right" size={16} /></button>
+        {edgeHint && <span className="muted small" role="status">{edgeHint}</span>}
         {flagged.length > 0 && (
           <span className="small">
             Pages to look at:{' '}

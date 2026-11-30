@@ -211,7 +211,9 @@ export function AddBookStep({ busy, initialItems, initialClient, initialOutput, 
             {guide.suggestOutput && <button type="button" onClick={() => begin(guide.suggestOutput!)}>Switch to Accessible e-book and start</button>}
           </div>
         )}
-        <button className="primary big" disabled={!!busy} onClick={handleStart}>Start checking <Icon name="right" size={16} /></button>
+        <button className="primary big" disabled={!!busy} aria-busy={!!busy || undefined} onClick={handleStart}>
+          {busy ? <><span className="spinner" aria-hidden="true" /> Working…</> : <>Start checking <Icon name="right" size={16} /></>}
+        </button>
       </div>
     </div>
   )

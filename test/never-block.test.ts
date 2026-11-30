@@ -291,13 +291,12 @@ test('every step that lists unsure items gives the three choices (Fix with AI, a
 test('the only other disabled conditions are jobs that run, helpers that need a key or a file, and fixed rules', () => {
   const allowed = new Set([
     '!!busy', 'busy',
-    '!!busy || !visionOn || needAlt.length === 0', 'busy || !visionOn || todo === 0', 'busy || !visionOn || todo.length === 0', // "Draft the missing descriptions": a helper, not a way on
     'im.decorative', '!!decorative[f.key]', // the description box of a decorative picture
     'busy || !text.trim()', // "Read my instruction": a helper that has nothing to read without text; the instruction is optional
     "certifyBlocked && (k === 'certifiedBy' || k === 'conformsTo')", // the certification fields stay empty while AI drafts are unapproved
     "!spec?.layers.some((l) => l.level === 'client')", // a choice in a list
     "busy || (self && next === 'member')", // admin Invites page: an admin cannot demote themselves (the server refuses too); not a book step
-    '!s.enabled', 'plan.disabled', 'at <= 0', 'at >= list.length - 1', // the step bar, Next while busy, Previous/Next page in the print compare
+    '!s.enabled', 'plan.disabled', // the step bar, Next while busy
     '!!busy || !ai.apiKey', '!!busy || !confirmed.size', "!rule || r.value === undefined || rule.kind === 'locked'", '!chosen.length || !!busy', // importing a requirements file
   ])
   const found: string[] = []
