@@ -11,6 +11,8 @@ export interface PdfTypography {
   contentsHeading: Align
   contentsHeadingFont: string
   copyright: Align
+  /** subheads set as the print sets them (a centred subhead stays centred) */
+  subhead?: Align
   extractSizePct: number
   chapterClass: string
   numClass: string
@@ -30,6 +32,7 @@ a { text-decoration: underline; }
 sup { font-size: 70%; vertical-align: super; line-height: 0; }
 sub { font-size: 70%; vertical-align: sub; line-height: 0; }
 span.small-caps { font-size: 75%; }
+span.sc { font-variant: small-caps; }
 em { font-style: italic; }
 strong { font-weight: bold; }
 
@@ -39,6 +42,10 @@ img.cv { max-height: 96vh; max-width: 100%; height: auto; }
 p.copyr-top { font-family: sans-serif; font-size: 90%; margin: 2em 0 0 0; text-indent: 0; text-align: ${t.copyright}; }
 p.copyr1 { font-family: sans-serif; font-size: 90%; margin: 0; text-indent: 0; text-align: ${t.copyright}; }
 p.copyr2 { font-family: sans-serif; font-size: 90%; margin: 1em 0 0 0; text-indent: 0; text-align: ${t.copyright}; }
+p.copyr-top.al-left, p.copyr1.al-left, p.copyr2.al-left { text-align: left; }
+p.copyr-top.al-center, p.copyr1.al-center, p.copyr2.al-center { text-align: center; }
+p.copyr-top.al-right, p.copyr1.al-right, p.copyr2.al-right { text-align: right; }
+p.copyr-top.al-justify, p.copyr1.al-justify, p.copyr2.al-justify { text-align: justify; }
 h1.TOC-1, h1.ch-head { font-family: ${t.contentsHeadingFont}; font-size: 200%; font-weight: normal; margin: 1em 0 1.5em 0; text-align: ${t.contentsHeading}; color: ${brand}; }
 p.TOC-2 { font-family: sans-serif; font-size: 110%; margin: 0.5em 0 0 1.5em; text-align: left; }
 p.TOC-2 a { text-decoration: none; }
@@ -49,14 +56,25 @@ span.space-toc-11 { margin-left: -2em; float: left; }
 h1.title_1 { font-family: serif; font-size: 200%; font-weight: bold; margin: 3em 0 0.5em 0; text-align: center; }
 p.title-2 { font-family: serif; font-size: 110%; margin: 1.5em 0 0 0; text-indent: 0; text-align: center; }
 p.title-3 { font-family: serif; font-size: 150%; margin: 1em 0 0 0; text-indent: 0; text-align: center; }
+/* the print sets a title line off the middle: the class says where */
+h1.al-left, p.al-left { text-align: left; }
+h1.al-right, p.al-right { text-align: right; }
+/* other front pages (blurbs, dedications): each paragraph aligned as the print sets it */
+p.fm-left, p.fm-center, p.fm-right, p.fm-justify { font-family: serif; margin: 0.8em 0 0 0; text-indent: 0; }
+p.fm-left { text-align: left; }
+p.fm-center { text-align: center; }
+p.fm-right { text-align: right; }
+p.fm-justify { text-align: justify; }
+p.fm-s1 { font-size: 120%; }
+p.fm-s2 { font-size: 150%; font-weight: bold; }
 
 /* chapter openers and headings */
 h1.${t.chapterClass} { font-family: ${t.chapterTitleFont}; font-size: 300%; font-weight: bold; margin: 1em 0 2em ${t.chapterTitle === 'center' ? '0' : '0.8em'}; text-indent: ${t.chapterTitle === 'center' ? '0' : '-0.8em'}; text-align: ${t.chapterTitle}; color: ${brand}; }
 span.${t.numClass} { font-weight: bold; }
 span.${t.titleClass} { font-family: sans-serif; font-size: 60%; vertical-align: middle; border-bottom: 5px solid ${brand}; }
 p.ch-subtitle { font-family: ${t.chapterTitleFont}; font-size: 130%; margin: -1.5em 0 2em 0; text-indent: 0; text-align: ${t.chapterTitle}; }
-h1.subhead, h2.subhead { font-family: sans-serif; font-size: 110%; font-weight: bold; margin: 2em 0 1em 0; text-align: left; color: ${brand}; page-break-after: avoid; }
-h2.subhead1, h3.subhead1 { font-family: sans-serif; font-size: 100%; font-weight: bold; margin: 1.5em 0 0.2em 0; text-align: left; color: ${brand}; page-break-after: avoid; }
+h1.subhead, h2.subhead { font-family: sans-serif; font-size: 110%; font-weight: bold; margin: 2em 0 1em 0; text-align: ${t.subhead ?? 'left'}; color: ${brand}; page-break-after: avoid; }
+h2.subhead1, h3.subhead1 { font-family: sans-serif; font-size: 100%; font-weight: bold; margin: 1.5em 0 0.2em 0; text-align: ${t.subhead ?? 'left'}; color: ${brand}; page-break-after: avoid; }
 h1.ded-h, h1.ack-h { font-family: sans-serif; font-size: 100%; font-weight: bold; margin: 2em 0 0.2em 0; text-align: left; }
 p.ded-1, p.ack1 { font-family: sans-serif; font-size: 90%; margin: 0.2em 0 0 0; text-indent: 0; text-align: left; }
 

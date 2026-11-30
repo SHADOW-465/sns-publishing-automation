@@ -19,6 +19,8 @@ import { settings } from '../settings.ts'
 import { languageTag } from '../lang.ts'
 import { continuesIndexLine, linkIndexLocators, resolvePageLinks } from '../pdfua/indexlinks.ts'
 import { centreIn, decideBook, pdfRoleOf, type PageDecision } from '../pdf/decision.ts'
+import { listCore, looksLikeList } from './lists.ts'
+import { frontParas, isTitleLike, paragraphAlign, textColumn } from './frontpage.ts'
 import { isLabelLine, mergeLabelSections, mergeOpeners, PART_LABEL } from '../structure/labels.ts'
 
 // =============================================================================================
@@ -134,6 +136,12 @@ const segsOf = (l: PLine, bodyItalic = false): Seg[] => l.replaceWith ? [{ t: l.
   if (bit && r.sup) return { t: `<sup>${esc(bit)}</sup>`, raw: true }
   if (bit && r.sub) return { t: `<sub>${esc(bit)}</sub>`, raw: true }
   if (bit && r.sc) return { t: smallCapsSpan(r.text, bookLang), raw: true }
+  if (bit && r.scFont && /\p{Ll}/u.test(r.text)) {
+    let h = `<span class="sc">${esc(r.text)}</span>`
+    if (r.italic !== bodyItalic && r.italic) h = `<em>${h}</em>`
+    if (r.bold) h = `<strong>${h}</strong>`
+    return { t: h, raw: true }
+  }
   return { t: r.text, b: r.bold, i: r.italic !== bodyItalic ? r.italic : false }
 })
 const plain = (segs: Seg[]) => segs.filter((s) => !s.raw).map((s) => s.t).join('').replace(/\s+/g, ' ').trim()
@@ -204,7 +212,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   const dropped: string[] = [] // text deliberately left out, for the completeness check
   const role = new Map<string, PdfRole>(input.styles.map((s) => [s.key, s.role]))
   const roleOf = (l: PLine): PdfRole => (dec.role.has(l) ? pdfRoleOf(dec.role.get(l)!) : l.forced ?? role.get(l.key) ?? 'text')
-  const printNo = (pdfIdx: number) => String(book.numbers[pdfIdx])
+  const printNo = (pdfIdx: number) => book.labels?.[pdfIdx] ?? String(book.numbers[pdfIdx])
   // the look: settings first (TYP-01…07, HD-11…13); "as the printed page" is read from where the printed lines sit
   const typography = (): PdfTypography => {
     const st = settings()
@@ -216,6 +224,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       chapterTitleFont: st.chapterTitleFont,
       contentsHeading: st.contentsHeadingAlign === 'print' ? lineAlignment(book.pages.filter((p) => p.index === tocPage), (l) => l.size === tocTop) : st.contentsHeadingAlign,
       contentsHeadingFont: st.contentsHeadingFont === 'print' ? fontFamilyOf(tocPage === undefined ? [] : book.pages[tocPage].lines.filter((l) => l.size === tocTop).map((l) => l.key)) : st.contentsHeadingFont,
+      subhead: lineAlignment(book.pages, (l) => roleOf(l) === 'subhead' || roleOf(l) === 'subhead2'),
       copyright: st.copyrightAlign === 'print' ? lineAlignment(book.pages.filter((p) => p.index === book.imprintPage), (l) => !!l.imprint) : st.copyrightAlign,
       extractSizePct: st.extractSizePct,
       chapterClass: st.pdfChapterClass,
@@ -224,22 +233,60 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     }
   }
   /** a title or half-title page rebuilt as text: the biggest type is the heading, the next size down a line under it */
-  const titleText = (lines: PLine[], mk: string): string[] => {
-    const ls = lines.filter((l) => l.text.trim()).sort((a, b) => a.y - b.y)
-    const sizes = [...new Set(ls.map((l) => Math.round(l.size)))].sort((a, b) => b - a)
+  const titleText = (lines: PLine[], mk: string, width: number): string[] => {
+    const sameRow = (a: PLine, b: PLine) => Math.min(a.y + a.size, b.y + b.size) - Math.max(a.y, b.y) > Math.min(a.size, b.size) * 0.5
+    const ls = lines.filter((l) => l.text.trim()).sort((a, b) => (sameRow(a, b) ? a.x0 - b.x0 : a.y - b.y))
+    if (!ls.length) return []
+    // group lines that share a row (e.g. small "WITH" beside large "MATERIA MEDICA") or consecutive lines of the same size
     const groups: { size: number; ls: PLine[] }[] = []
     for (const l of ls) {
       const g = groups[groups.length - 1]
-      if (g && g.size === Math.round(l.size) && l.y - g.ls[g.ls.length - 1].y < l.size * 2) g.ls.push(l)
-      else groups.push({ size: Math.round(l.size), ls: [l] })
+      const prev = g?.ls[g.ls.length - 1]
+      if (g && prev && (sameRow(prev, l) || (g.size === Math.round(l.size) && l.y - prev.y < l.size * 2))) {
+        g.ls.push(l)
+        g.size = Math.max(g.size, Math.round(l.size))
+      } else groups.push({ size: Math.round(l.size), ls: [l] })
     }
+    const sizes = [...new Set(groups.map((g) => g.size))].sort((a, b) => b - a)
+    // measure alignment against the page's actual text column [L, R] (print PDFs often have an asymmetric gutter or bleed offset,
+    // so comparing against width / 2 falsely marks centred title pages as left-aligned)
+    const L = Math.min(...ls.map((l) => l.x0))
+    const R = Math.max(...ls.map((l) => l.x1))
+    const span = Math.max(1, R - L)
+    const cm = (L + R) / 2
+    const rowBoxes = groups.flatMap((g) => {
+      const rows: { x0: number; x1: number }[] = []
+      for (const l of g.ls) {
+        const last = rows[rows.length - 1]
+        if (last && sameRow(g.ls[g.ls.indexOf(l) - 1], l)) { last.x0 = Math.min(last.x0, l.x0); last.x1 = Math.max(last.x1, l.x1) }
+        else rows.push({ x0: l.x0, x1: l.x1 })
+      }
+      return rows
+    })
+    const centredPage =
+      rowBoxes.length >= 2 &&
+      rowBoxes.filter((r) => Math.abs((r.x0 + r.x1) / 2 - cm) <= Math.max(8, span * 0.08)).length >= rowBoxes.length * 0.75 &&
+      new Set(rowBoxes.map((r) => Math.round(r.x0 / 6))).size >= 2
+    const refMid = centredPage ? cm : width / 2
+    const tol = centredPage ? Math.max(8, span * 0.08) : width * 0.04
     // the page marker sits in front of the first element, never inside the heading
     return groups.map((g, i) => {
-      const html = g.ls.map((l) => segHtml(segsOf(l))).join(' ')
+      const html = joinLines(g.ls)
       const rank = sizes.indexOf(g.size)
-      return (i === 0 ? mk : '') + (rank === 0 ? `<h1 class="title_1">${html}</h1>` : `<p class="${rank === 1 ? 'title-3' : 'title-2'}">${html}</p>`)
+      // set on the middle of the page unless the print sets the lines off it
+      const x0 = Math.min(...g.ls.map((l) => l.x0))
+      const x1 = Math.max(...g.ls.map((l) => l.x1))
+      const off = Math.abs((x0 + x1) / 2 - refMid) > tol
+      const al = off && g.ls.every((l) => Math.abs(l.x0 - x0) < 3) ? ' al-left' : off && g.ls.every((l) => Math.abs(l.x1 - x1) < 3) ? ' al-right' : ''
+      return (i === 0 ? mk : '') + (rank === 0 ? `<h1 class="title_1${al}">${html}</h1>` : `<p class="${rank === 1 ? 'title-3' : 'title-2'}${al}">${html}</p>`)
     })
   }
+  /** a front page of running text: one <p> per printed paragraph, aligned as the lines sit */
+  const frontHtml = (lines: PLine[], mk: string): string[] =>
+    frontParas(lines).map((fp, i) => `${i === 0 ? mk : ''}<p class="fm-${fp.align}${fp.rank ? ` fm-s${fp.rank}` : ''}">${joinLines(fp.lines)}</p>`)
+  // a style of 10+ subhead lines that sit only on the contents or front pages (the entries of a contents page) is not a level of the body's headings
+  const hideFront = new Set([...(book.contents?.pages ?? []), ...book.front])
+  const subheadStyleInBody = book.styles.some((x) => x.role === 'subhead' && book.pages.filter((p) => !hideFront.has(p.index)).reduce((n, p) => n + p.lines.filter((l) => l.key === x.key).length, 0) >= 10)
   const lead = book.lead
   const step = book.step
 
@@ -259,6 +306,25 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     return hyphenated.has(`${x}-${y}`) || (known.has(x) && known.has(y) && !known.has(x + y) && x.length > 1 && y.length > 1)
   }
 
+  /** Printed lines of one paragraph as html: a line-end hyphen is joined unless the book writes that word hyphenated. */
+  const joinLines = (ls: PLine[]): string => {
+    const segs: Seg[] = []
+    for (const l of ls) {
+      const now = segsOf(l)
+      const tail = plain(segs).match(/(\p{L}+)[-‐‑­]$/u)?.[1]
+      const head = now.find((x) => x.t.trim())?.t.trim().match(/^\p{Ll}+/u)?.[0]
+      if (tail && head) {
+        // a line-end hyphen is a break, not a hyphen, unless the book writes the word hyphenated: then it stays, with no space after it
+        if (!keepHyphen(tail, head)) {
+          const last = [...segs].reverse().find((x) => !x.raw && x.t.trim())!
+          last.t = last.t.replace(/[-‐‑­]\s*$/, '')
+        }
+      } else if (segs.length) segs.push({ t: ' ' })
+      segs.push(...now)
+    }
+    return segHtml(segs)
+  }
+
   // ---------------------------------------------------------------- pictures & page markers
   const images: ImageOut[] = []
   const pictures: PdfBuildResult['pictures'] = []
@@ -275,6 +341,8 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   // ---------------------------------------------------------------- sections
   const secs: PSec[] = []
   let cur = null as PSec | null // assigned inside newSec(); the cast stops TS narrowing it to null
+  /** nothing but pictures so far (the ornament above a chapter opener): the heading's lines still belong to this section */
+  const noText = (s: PSec) => s.blocks.every((b) => b.kind === 'raw' && /^\s*(?:<figure|<p class="image_Container)/.test(b.html))
   const newSec = (type: SectionType, headRole: PdfRole, first?: number): PSec => {
     closePara()
     flushFloats(lastPdf.page - 1, false) // this page's pictures and openers belong to the new section
@@ -423,7 +491,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     // a page with nothing on it (only the slug) has no page marker, as in the hand-made e-books
     if (!page.lines.length && !page.images.length && !page.fills.length) continue
     const numberedToc = (c: NonNullable<typeof book.contents>) => { const es = c.entries.filter((e) => e.kind === 'entry'); return es.length >= 3 && es.filter((e) => /^\d{1,3}[.)]\s+\p{L}/u.test(e.text.trim())).length >= es.length * 0.5 }
-    if (book.contents?.pages.includes(page.index) && (book.contents.entries.some((e) => e.kind === 'part' || sectionTypeOf(e.text) === 'chapter') || numberedToc(book.contents))) {
+    if (book.contents?.pages.includes(page.index) && (book.contents.pages.length >= 2 || book.contents.entries.some((e) => e.kind === 'part' || e.kind === 'label' || sectionTypeOf(e.text) === 'chapter') || numberedToc(book.contents))) {
       // the printed contents, read once (analyze) and rendered from its entries. An edited volume lists
       // "1. Title" rather than "Chapter 1", and "ÍNDICE" may be the body size: it is still the contents.
       const mk = marker(page.index)
@@ -678,18 +746,28 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     }
     // verse: three or more short lines of one style, set one under the other with no paragraph gap, are a poem; its lines keep their breaks
     const verse = new Map<PLine, 'line' | 'stanza'>()
+    const listLine = new Set<PLine>()
     {
       let run: PLine[] = []
       const endRun = () => {
         const closing = run.filter((x) => /[.!?]$/.test(x.text.trim())).length
-        if (run.length >= 3 && closing < run.length * 0.8) run.forEach((x, j) => verse.set(x, j && x.y - run[j - 1].y > lead * 1.45 ? 'stanza' : 'line'))
+        if (run.length >= 3 && closing < run.length * 0.8) {
+          // a run of names or terms (herbs, ingredients) is a list, not a poem
+          const core = listCore(run)
+          if (core.length >= 3 && looksLikeList(core)) core.forEach((x) => listLine.add(x))
+          else run.forEach((x, j) => verse.set(x, j && x.y - run[j - 1].y > lead * 1.45 ? 'stanza' : 'line'))
+        }
         run = []
       }
+      let before: PLine | undefined
       for (const x of ordered) {
         const a = run[run.length - 1]
+        // the second half of a word broken at the end of the line above ("bur-" / "dens and …") finishes that line, it does not start a new one
+        const finishesWord = !!before && before.page === x.page && /\p{L}[-‐‑­]$/u.test(before.text.trim()) && /^\p{Ll}/u.test(x.text.trim())
+        before = x
         // text wrapped round a picture is short, but it is prose: a line that ends at a picture or starts after it is not verse
         const roundPicture = page.images.some((im) => x.y + x.size > im.y0 && x.y < im.y1 && (Math.abs(im.x0 - x.x1) < 45 || Math.abs(x.x0 - im.x1) < 45))
-        const fits = (roleOf(x) === 'body' || roleOf(x) === 'text') && !tableAt.has(x) && !x.marker && !x.dropcap && !/^[•▪●◦■·]/.test(x.text.trim()) && x.x1 - x.x0 < measure * 0.78 && !roundPicture
+        const fits = (roleOf(x) === 'body' || roleOf(x) === 'text') && !tableAt.has(x) && !x.marker && !x.dropcap && !/^[•▪●◦■·]/.test(x.text.trim()) && x.x1 - x.x0 < measure * 0.78 && !roundPicture && !finishesWord
         if (fits && (!a || (a.page === x.page && a.col === x.col && roleOf(a) === roleOf(x) && Math.abs(a.size - x.size) < 0.3 && x.y > a.y && x.y - a.y <= lead * 3))) run.push(x)
         else (endRun(), fits && (run = [x]))
       }
@@ -736,7 +814,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       const labelBeforeTitle = (r === 'subhead' || r === 'subhead2' || r === 'text') && isLabelLine(l.text.trim()) && !PART_LABEL.test(l.text.trim())
         && !!nxt && nxt.page === l.page && nxt.y >= l.y - 2 && (roleOf(nxt) === 'title' || roleOf(nxt) === 'chapter-number')
       // a smaller line right under a chapter opener's title, before any text, is the chapter's subtitle, not a new chapter or a subhead
-      if ((r === 'title' || r === 'subhead' || r === 'subhead2') && cur && (cur.type === 'chapter' || cur.number !== undefined) && cur.title.length && !cur.blocks.length && !para && !sectionTypeOf(text) && (openerOnly.has(l.key) || (numberedSubs.has(l.key) && !SECNUM.test(l.text.trim())))) {
+      if ((r === 'title' || r === 'subhead' || r === 'subhead2') && cur && (cur.type === 'chapter' || cur.number !== undefined) && cur.title.length && noText(cur) && !para && !sectionTypeOf(text) && (openerOnly.has(l.key) || (numberedSubs.has(l.key) && !SECNUM.test(l.text.trim())))) {
         const prev = ordered[i - 1]
         if (prev && prev.page === l.page && (roleOf(prev) === 'chapter-number' || roleOf(prev) === 'title' || cur.subtitle?.length) && l.y > prev.y
           && l.y - prev.y < Math.max(l.size, prev.size) * 2.2 && (l.size < prev.size * 0.8 || (!!cur.subtitle?.length && Math.abs(l.size - prev.size) < 0.5)) && !isLabelLine(l.text.trim())) {
@@ -746,7 +824,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       }
       // a chapter title set in the same display face as its number ("1." then "Estudo dos sistemas" / "partidários", all 24 pt)
       // is read as chapter-number too: once the opener has its number, a following wording line close below is its title, not a new chapter
-      if (r === 'chapter-number' && cur && cur.number !== undefined && !cur.blocks.length && !para && !isLabelLine(l.text.trim())) {
+      if (r === 'chapter-number' && cur && cur.number !== undefined && noText(cur) && !para && !isLabelLine(l.text.trim())) {
         const prev = ordered[i - 1]
         if (prev && prev.page === l.page && (roleOf(prev) === 'chapter-number' || roleOf(prev) === 'title') && l.y > prev.y && l.y - prev.y < l.size * 2.2) {
           cur.title.push(segsOf(l))
@@ -754,7 +832,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         }
       }
       if (r === 'chapter-number' || labelBeforeTitle) {
-        const s = cur && cur.number === undefined && !cur.blocks.length && cur.title.length && cur.firstPage === book.numbers[page.index] ? cur : newSec('chapter', 'title', book.numbers[page.index])
+        const s = cur && cur.number === undefined && noText(cur) && cur.title.length && cur.firstPage === book.numbers[page.index] ? cur : newSec('chapter', 'title', book.numbers[page.index])
         // "Primera parte" / "Part One" opens a part; anything else ("Capítulo 1", "3") a chapter
         const kind = sectionTypeOf(l.text.trim())
         s.type = kind === 'part' || kind === 'appendix' ? kind : 'chapter'
@@ -763,7 +841,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       }
       if (r === 'title') {
         const prev = ordered[i - 1]
-        if (cur && !cur.blocks.length && !para && ((cur.number !== undefined && !cur.title.length) || (prev && roleOf(prev) === 'title' && l.y - prev.y < l.size * 2))) {
+        if (cur && noText(cur) && !para && ((cur.number !== undefined && !cur.title.length) || (prev && roleOf(prev) === 'title' && l.y - prev.y < l.size * 2))) {
           cur.title.push(segsOf(l))
           continue
         }
@@ -784,7 +862,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
           newSec(t, r, book.numbers[page.index]).title.push(segsOf(l))
           continue
         }
-        if (cur && !cur.blocks.length && cur.headRole === r && cur.title.length && prev && roleOf(prev) === r && l.y - prev.y < l.size * 2) {
+        if (cur && noText(cur) && cur.headRole === r && cur.title.length && prev && roleOf(prev) === r && l.y - prev.y < l.size * 2) {
           cur.title.push(segsOf(l)) // two-line section heading
           continue
         }
@@ -792,7 +870,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         // subheads sit one level under the chapter heading (h1, or the chapter-title template's tag); a book with a single subhead style uses one level for it
         const tplTag = cur?.type === 'chapter' ? settings().markup['chapter-title']?.tag : undefined
         const base = tplTag && /^h[1-6]$/.test(tplTag) ? Number(tplTag[1]) : 1
-        const h = `h${Math.min(6, base + (r === 'subhead' || !book.styles.some((x) => x.role === 'subhead' && x.count >= 10) ? 1 : 2))}`
+        const h = `h${Math.min(6, base + (r === 'subhead' || !subheadStyleInBody ? 1 : 2))}`
         if (lastBlock?.kind === 'raw' && lastBlock.html.startsWith(`<${h}`) && prev && roleOf(prev) === r && l.y - prev.y < l.size * 2) {
           lastBlock.html = lastBlock.html.replace(`</${h}>`, ` ${segHtml(segsOf(l))}</${h}>`) // two-line subhead
           continue
@@ -806,6 +884,13 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       if (tocLike(cur)) {
         if (pending) (l.mark = pending), (pending = '')
         cur!.raw.push(l)
+        continue
+      }
+      // a list of names or terms: one item a line
+      if (listLine.has(l) && !['toc', 'index', 'list', 'bibliography', 'glossary', 'copyright'].includes(cur!.type)) {
+        closePara()
+        para = { kind: 'li', first: 'flush', segs: [], lastPage: l.page, bx: l.x0 }
+        appendLine(l, para)
         continue
       }
       // a poem: the lines of a stanza end in <br/>, a gap of a paragraph starts the next stanza
@@ -912,7 +997,13 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       // more "Title page" in the menu
       if (known && book.titlePage !== undefined && idx !== book.titlePage && idx !== book.halfTitle) {
         const stem = fm++ ? `fm${fm - 1}` : 'fm'
-        front.push({ type: 'other', stem, title: [], headRole: 'title', blocks: titleText(p.lines, mk).map((html) => ({ kind: 'raw' as const, html })), raw: [], nav: L.front })
+        front.push({ type: 'other', stem, title: [], headRole: 'title', blocks: frontHtml(p.lines, mk).map((html) => ({ kind: 'raw' as const, html })), raw: [], nav: L.front })
+        continue
+      }
+      // no title page was found and this page is running text (blurbs, a dedication): kept as the print sets it, not made a title page
+      if (!known && !isTitleLike(p.lines)) {
+        const stem = fm++ ? `fm${fm - 1}` : 'fm'
+        front.push({ type: 'other', stem, title: [], headRole: 'title', blocks: frontHtml(p.lines, mk).map((html) => ({ kind: 'raw' as const, html })), raw: [], nav: L.front })
         continue
       }
       const type: SectionType = known ? (idx === book.halfTitle ? 'halftitle' : 'title') : !halfDone && !author ? 'halftitle' : 'title'
@@ -934,8 +1025,12 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         stem = nSame ? `${type}${nSame + 1}` : type
       }
       if (settings().titlePageAs === 'text') {
-        // a line set twice on a designed page (one copy hidden under a panel, "NÃO-ficção · política") is read once: the copy drawn last, on top
-        const once = (ls: typeof p.lines) => ls.filter((l, i) => !ls.slice(i + 1).some((m) => m.text.toLowerCase().replace(/[\s\u00ad\u2010-\u2011-]+/g, '') === l.text.toLowerCase().replace(/[\s\u00ad\u2010-\u2011-]+/g, '')))
+        // a line set twice at the same spot on a designed page (one copy hidden under a panel, "NÃO-ficção · política") is read once: the copy drawn last, on top
+        // (never drop a distinct line elsewhere on the page, such as "WITH" in a subtitle and "with" between two authors)
+        const once = (ls: typeof p.lines) => ls.filter((l, i) => !ls.slice(i + 1).some((m) =>
+          Math.abs(m.y - l.y) < Math.max(m.size, l.size) * 1.5 &&
+          Math.abs(m.x0 - l.x0) < Math.max(m.size, l.size) * 2 &&
+          m.text.toLowerCase().replace(/[\s\u00ad\u2010-\u2011-]+/g, '') === l.text.toLowerCase().replace(/[\s\u00ad\u2010-\u2011-]+/g, '')))
         // the artwork of a designed title page (vector panels, an ornament) is still a picture of the book (IMG-011): it follows the text
         const art: string[] = []
         for (const [k, im] of p.images.filter((x) => x.jpeg).entries()) {
@@ -949,7 +1044,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
           const f = figureWrap('img_cont')
           art.push(`${f.open}\n<p class="image_Container">${img}</p>${extra}\n${f.close}`)
         }
-        front.push({ type, stem, title: [], headRole: 'title', blocks: [...titleText(once(p.lines), mk), ...art].map((html) => ({ kind: 'raw' as const, html })), raw: [], nav: type === 'halftitle' ? L.halftitle : L.title })
+        front.push({ type, stem, title: [], headRole: 'title', blocks: [...titleText(once(p.lines), mk, p.width), ...art].map((html) => ({ kind: 'raw' as const, html })), raw: [], nav: type === 'halftitle' ? L.halftitle : L.title })
         continue
       }
       const page = await book.doc.getPage(idx + 1)
@@ -984,9 +1079,12 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     let prev: PLine | undefined
     let segs: Seg[] = []
     let gapBefore = false
+    const col = textColumn(imprintLines)
+    let parLines: PLine[] = []
     const flush = () => {
-      if (segs.length) paras.push({ html: segHtml(segs), text: plain(segs), gap: gapBefore })
+      if (segs.length) paras.push({ html: segHtml(segs), text: plain(segs), gap: gapBefore, align: paragraphAlign(parLines, col.L, col.R, parLines[0]?.size ?? 10) ?? 'left' })
       segs = []
+      parLines = []
     }
     for (const l of imprintLines) {
       // a font without a © glyph map prints it as a lone "c" ("c 2026 A. Author"): the sign is put back
@@ -1001,17 +1099,19 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         gapBefore = gap || !prev
       } else segs.push({ t: ' ' })
       segs.push(...segsOf(l))
+      parLines.push(l)
       prev = l
     }
     flush()
     const year = paras.map((p) => p.text).join(' ').match(/\b(19|20)\d{2}\b/)?.[0] ?? String(new Date().getFullYear())
     const res = transformImprint(paras, { eisbn: meta.eisbn, eisbnLabel: meta.language.startsWith('en') ? undefined : L.eisbn, rules: input.rules, author: meta.authors, year, esc })
     for (const r of res.removed) review.push({ level: 'info', msg: `Removed print-only imprint line: "${r}"`, where: 'copyright.xhtml' })
-    dropped.push(...res.removed, res.isbnReplaced ?? '', ...(input.rules.rightsStatement ? paras.filter((p) => PRINT_RIGHTS.test(p.text)).map((p) => p.text) : []))
+    dropped.push(...res.removed, res.isbnReplaced ?? '', ...res.isbnMerged, ...(input.rules.rightsStatement ? paras.filter((p) => PRINT_RIGHTS.test(p.text)).map((p) => p.text) : []))
     if (res.isbnReplaced) review.push({ level: 'info', msg: `Print ISBN line "${res.isbnReplaced}" replaced by the e-book ISBN.`, where: 'copyright.xhtml' })
     copyright = {
       type: 'copyright', stem: 'copyright', title: [], headRole: 'title', raw: [], nav: L.copyright,
-      blocks: res.paras.map((p) => ({ kind: 'p' as const, cls: p.cls === 'first' ? 'copyr-top' : p.cls === 'spaced' ? 'copyr2' : 'copyr1', html: p.html })),
+      // each paragraph as the print sets it (only where the setting is "as the printed page")
+      blocks: res.paras.map((p) => ({ kind: 'p' as const, cls: `${p.cls === 'first' ? 'copyr-top' : p.cls === 'spaced' ? 'copyr2' : 'copyr1'}${p.align && settings().copyrightAlign === 'print' ? ` al-${p.align}` : ''}`, html: p.html })),
     }
     copyright.lead = marker(book.imprintPage!)
     if (book.imprintPage !== undefined && book.imprintPage < book.pages.length - 3) front.push(copyright)
@@ -1097,8 +1197,8 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
           : `<${h} class="${cls}" id="${headId}"${extra}>${t}</${h}>`
       if (s.subtitle?.length) heading += `\n<p class="ch-subtitle" role="doc-subtitle">${s.subtitle.map(segHtml).join(' ')}</p>`
     }
-    // omit a standalone page marker directly preceding a chapter/front-body first heading
-    const dropLead = !!heading && !!s.lead && skipLeadHeading(s.type)
+    // omit a standalone page marker directly preceding a chapter/front-body first heading (unless a standard EPUB places anchors inside the heading)
+    const dropLead = !!heading && !!s.lead && skipLeadHeading(s.type) && !((meta.profile ?? settings().defaultProfile) === 'standard' && settings().pageAnchorPlace === 'inside')
     if (dropLead && s.lead) for (const m of s.lead.matchAll(/id="page-([^"]+)"/g)) omittedPages.add(m[1])
     let body = (!dropLead && s.lead ? `${s.lead}\n` : '') + (heading ? `${heading}\n` : '')
     if (s.type === 'toc' || s.type === 'list') body += renderToc(s)
@@ -1168,10 +1268,15 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   // line-end hyphens are joined like the build joins them: kept in words the book hyphenates mid-line
   const srcText = book.pages
     // drop caps are separate text in the PDF ("T" + "his"): joined back to their word, as in the e-book
-    .map((p) => p.lines.filter((l) => roleOf(l) !== 'dropcap').map((l) => (l.dropcap ?? '') + l.text).join('\n'))
+    .map((p) => {
+      // raised and lowered marks ("+", "2" of H₂O) are set on the line they belong to in the e-book: here they follow the page, so a hyphenated word runs on across them
+      const kept = p.lines.filter((l) => roleOf(l) !== 'dropcap')
+      const tiny = (l: PLine) => l.size < book.bodySize * 0.8 && l.text.trim().length <= 3
+      return [...kept.filter((l) => !tiny(l)), ...kept.filter(tiny)].map((l) => (l.dropcap ?? '') + l.text).join('\n')
+    })
     .join('\n')
-    .replace(/(\p{L}+)[-­]\n(\p{Ll}+)/gu, (_, a: string, b: string) => (keepHyphen(a, b) ? `${a}-${b}` : a + b))
-  const source: CheckSource = { words: wordsOf(srcText), dropped, printIsbn: book.meta.printIsbn, printPages: book.numbers.filter((n, i) => (book.pages[i].lines.length || book.pages[i].images.length) && !omittedPages.has(String(n))).map(String), pendingAi }
+    .replace(/(\p{L}+)[-‐‑­]\n(\p{Ll}+)/gu, (_, a: string, b: string) => (keepHyphen(a, b) ? `${a}-${b}` : a + b))
+  const source: CheckSource = { words: wordsOf(srcText), dropped, printIsbn: book.meta.printIsbn, printPages: book.numbers.map((_, i) => printNo(i)).filter((n, i) => (book.pages[i].lines.length || book.pages[i].images.length) && !omittedPages.has(n)), pendingAi }
   const moved = new Map(renames)
   for (const p of pictures) p.path = moved.get(p.path) ?? p.path
   return { epub, files, sections: planned, review, pictures: pictures.filter((p) => files.has(`OEBPS/${p.path}`)), source }
@@ -1187,20 +1292,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       const k = over > 0 ? widths.indexOf(Math.max(...widths)) : widths.indexOf(Math.min(...widths))
       widths[k] -= Math.sign(over)
     }
-    const text = (ls: PLine[]) => {
-      const segs: Seg[] = []
-      for (const l of ls) {
-        const now = segsOf(l)
-        const tail = plain(segs).match(/(\p{L}+)[-\u2010\u2011\u00AD]$/u)?.[1]
-        const head = now.find((x) => x.t.trim())?.t.trim().match(/^\p{Ll}+/u)?.[0]
-        if (tail && head && !keepHyphen(tail, head)) {
-          const last = [...segs].reverse().find((x) => !x.raw && x.t.trim())!
-          last.t = last.t.replace(/[-\u2010\u2011\u00AD]\s*$/, '')
-        } else if (segs.length) segs.push({ t: ' ' })
-        segs.push(...now)
-      }
-      return segHtml(segs)
-    }
+    const text = joinLines
     const nR = t.rows.length - 1
     const asTh = settings().tableHeaders === 'th'
     const align = columnAlignment(t) // R4b: each column as the printed cells sit, numbers right
