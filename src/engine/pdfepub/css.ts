@@ -116,7 +116,9 @@ p.toc_1a { margin: 0.4em 0 0 1.5em; text-indent: -1.5em; }
 p.toc_2 { font-family: sans-serif; font-size: 85%; text-align: center; margin: 1.5em 0 0.5em 0; }
 p.toc_3 { margin: 1em 0 0.5em 0; }
 span.toc_2a { display: block; font-size: 110%; margin: 0.5em 0 1.5em 0; }
-p.toc_1 a, p.toc_1t a, p.toc_1a a, p.toc_2 a, p.toc_3 a { text-decoration: none; }
+p.toc_1 a, p.toc_1t a, p.toc_1a a, p.toc_2 a, p.toc_3 a, p.toc_c a { text-decoration: none; }
+p.toc_c { font-family: serif; text-align: center; text-indent: 0; margin: 1em 0 0 0; }
+span.toc_pg { font-weight: inherit; }
 ul.bull { font-family: serif; text-align: left; margin: 1em 0; }
 
 /* tables */

@@ -266,6 +266,8 @@ export async function analyzePdf(
       const pure = /^(\d{1,4}|[ivxlc]{1,7})$/i.test(l.text.trim()) // arabic or roman folio
       // a contents page number sits on the title's baseline ("Title …… 64"). A folio has the band to itself.
       if (pure && p.lines.some((o) => o !== l && Math.abs(o.base - l.base) < 3 && o.text.trim().length > 12)) return true
+      // a lone chapter/entry number at the top of a page right above its title in the same style ("6" / "Strengthening the Periphery 118") is not a folio
+      if (pure && l.y < p.height * 0.13 && p.lines.some((o) => o !== l && o.base > l.base && o.base - l.base < l.size * 2.2 && styleKey(o) === styleKey(l))) return true
       // a head that carries its folio ("Prólogo xiii" / "xii Prólogo") repeats twice; other band lines need three
       if (pure || ((freq.get(folioShape(l.text)) ?? 0) >= (folioLine(l.text) ? 2 : 3) && l.text.length < 90)) {
         const m = l.text.trim().match(/^(\d{1,4})\b|\b(\d{1,4})$/)

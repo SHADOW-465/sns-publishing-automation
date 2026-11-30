@@ -13,6 +13,12 @@ export interface ContentsEntry {
   text: string
   /** printed page the entry points to; parts and labels have none */
   page?: number
+  /** printed page string as shown on the contents page (e.g. "10" or "ix") */
+  rawPage?: string
+  /** lone chapter number printed on a line above this entry (e.g. "1") */
+  numLine?: PLine
+  /** subtitle lines printed below this entry (e.g. italic subtitle under title) */
+  subLines?: PLine[]
   /** part = a centred heading without page ("Segunda parte"); label = a line without page that heads the entries under it ("Capítulo 3") */
   kind: 'entry' | 'part' | 'label'
   /** the lines of the contents page that make up the entry */
@@ -27,6 +33,8 @@ export interface Contents {
   /** PDF page indexes of the contents pages */
   pages: number[]
   entries: ContentsEntry[]
+  /** true when the printed contents page is centred rather than left-aligned */
+  centred?: boolean
 }
 
 export const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]+/gu, '')
@@ -108,9 +116,19 @@ const isTocHeading = (l: PLine, bodySize: number) => {
 export function entriesOf(rows: Row[], pageIdx: number, skipLine?: (l: PLine) => boolean): ContentsEntry[] {
   const entries: ContentsEntry[] = []
   let buf: Row[] = []
-  const mk = (rs: Row[], kind: ContentsEntry['kind'], page?: number): ContentsEntry => ({
-    text: rs.map((r) => r.text).join(' ').replace(/\s+/g, ' ').trim(), page, kind, lines: rs.flatMap((r) => r.lines), on: pageIdx,
-  })
+  let pendingNum: PLine | undefined
+  const mk = (rs: Row[], kind: ContentsEntry['kind'], page?: number, numLine?: PLine): ContentsEntry => {
+    const lastRef = rs[rs.length - 1]?.ref
+    return {
+      text: rs.map((r) => r.text).join(' ').replace(/\s+/g, ' ').trim(),
+      page,
+      rawPage: kind === 'entry' && lastRef !== undefined ? String(lastRef) : undefined,
+      numLine,
+      kind,
+      lines: rs.flatMap((r) => r.lines),
+      on: pageIdx,
+    }
+  }
   const flushLoose = () => {
     // rows without a page number: a centred block is a part heading, a left one a label
     if (buf.length) entries.push(mk(buf, buf.every((r) => r.centred) ? 'part' : 'label'))
@@ -118,8 +136,14 @@ export function entriesOf(rows: Row[], pageIdx: number, skipLine?: (l: PLine) =>
   }
   for (const r of rows) {
     if (skipLine && r.lines.every(skipLine)) {
-      // a skipped separator (such as a lone chapter number between one entry's subtitle and the next entry) ends any open loose block
       flushLoose()
+      pendingNum = undefined
+      continue
+    }
+    // a lone chapter number ("1", "10") sits above its entry: end any preceding subtitle block and hold the number for the next entry
+    if (r.ref === undefined && r.lines.length === 1 && /^\d{1,3}\s*[•·]?$/.test(r.text)) {
+      flushLoose()
+      pendingNum = r.lines[0]
       continue
     }
     // a bare chapter label ("Capítulo 3") heads the entries under it: it is not the first line of the next entry
@@ -133,13 +157,18 @@ export function entriesOf(rows: Row[], pageIdx: number, skipLine?: (l: PLine) =>
     const prevLine = buf[buf.length - 1]?.lines[0]
     const curLine = r.lines[0]
     const sameStyle = !!prevLine && !!curLine && Math.abs(prevLine.size - curLine.size) <= 0.6 && Boolean(prevLine.runs[0]?.italic) === Boolean(curLine.runs[0]?.italic)
+    const takeNum = (firstRow: Row) => {
+      const n = pendingNum && firstRow.base - pendingNum.base < Math.max(firstRow.lines[0].size, pendingNum.size) * 4 ? pendingNum : undefined
+      pendingNum = undefined
+      return n
+    }
     if (buf.length && !buf[0].centred && sameStyle && r.x0 > buf[0].x0 + 3) {
-      entries.push(mk([...buf, r], 'entry', typeof r.ref === 'number' ? r.ref : undefined))
+      entries.push(mk([...buf, r], 'entry', typeof r.ref === 'number' ? r.ref : undefined, takeNum(buf[0])))
       buf = []
       continue
     }
     flushLoose()
-    entries.push(mk([r], 'entry', typeof r.ref === 'number' ? r.ref : undefined))
+    entries.push(mk([r], 'entry', typeof r.ref === 'number' ? r.ref : undefined, takeNum(r)))
   }
   flushLoose()
   return entries.filter((e) => e.text)
@@ -173,7 +202,7 @@ export function readContents(pages: { index: number; width: number; lines: PLine
     }
     else break
   }
-  const entries0 = tocPages.flatMap((pi) => entriesOf(rowsOf(pages[pi].lines, pages[pi].width, pi), pi, (l) => isTocHeading(l, bodySize) || sectionTypeOf(l.text.trim()) === 'toc' || /^\d{1,4}\s*[•·]?$/.test(l.text.trim())))
+  const entries0 = tocPages.flatMap((pi) => entriesOf(rowsOf(pages[pi].lines, pages[pi].width, pi), pi, (l) => isTocHeading(l, bodySize) || sectionTypeOf(l.text.trim()) === 'toc'))
   // an edited volume: "1. Title that wraps / over lines" then "Author Name . . . 23". The title rows have no page number
   // and read as a label; the row with the number is the byline. The entry is the title, pointing at the byline's page.
   const entries: ContentsEntry[] = []
@@ -201,8 +230,22 @@ export function readContents(pages: { index: number; width: number; lines: PLine
     const spread = (xs: number[]) => (xs.length ? Math.max(...xs) - Math.min(...xs) : 0)
     if (es.length >= 4 && spread(mids) < 16 && spread(lefts) > 15 && spread(mids) < spread(lefts) * 0.5) centredOn.add(pi)
   }
-  for (const e of entries) e.level = e.kind === 'entry' && !centredOn.has(e.on) && e.lines[0].x0 > (leftOf.get(e.on) ?? 0) + 8 && !sectionTypeOf(e.text) ? 2 : 1
-  return entries.filter((e) => e.kind !== 'label').length >= 3 ? { pages: tocPages, entries } : undefined
+  // fold subtitle rows (smaller or italic lines directly under an entry, not a part/section heading) into the entry's subLines
+  const folded: ContentsEntry[] = []
+  for (const e of entries) {
+    const prev = folded[folded.length - 1]
+    const sl = e.lines[0]
+    const hl = prev?.lines[0]
+    const subStyle = !!sl && !!hl && (sl.size < hl.size - 0.5 || (Boolean(sl.runs[0]?.italic) && !Boolean(hl.runs[0]?.italic)))
+    if (prev && prev.kind === 'entry' && e.kind !== 'entry' && e.on === prev.on && !sectionTypeOf(e.text) && subStyle) {
+      ;(prev.subLines ??= []).push(...e.lines)
+    } else {
+      folded.push(e)
+    }
+  }
+  for (const e of folded) e.level = e.kind === 'entry' && !centredOn.has(e.on) && e.lines[0].x0 > (leftOf.get(e.on) ?? 0) + 8 && !sectionTypeOf(e.text) ? 2 : 1
+  const centred = centredOn.size > 0 && centredOn.size >= tocPages.length / 2
+  return folded.filter((e) => e.kind !== 'label').length >= 3 ? { pages: tocPages, entries: folded, centred } : undefined
 }
 
 /** "List of exercises / figures / tables" pages after the contents: entries with page numbers that name headings inside the chapters. */

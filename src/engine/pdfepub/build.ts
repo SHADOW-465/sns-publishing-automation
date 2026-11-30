@@ -491,7 +491,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     // a page with nothing on it (only the slug) has no page marker, as in the hand-made e-books
     if (!page.lines.length && !page.images.length && !page.fills.length) continue
     const numberedToc = (c: NonNullable<typeof book.contents>) => { const es = c.entries.filter((e) => e.kind === 'entry'); return es.length >= 3 && es.filter((e) => /^\d{1,3}[.)]\s+\p{L}/u.test(e.text.trim())).length >= es.length * 0.5 }
-    if (book.contents?.pages.includes(page.index) && (book.contents.pages.length >= 2 || book.contents.entries.some((e) => e.kind === 'part' || e.kind === 'label' || sectionTypeOf(e.text) === 'chapter') || numberedToc(book.contents))) {
+    if (book.contents?.pages.includes(page.index) && (book.contents.pages.length >= 2 || book.contents.centred || book.contents.entries.some((e) => e.kind === 'part' || e.kind === 'label' || !!e.numLine || !!e.subLines?.length || sectionTypeOf(e.text) === 'chapter') || numberedToc(book.contents))) {
       // the printed contents, read once (analyze) and rendered from its entries. An edited volume lists
       // "1. Title" rather than "Chapter 1", and "ÍNDICE" may be the body size: it is still the contents.
       const mk = marker(page.index)
@@ -1153,10 +1153,9 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     s.title = seenTitle
     const sub = s.subtitle?.length ? titleCase(s.subtitle.map(plain).join(' ')).trim() : ''
     // a note mark on the chapter title ("…en Brasil*", the author's note) stays in the heading, not in the menu
-    const title = titleCase(s.title.map(plain).join(' ')).replace(/\s*[*†‡]+$/u, '') + (sub ? `: ${sub}` : '')
-    // "Capítulo 1. Title", "Primera parte: Title", "3: Title" — as the InDesign workflow names them; a number that already
-    // ends in a stop ("1.") is followed by a space only, never "1.: Title"
-    s.nav ||= !s.number ? title : s.type === 'part' ? `${sentence(s.number)}: ${title}` : /\p{L}/u.test(s.number) && /\d$/.test(s.number) ? `${s.number}. ${title}` : /[.:)]$/.test(s.number.trim()) ? `${s.number.trim()} ${title}` : `${s.number}: ${title}`
+    const title = titleCase(s.title.map(plain).join(' ')).replace(/\s*[*†‡]+$/u, '') + (sub ? ` ${sub}` : '')
+    // Keep printed number and title with no invented punctuation (no added colons or periods)
+    s.nav ||= !s.number ? title : s.type === 'part' ? `${sentence(s.number)} ${title}` : `${s.number.trim()} ${title}`
     if (s.type === 'part') lastPart = s
     else if (s.type === 'chapter' && lastPart) s.parent = `${lastPart.stem}.xhtml`
     else if (s.type !== 'chapter') lastPart = undefined
@@ -1430,6 +1429,33 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       }
       return undefined
     }
+    const entryTitleHtml = (e: ContentsEntry): string => {
+      const segs: Seg[] = []
+      for (const l of e.lines) {
+        const t = l.text.trim()
+        if (e.rawPage && (t === e.rawPage || /^[.·…\s]+$/.test(t))) continue
+        if (segs.length) segs.push({ t: ' ' })
+        segs.push(...segsOf(l))
+      }
+      if (e.rawPage) {
+        const re = new RegExp(`(?:\\s*[.·…]{2,}\\s*|\\s+)${e.rawPage.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`)
+        for (let i = segs.length - 1; i >= 0; i--) {
+          if (segs[i].raw) continue
+          if (re.test(segs[i].t)) {
+            segs[i].t = segs[i].t.replace(re, '')
+            break
+          }
+          if (segs[i].t.trim() === e.rawPage) {
+            segs[i].t = ''
+            break
+          }
+        }
+      }
+      // strip dot leaders inside the remaining text
+      for (const s0 of segs) if (!s0.raw) s0.t = s0.t.replace(/\s*[.·…_]{2,}\s*/g, ' ')
+      return segHtml(segs) || esc(e.text)
+    }
+    const centred = s.type === 'toc' && !!book.contents?.centred
     const out: string[] = []
     let prevCls = ''
     let prevEntry: { label: string; kind: ContentsEntry['kind'] } | undefined
@@ -1439,10 +1465,10 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       const mk = (first.get(e.on) === e && e.on !== entries[0].on ? (s.marks?.get(e.on) ?? '') : '') + e.lines.map((l) => l.mark ?? '').join('')
       const target = findSec(e)
       if (e.kind === 'label' && !target && s.type !== 'list' && prevEntry?.kind === 'entry' && out.length && !sectionTypeOf(e.text)) {
-        const sub = e.text.trim()
-        if (sub && !cnorm(prevEntry.label).includes(cnorm(sub))) {
-          out[out.length - 1] = out[out.length - 1].replace(/(<\/a>)?<\/p>$/, (_, a) => `: ${esc(sub)}${a ?? ''}</p>`)
-          prevEntry.label = `${prevEntry.label}: ${sub}`
+        const sub = e.lines.map((l) => segHtml(segsOf(l))).join('<br/>') || esc(e.text.trim())
+        if (sub && !cnorm(prevEntry.label).includes(cnorm(e.text))) {
+          out[out.length - 1] = out[out.length - 1].replace(/<\/p>$/, `<br/>${sub}</p>`)
+          prevEntry.label = `${prevEntry.label} ${e.text.trim()}`
         }
         if (mk) out[out.length - 1] = `${out[out.length - 1]}\n${mk}`
         continue
@@ -1458,11 +1484,27 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       } else if (e.kind === 'label') {
         cls = 'toc_3'
         html = target ? `<a href="${target.stem}.xhtml">${esc(titleCase(target.number ?? e.text))}</a>` : esc(e.text)
+      } else if (centred) {
+        const href = target ? `${target.stem}.xhtml` : anchor(e)
+        cls = 'toc_c'
+        const numHtml = e.numLine ? `${segHtml(segsOf(e.numLine))}<br/>` : ''
+        const titHtml = entryTitleHtml(e)
+        const pgLine = e.lines[e.lines.length - 1]
+        const pgRun = pgLine?.runs[pgLine.runs.length - 1]
+        const pgInner = e.rawPage
+          ? pgRun?.bold ? `<strong>${esc(e.rawPage)}</strong>` : pgRun?.italic ? `<em>${esc(e.rawPage)}</em>` : esc(e.rawPage)
+          : ''
+        const pgHtml = pgInner ? `&#160;&#160;<span class="toc_pg">${pgInner}</span>` : ''
+        const subHtml = e.subLines?.length ? `<br/>${e.subLines.map((l) => segHtml(segsOf(l))).join('<br/>')}` : ''
+        html = (href ? `<a href="${href}">${numHtml}${titHtml}</a>` : `${numHtml}${titHtml}`) + pgHtml + subHtml
+        if (!href) review.push({ level: 'warn', msg: `Contents entry "${e.text}" could not be linked to a section.`, where: 'toc.xhtml' })
       } else {
         const href = target ? `${target.stem}.xhtml` : anchor(e)
         cls = target?.type === 'chapter' || (!target && href) ? 'toc_1a' : prevCls === 'toc_1a' ? 'toc_1t' : 'toc_1'
-        label = target ? target.nav : e.text
-        html = href ? `<a href="${href}">${esc(label)}</a>` : esc(label)
+        const numPrefix = e.numLine ? `${segHtml(segsOf(e.numLine))} ` : ''
+        const titHtml = entryTitleHtml(e)
+        const subHtml = e.subLines?.length ? `<br/>${e.subLines.map((l) => segHtml(segsOf(l))).join('<br/>')}` : ''
+        html = (href ? `<a href="${href}">${numPrefix}${titHtml}</a>` : `${numPrefix}${titHtml}`) + subHtml
         if (!href) review.push({ level: 'warn', msg: `Contents entry "${e.text}" could not be linked to a section.`, where: 'toc.xhtml' })
       }
       prevCls = cls
@@ -1509,7 +1551,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         out.push(`<p class="TOC-2">${label}</p>`)
         continue
       }
-      if (num && target.type === 'chapter') target.nav = `${num[1]}: ${num[2]}`
+      if (num && target.type === 'chapter') target.nav = `${num[1]} ${num[2]}`
       else target.nav = text
       out.push(`<p class="TOC-2"><a href="${target.stem}.xhtml">${label}</a></p>`)
     }
