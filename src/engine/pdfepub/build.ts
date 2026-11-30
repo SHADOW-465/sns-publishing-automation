@@ -1430,18 +1430,24 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     const head = ordered.filter((l) => b.head && l.y + l.size / 2 >= b.head.y0 && l.y + l.size / 2 <= b.head.y1)
     const out: string[] = []
     let segs: Seg[] = []
+    let parLs: PLine[] = []
     let prev: PLine | undefined
     let subs = 0
+    const boxAl = (ls: PLine[]) => {
+      const al = ls.length ? paragraphAlign(ls, b.rect.x0, b.rect.x1, ls[0].size) : undefined
+      return al === 'center' || al === 'right' ? ` al-${al}` : ''
+    }
     const flush = (cls: string) => {
-      if (segs.length) out.push(`<p class="${cls}">${segHtml(segs)}</p>`)
+      if (segs.length) out.push(`<p class="${cls}${boxAl(parLs)}">${segHtml(segs)}</p>`)
       segs = []
+      parLs = []
     }
     for (const l of ordered.filter((x) => !head.includes(x))) {
       const r = roleOf(l)
       const bold = l.runs.every((x) => x.bold) && l.text.length < 80
       if (bold || r === 'subhead' || r === 'subhead2') {
         flush('box-noindent')
-        out.push(`<h3 class="${subs++ ? 'box-subhead1' : 'box-subhead'}">${segHtml(segsOf(l))}</h3>`)
+        out.push(`<h3 class="${subs++ ? 'box-subhead1' : 'box-subhead'}${boxAl([l])}">${segHtml(segsOf(l))}</h3>`)
         prev = undefined
         continue
       }
@@ -1449,10 +1455,11 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       if (gap) flush('box-noindent')
       else if (segs.length) segs.push({ t: ' ' })
       segs.push(...segsOf(l))
+      parLs.push(l)
       prev = l
     }
     flush('box-noindent')
-    const headHtml = head.length ? `<div class="brownbox">\n<h2 class="box-head">${segHtml(head.flatMap((l, i) => [...(i ? [{ t: " " }] : []), ...segsOf(l)]))}</h2>\n</div>\n` : ''
+    const headHtml = head.length ? `<div class="brownbox">\n<h2 class="box-head${boxAl(head)}">${segHtml(head.flatMap((l, i) => [...(i ? [{ t: " " }] : []), ...segsOf(l)]))}</h2>\n</div>\n` : ''
     return `${lead0}<aside class="box">\n${headHtml}<div class="brownbox_1">\n${out.join('\n')}\n</div>\n</aside>`
   }
 
