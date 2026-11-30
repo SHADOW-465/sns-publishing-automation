@@ -14,3 +14,6 @@ export function isSlug(text: string): boolean {
   const rest = text.replace(DATE, ' ').replace(TIME, ' ').replace(/[\d\s\-–/.,:]+/g, ' ').trim()
   return (rest.match(/\p{L}/gu) ?? []).length <= 3
 }
+
+/** A slug, or any line holding a full date or a clock time. A date is not part of a longer number: "979-8-88850-622-6" holds "9-8-8885" and is an ISBN. */
+export const isPrintStamp = (t: string): boolean => isSlug(t) || /(?<![\d-])\d{1,2}[/-]\d{1,2}[/-]\d{4}(?![\d-])|\b\d{1,2}:\d{2}:\d{2}/.test(t)

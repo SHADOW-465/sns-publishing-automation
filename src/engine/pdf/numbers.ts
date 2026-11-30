@@ -23,3 +23,8 @@ export function roman(n: number): string {
   for (const [v, r] of t) while (n >= v) (s += r), (n -= v)
   return s
 }
+
+/** The page labels to print: the printed number, and for the pages before page 1 (no number printed) roman numerals counted from the first page, never a zero or a negative. */
+export function pageLabels(numbers: number[]): string[] {
+  return numbers.map((n, i) => (n >= 1 ? String(n) : roman(i + 1)))
+}
