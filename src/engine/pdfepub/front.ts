@@ -12,7 +12,12 @@ export interface FrontLine {
   text: string
   size: number
   y: number
+  /** left edge, when the page is read from a PDF: lines on one row read left to right */
+  x0?: number
 }
+const sameRow = (a: FrontLine, b: FrontLine) => Math.min(a.y + a.size, b.y + b.size) - Math.max(a.y, b.y) > Math.min(a.size, b.size) * 0.5
+/** top to bottom, and left to right within a row ("WITH" in 12 pt before "MATERIA MEDICA" in 18 pt on the same line) */
+const readingOrder = (a: FrontLine, b: FrontLine) => (sameRow(a, b) && a.x0 !== undefined && b.x0 !== undefined ? a.x0 - b.x0 : a.y - b.y)
 export interface FrontPage {
   index: number
   lines: FrontLine[]
@@ -52,6 +57,8 @@ export function imprintAuthors(lines: string[]): string[] {
   for (const t of text) add(t.match(AUTHOR_LABEL)?.[1])
   for (const t of text) add(t.match(/\bthe right of (.+?) to be identified/i)?.[1])
   for (const t of text) add(t.match(/^(?:copyright\s*)?(?:©|\(c\)|c(?=\s+\p{Lu}))\s*(?:(?:19|20)\d{2}\s*(?:by\s+)?)?(.+)$/iu)?.[1])
+  // "Text and illustrations copyright © 2027 by Matthew Wood": the credit may follow words, and a year, and "by"
+  for (const t of text) add(t.match(/\b(?:copyright|©)\s*(?:©\s*)?(?:(?:19|20)\d{2}\s*)?\bby\s+(.+)$/i)?.[1])
   // cataloguing record: "Poulton-Smith, Anthony, 1950–" → "Anthony Poulton-Smith"
   for (const t of text) {
     const m = t.match(/^(\p{Lu}[\p{L}'’-]+(?: \p{Lu}[\p{L}'’-]+)*),\s+(\p{Lu}[\p{L}.'’ -]*?),?\s+(?:b\.\s*|\()?(?:1[5-9]|20)\d{2}\s*[-–)]/u)
@@ -65,7 +72,9 @@ export function imprintAuthors(lines: string[]): string[] {
 function personLine(raw: string, lang: string): string {
   const t = clean(raw.replace(/^(?:by|von|par|por|di)\s+/i, ''))
   if (!t || !plausibleAuthor(t) || COMPANY.test(t) || CREDIT.test(t) || NOT_A_NAME.test(t) || FILEISH.test(t) || sectionTypeOf(t)) return ''
-  const parts = t.split(/\s*(?:,|&|\band\b|\by\b|\bund\b|\bet\b)\s*/i).map((p) => nameCase(p.trim(), lang)).filter(Boolean)
+  // letters after the name ("Robert Dale Rogers, RH(AHG)", "Jane Doe, PhD") are credentials, not another person
+  const credential = (p: string) => /\(|^(?:[\p{Lu}]{2,6}\.?|(?:[\p{Lu}]\.){2,4})(?:,|$)/u.test(p.trim()) && !/\p{Ll}/u.test(p.replace(/\([^)]*\)/g, ''))
+  const parts = t.split(/\s*(?:,|&|\band\b|\by\b|\bund\b|\bet\b)\s*/i).filter((p) => !credential(p)).map((p) => nameCase(p.trim(), lang)).filter(Boolean)
   return parts.length && parts.length <= 4 && parts.every((p) => p.split(/\s+/).length <= 5 && NAME.test(p)) ? parts.join(', ') : ''
 }
 
@@ -77,12 +86,24 @@ export function readFront(
   const text = pages.filter((p) => p.lines.some((l) => l.text.trim()))
 
   const read = (p: FrontPage) => {
-    const ls = p.lines.filter((l) => l.text.trim()).sort((a, b) => a.y - b.y)
+    const ls = p.lines.filter((l) => l.text.trim()).sort(readingOrder)
     const max = Math.max(...ls.map((l) => l.size))
     // the author: a line the imprint confirms, else the first line that reads as a person; the biggest type is the title, never the author
     const people = ls.filter((l) => l.size < max - 0.5 && !!personLine(l.text, lang))
     // (the author stands under a subtitle that is set in capitalised words, so with no confirmation the lowest person line wins)
     const person = people.find((l) => known(personLine(l.text, lang).split(', ')[0])) ?? people[people.length - 1]
+    // several authors set as "Matthew Wood / with / Robert Rogers": person lines joined by a connector standing alone on its row are one block
+    // (a "WITH" that shares its row with other type is part of the subtitle)
+    const CONNECTOR = /^(?:with|and|&|y|und|et|mit|con|e)$/i
+    const joint = (a: FrontLine, b: FrontLine) => ls.some((c) => CONNECTOR.test(c.text.trim()) && c.y > a.y && c.y < b.y && !ls.some((o) => o !== c && sameRow(o, c)))
+    const byY = people.slice().sort((a, b) => a.y - b.y)
+    const chain: FrontLine[] = []
+    if (person) {
+      let at = byY.indexOf(person)
+      while (at > 0 && joint(byY[at - 1], byY[at])) at--
+      chain.push(byY[at])
+      for (let k = at + 1; k < byY.length && joint(byY[k - 1], byY[k]); k++) chain.push(byY[k])
+    }
     const confirmed = person && known(personLine(person.text, lang).split(', ')[0])
     // title type: the lines near the biggest size ("CONTEMPORARY" 60 pt over "CERAMICS" 100 pt), not the author's line or the small print under it
     if (!confirmed) {
@@ -94,13 +115,18 @@ export function readFront(
         if (nameLines.length) {
           const titleLines = ls.filter((l) => l.size >= max * 0.55 && !nameLines.includes(l))
           const rest = ls.filter((l) => !titleLines.includes(l) && !nameLines.includes(l))
-          return { p, ls, titleLines, rest, author: named, authorLine: nameLines[0], confirmed: true }
+          // "Matthew Wood" / "with" / "Robert Rogers": the next person joined by a connector is a second author
+          const more: string[] = []
+          let tail = nameLines[nameLines.length - 1]
+          for (const nx of byY.filter((x) => x.y > tail.y && !nameLines.includes(x))) if (joint(tail, nx)) (more.push(personLine(nx.text, lang)), (tail = nx))
+          return { p, ls, titleLines, rest, author: [named, ...more.filter(Boolean)].join(', '), authorLine: nameLines[0], confirmed: true }
         }
       }
     }
     const titleLines = ls.filter((l) => l.size >= max * 0.55 && l !== person)
     const rest = ls.filter((l) => !titleLines.includes(l))
-    return { p, ls, titleLines, rest, author: person ? personLine(person.text, lang) : '', authorLine: person, confirmed: !!confirmed }
+    const names = chain.map((c) => personLine(c.text, lang)).filter(Boolean)
+    return { p, ls, titleLines, rest, author: names.length ? names.join(', ') : person ? personLine(person.text, lang) : '', authorLine: chain[0] ?? person, confirmed: !!confirmed }
   }
   const reads = text.map(read)
   // the title page is the page that names the author; failing that, the fullest page

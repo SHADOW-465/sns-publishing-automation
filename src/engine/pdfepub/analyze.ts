@@ -1,11 +1,12 @@
 import { pageLayout, splitSpread, isTwoUpSpread, isBoldFont, type Line, type PageLayout } from '../pdf/layout.ts'
 import { clusterDrawings } from '../pdf/drawings.ts'
-import { isSlug } from '../pdf/slug.ts'
+import { isPrintStamp } from '../pdf/slug.ts'
 import { readContents, readLists, matchHeadings, type Contents } from './contents.ts'
-import { fillNumbers } from '../pdf/numbers.ts'
+import { fillNumbers, pageLabels } from '../pdf/numbers.ts'
 import { sectionTypeOf } from '../epub/locale.ts'
 import { languageFromBook } from '../lang.ts'
 import { readFront } from './front.ts'
+import { imprintScore, pickImprintPage, readIsbns } from './imprint-page.ts'
 import { ISBN_LINE, normaliseIsbnChars } from '../epub/imprint.ts'
 import type { BookMeta } from '../epub/package.ts'
 import { imageObject, type Raster } from '../pdf/raster.ts'
@@ -16,6 +17,7 @@ import { pdfNotes } from './notes.ts'
 import type { NoteFinding } from '../structure/notes.ts'
 import { settings } from '../settings.ts'
 import { bookEvidence, type EvidencePage, type PageEvidence } from '../pdf/evidence.ts'
+import { pdfOpen } from '../pdf/wasm.ts'
 
 /** Default cap. Call sites read settings().imageMaxPx so a client layer can change it. */
 export const MAX_IMAGE_SIDE = 1900
@@ -77,6 +79,8 @@ export interface PdfBook {
   doc: any
   pages: (Omit<PageLayout, 'lines'> & { lines: PLine[]; /** running heads and folios taken out of `lines` (PAR-001) */ furniture?: PLine[] })[]
   numbers: number[] // printed page number per PDF page
+  /** the label of each page as the e-book shows it: the number, or roman numerals before page 1 */
+  labels: string[]
   styles: PdfStyleInfo[]
   meta: BookMeta
   /** PDF page indexes before the first content section (half-title, title, full-page pictures) */
@@ -101,7 +105,7 @@ export interface PdfBook {
 }
 
 // InDesign slug: file name + print date/time, often doubled ("02-06-202602-06-2026  19:06"): see pdf/slug.ts
-const SLUG = { test: (t: string) => isSlug(t) || /\d{1,2}[/-]\d{1,2}[/-]\d{4}|\b\d{1,2}:\d{2}:\d{2}/.test(t) }
+const SLUG = { test: isPrintStamp }
 const shape = (s: string) => s.replace(/\d+/g, '').replace(/\s+/g, ' ').trim().toLowerCase()
 const family = (font: string) => font.replace(/-.*$/, '').replace(/(MT|Std|Pro|LT)$/g, (m) => m)
 export const styleKey = (l: Line) => `${family(l.font)}${isBoldFont(l.font) ? ' Bold' : ''} ${Math.round(l.size * 2) / 2}`
@@ -143,12 +147,63 @@ export function columnStarts(lines: Line[]): number[] {
 }
 export const columnOf = (starts: number[], x0: number) => [...starts].reverse().find((s) => s <= x0 + 3) ?? starts[0] ?? 0
 
+/**
+ * Display type with wide kerning/tracking ("HER BAL" for HERBAL) sometimes splits a word into two tokens.
+ * Join adjacent tokens on display lines (removing spaces only, letters unchanged) when the joined word appears
+ * elsewhere in the book and at least one half is not a standalone word in the book.
+ */
+export function joinSplitDisplayWords(pages: { lines: Line[] }[], textSize: number): void {
+  const known = new Map<string, number>()
+  for (const p of pages) {
+    for (const l of p.lines) {
+      if (l.size >= textSize * 1.35) continue
+      for (const m of l.text.matchAll(/\p{L}{2,}/gu)) {
+        const w = m[0].toLocaleLowerCase()
+        known.set(w, (known.get(w) ?? 0) + 1)
+      }
+    }
+  }
+  const joinText = (s: string): string => {
+    const parts = s.split(/( +)/)
+    if (parts.length < 3) return s
+    const out: string[] = [parts[0]]
+    for (let i = 1; i < parts.length; i += 2) {
+      const sp = parts[i]
+      const next = parts[i + 1] ?? ''
+      const prev = out[out.length - 1]
+      const a = prev.match(/(\p{L}+)$/u)?.[1]
+      const b = next.match(/^(\p{L}+)/u)?.[1]
+      if (a && b && a === prev && b === next) {
+        const cab = known.get((a + b).toLocaleLowerCase()) ?? 0
+        const minHalf = Math.min(known.get(a.toLocaleLowerCase()) ?? 0, known.get(b.toLocaleLowerCase()) ?? 0)
+        if (cab > 0 && (minHalf === 0 || (minHalf <= 2 && cab >= minHalf * 5))) {
+          out[out.length - 1] = prev + next
+          continue
+        }
+      }
+      out.push(sp, next)
+    }
+    return out.join('')
+  }
+  for (const p of pages) {
+    for (const l of p.lines) {
+      if (l.size < textSize * 1.35 || !l.text.includes(' ')) continue
+      let changed = false
+      for (const r of l.runs) {
+        const j = joinText(r.text)
+        if (j !== r.text) { r.text = j; changed = true }
+      }
+      if (changed) l.text = l.runs.map((r) => r.text).join('').replace(/\s+/g, ' ').trim()
+    }
+  }
+}
+
 export async function analyzePdf(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   pdfjs: any, data: Uint8Array, raster: Raster, saved: PdfProfile = {}, onProgress?: (done: number, total: number) => void,
   opts: { splitSpreads?: boolean; /** false: do not derive heading roles from a printed contents page (accessible PDF keeps the font-size rules) */ structure?: boolean; /** keep running heads and folios in the lines (they are still listed in `furniture`) */ keepFurniture?: boolean } = {},
 ): Promise<PdfBook> {
-  const doc = await pdfjs.getDocument({ data: data.slice(), disableFontFace: true, isEvalSupported: false }).promise
+  const doc = await pdfjs.getDocument(pdfOpen(data)).promise
   const raw: PageLayout[] = []
   const evPages: EvidencePage[] = []
   for (let i = 1; i <= doc.numPages; i++) {
@@ -187,6 +242,8 @@ export async function analyzePdf(
   const sizeChars = new Map<number, number>()
   for (const p of raw) for (const l of p.lines) sizeChars.set(Math.round(l.size * 2) / 2, (sizeChars.get(Math.round(l.size * 2) / 2) ?? 0) + l.text.length)
   const textSize = [...sizeChars].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 10
+  // display lines with kerning/tracking gaps ("HER BAL" for HERBAL): join only when the book's own vocabulary confirms the joined word
+  joinSplitDisplayWords(raw, textSize)
 
   // ---- slug, running heads, folios → printed page numbers ----
   const band = (p: PageLayout, l: Line) => l.y < p.height * 0.13 || l.y > p.height * 0.87
@@ -350,7 +407,10 @@ export async function analyzePdf(
   for (const info of infos) {
     const ls = stats.get(info.key)!.lines
     const avg = stats.get(info.key)!.chars / ls.length
-    const look = info.key !== bodyKey && ((opts.structure !== false && ls.filter((l) => !!l.sc).length / ls.length >= 0.7 && avg < 90 && ls.length >= 2) || (/Bold/.test(info.key) && avg < 60))
+    // short lines in capitals, a little larger than the text ("DOCTOR EXPERIENCE" in a medium-weight sans) are headings whatever the font weight is called
+    const capsLine = (l: PLine) => { const t = l.text.replace(/[^\p{L}]/gu, ''); return t.length >= 4 && t === t.toLocaleUpperCase() }
+    const look = info.key !== bodyKey && ((opts.structure !== false && ls.filter((l) => !!l.sc).length / ls.length >= 0.7 && avg < 90 && ls.length >= 2) || (/Bold/.test(info.key) && avg < 60)
+      || (ls.length >= 3 && avg < 60 && ls.filter(capsLine).length / ls.length >= 0.8 && ls[0].size >= bodySize * 1.05))
     statsOf.set(info.key, styleStats(info.key, ls.map((l) => Object.assign(feats.get(l)!, { headingLook: look }))))
   }
   const scoreCtx = {
@@ -407,16 +467,36 @@ export async function analyzePdf(
   // no display-type opener (an edited volume sets "INTRODUCCIÓN" in the body face): the short pages
   // before the printed contents are the half-title and the title, not a back-matter section
   let front: number[]
-  if (styledStart >= 0) front = pages.slice(0, styledStart).map((p) => p.index).filter((i) => !tocSet.has(i))
+  // the first heading the printed contents names ends the front matter too, whatever its font style says (an opener set in a
+  // face the style rules do not read as a heading must not push the whole book into the front matter)
+  const forcedAt = contents ? pages.findIndex((p) => !tocSet.has(p.index) && p.lines.some((l) => l.forced === 'title' || l.forced === 'chapter-number')) : -1
+  const frontEnd = styledStart >= 0 && forcedAt >= 0 ? Math.min(styledStart, forcedAt) : styledStart >= 0 ? styledStart : -1
+  if (frontEnd >= 0) front = pages.slice(0, frontEnd).map((p) => p.index).filter((i) => !tocSet.has(i))
   else if (contents) {
-    const forced = pages.findIndex((p) => !tocSet.has(p.index) && p.lines.some((l) => l.forced === 'title' || l.forced === 'chapter-number'))
+    const forced = forcedAt
     const cut = forced >= 0 ? forced : contents.pages[0]
     front = pages.slice(0, cut).filter((p) => !tocSet.has(p.index) && wordsOf(p) < 80).map((p) => p.index)
   } else front = []
 
   // ---- imprint: the column holding ISBN + copyright wording ----
   let imprintPage: number | undefined
-  for (const p of pages) {
+  // the page that reads most like a copyright page (first 8 / last 4 pages) is the imprint, whatever its layout
+  const picked = pickImprintPage(pages.map((p) => p.lines.map((l) => l.text)))
+  if (picked >= 0) {
+    const p = pages[picked]
+    imprintPage = p.index
+    const starts = columnStarts(p.lines)
+    // the imprint column is the imprint; on a front page of small print the rest of the small print (a QR-code blurb off to the side) goes
+    // with it. A page at the back shares its space with other text, so only the column that reads like an imprint counts there.
+    const cols = starts.map((s) => p.lines.filter((l) => columnOf(starts, l.x0) === s))
+    const mine = cols.filter((col) => imprintScore(col.map((l) => l.text)) >= 3)
+    const small = mine.length ? Math.max(...mine.flat().map((l) => l.size)) : 0
+    for (const col of cols) {
+      const quiet = picked < 8 && !p.lines.some((l) => l.size > bodySize * 1.25) && col.every((l) => Math.abs(l.size - small) < 0.6)
+      if (mine.includes(col) || quiet) col.forEach((l) => (l.imprint = true))
+    }
+  }
+  for (const p of picked >= 0 ? [] : pages) {
     const starts = columnStarts(p.lines)
     for (const s of starts) {
       const col = p.lines.filter((l) => columnOf(starts, l.x0) === s)
@@ -447,7 +527,8 @@ export async function analyzePdf(
   const publisher = imprintPublisher(imprint)
   const year = imprint.join(' ').match(/\b(19|20)\d{2}\b/)?.[0] ?? String(new Date().getFullYear())
   // the print ISBN keeps the separators it is printed with (the e-ISBN is written in the same style, epub/imprint.ts formatLike)
-  const printIsbn = (imprint.join('\n').match(/i\.?\s?s\.?\s?b\.?\s?n[^\d]*([\d][\d -]{9,16}[\dxX])/i)?.[1] ?? '').trim()
+  const isbns = readIsbns(imprint)
+  const printIsbn = isbns.print || (imprint.join('\n').match(/i\.?\s?s\.?\s?b\.?\s?n[^\d]*([\d][\d -]{9,16}[\dxX])/i)?.[1] ?? '').trim()
   const info = await doc.getMetadata().catch(() => null)
   // the language the PDF declares can be wrong or missing: the book's own text decides (a region tag is kept when it agrees)
   const declared = (info?.info?.Language as string | undefined)?.replace(/_/g, '-').trim()
@@ -464,7 +545,7 @@ export async function analyzePdf(
     authors: titleCase(author),
     publisher,
     language,
-    eisbn: '',
+    eisbn: isbns.eisbn,
     printIsbn,
     rights: author ? `Copyright © ${titleCase(author)} ${year}` : '',
     certifiedBy: '',
@@ -486,7 +567,7 @@ export async function analyzePdf(
   const notes = pdfNotes(pages.map((p, i) => ({ height: p.height, lines: p.lines, label: String(numbers[i]) })), bodySize)
   // a spread read as two pages is printed with the number of its left page
   const pageEv = bookEvidence(evPages, (i) => String(numbers[raw.findIndex((p) => p.src === i)] ?? i + 1))
-  return { pdfjs, doc, pages, numbers, styles: infos, meta, front, brand, bodyKey, bodySize, lead, step, imprintPage, titlePage: fm.titlePage, halfTitle: fm.halfTitle, contents, notes, evidence: pageEv }
+  return { pdfjs, doc, pages, numbers, labels: pageLabels(numbers), styles: infos, meta, front, brand, bodyKey, bodySize, lead, step, imprintPage, titlePage: fm.titlePage, halfTitle: fm.halfTitle, contents, notes, evidence: pageEv }
 }
 
 /** The publisher the imprint names. A credit line ("Coordenação editorial: Maria José Batista", "Editor: …") names a person, not the
