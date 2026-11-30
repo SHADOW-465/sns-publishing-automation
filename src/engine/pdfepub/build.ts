@@ -1016,6 +1016,10 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       else if (para && dec.join.has(l)) start = false
       else if (goesOn && para?.ls?.some((x) => goesOn.includes(x))) start = false
       else if (goesOn) dec.refused.push(`page ${src}: continues: the paragraph it goes on from is not open`)
+      // never split a paragraph in the middle of a line-end hyphenated word
+      if (start && para && prev && /\p{L}[-\u2010\u2011\u00AD]$/u.test(prev.text.trim()) && /^\p{Ll}/u.test(l.text.trim()) && !dec.start.has(l)) {
+        start = false
+      }
       if (start) {
         closePara()
         para = { kind: asExtract ? 'extract' : kind, first: k, segs: [], lastPage: l.page, cont }
