@@ -298,6 +298,19 @@ export const continuesSentence = (a: string, b: string): boolean => {
   const y = b.trim()
   return x.length > 25 && !!y && !/[.!?:;…”’»)\]"]$/.test(x) && /^[(“‘"'«]?\p{Ll}/u.test(y)
 }
+/** What goes between two joined pieces, from their raw source text: ' ' (a space), '' (nothing: one word broken
+ *  with no hyphen or at a soft hyphen; a real hyphen is kept as typed) or 'unhyphenate' (drop the line-end hyphen:
+ *  the book spells the word whole elsewhere). `words` counts each lowercase word in the book. */
+export const joinGlue = (a: string, b: string, words: Map<string, number>): ' ' | '' | 'unhyphenate' => {
+  const l = a.match(/([\p{L}\p{M}]+)([-‐­]?)$/u)
+  const r = b.match(/^[\p{L}\p{M}]+/u)
+  if (!l || !r) return ' ' // the source has its space, or punctuation meets
+  const n = (w: string) => words.get(w.toLowerCase()) ?? 0
+  if (l[2] === '­') return ''
+  if (l[2]) return n(l[1] + r[0]) > 0 ? 'unhyphenate' : ''
+  // ponytail: a fragment is a word if the book has it somewhere else; two such words that never occur run together keep the space
+  return n(l[1]) > 1 && n(r[0]) > 1 && n(l[1] + r[0]) === 0 ? ' ' : ''
+}
 const CAPTION_STYLE = /(?:^|[\s_-])(?:captions?\d*|bildunterschrift|bildlegende|figcaption|leyenda|bu|pie)(?:$|[\s_-])/i
 
 /** Alt text written into the e-book. Decorative pictures are empty on purpose. A missing description stays empty: the word "Bild" is not a description.
@@ -1050,6 +1063,13 @@ export function build(a: Analysis, rawInput: BuildInput): BuildResult {
   const omittedPages = new Set<string>()
   const skipLeadHeading = (type: SectionType) => !['halftitle', 'title', 'copyright', 'toc', 'list'].includes(type)
   const sections: Section[] = []
+  let words: Map<string, number> | undefined
+  const bookWords = () => {
+    if (words) return words
+    words = new Map()
+    for (const s of all) for (const b of s.items) if (b.t === 'p') for (const w of b.text.toLowerCase().match(/[\p{L}\p{M}]+/gu) ?? []) words.set(w, (words.get(w) ?? 0) + 1)
+    return words
+  }
   for (const s of all) {
     const file = `${s.stem}.xhtml`
     const notes: string[] = []
@@ -1130,7 +1150,7 @@ export function build(a: Analysis, rawInput: BuildInput): BuildResult {
     const items: Item[] = []
     // a body paragraph broken by a stray return or an unthreaded frame: the next piece joins it (the copyright page's rule, for chapters)
     const markerItems = new Set<Item>()
-    let lastBody: { item: Item; text: string } | undefined
+    let lastBody: { item: Item; text: string; raw: string } | undefined
     const joinSec = !['index', 'toc', 'list', 'bibliography', 'notes', 'glossary'].includes(s.type)
     const isFront = s.type === 'halftitle' || s.type === 'title' || s.type === 'copyright'
     // end-of-chapter notes: a "Notes" subheading followed by numbered paragraphs
@@ -1223,9 +1243,13 @@ export function build(a: Analysis, rawInput: BuildInput): BuildResult {
         if (joinable && lastBody && at >= 0 && items.slice(at + 1).every((x) => markerItems.has(x)) && continuesSentence(lastBody.text, b.text)) {
           // the page markers in between move inside the paragraph, where the page turns; a word broken at a hyphen is kept as typed
           const marks = items.splice(at + 1).map((x) => x.html).join('')
-          const glue = /\p{L}[-‐]$/u.test(lastBody.text.trim()) ? '' : ' '
-          lastBody.item.html = lastBody.item.html.replace(/<\/p>$/, `${glue}${marks}${inlineHtml(b.el, ctx)}</p>`)
-          lastBody.text += glue + b.text
+          // the second piece is the html already made (rendering it again would count its notes twice and lose their ids)
+          const raw = b.el.textContent ?? ''
+          const glue = joinGlue(lastBody.raw, raw, bookWords())
+          const head = glue === 'unhyphenate' ? lastBody.item.html.replace(/[-‐](?=(?:<\/[^>]+>)*<\/p>$)/, '') : lastBody.item.html
+          lastBody.item.html = head.replace(/<\/p>$/, `${glue === ' ' ? ' ' : ''}${marks}${html.replace(/^<p\b[^>]*>/, '')}`)
+          lastBody.text += (glue === ' ' ? ' ' : '') + b.text
+          lastBody.raw = raw
           continue
         }
         lastBody = undefined
@@ -1237,7 +1261,7 @@ export function build(a: Analysis, rawInput: BuildInput): BuildResult {
         } else {
           const item: Item = { kind: inNotes ? 'note' : inset && !vc ? 'inset' : 'other', note, html }
           items.push(item)
-          if (joinable) lastBody = { item, text: b.text }
+          if (joinable) lastBody = { item, text: b.text, raw: b.el.textContent ?? '' }
         }
       }
     }

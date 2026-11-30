@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { text, bytes } from '../src/engine/zip.ts'
-import { analyze, build } from '../src/engine/indesign/build.ts'
+import { analyze, build, joinGlue } from '../src/engine/indesign/build.ts'
 import { houseDecls } from '../src/engine/epub/css.ts'
 import { indesignExport, EISBN, PNG } from './fixtures/indesign-export.ts'
 
@@ -30,7 +30,7 @@ const letters = (html: string) => plain(html).replace(/\s+/g, '')
 
 const BROKEN: [string, string][] = [
   // an unthreaded frame across a page break: the sentence goes on after the marker
-  [`${pb(15)}\n<p class="Texto">${LONG}, y termina el capítulo.</p>`, `<p class="Texto">El trabajo de observar la mente empieza siempre por las cosas más</p>\n${pb(15)}\n<p class="Texto">pequeñas del día, ${LONG}, y termina el capítulo.</p>`],
+  [`${pb(15)}\n<p class="Texto">${LONG}, y termina el capítulo.</p>`, `<p class="Texto">El trabajo de observar la mente empieza siempre por las cosas más </p>\n${pb(15)}\n<p class="Texto">pequeñas del día, ${LONG}, y termina el capítulo.</p>`],
   // a stray hard return in the middle of a sentence, and a word broken at a hyphen
   [`<p class="Texto">${LONG}, dice el maestro.</p>`, `<p class="Texto">Cuando observas tu mente con atención descubres que la</p>\n<p class="Texto">mayoría de tus pensamientos se repiten cada día, auto-</p>\n<p class="Texto">máticamente, dice el maestro.</p>`],
 ]
@@ -47,6 +47,33 @@ test('a body paragraph broken mid-sentence is joined, the page marker moves insi
   // nothing else in the book changed: the other paragraphs are as before
   const others = (h: string) => paras(h).map(plain).filter((t) => !/^(El trabajo|pequeñas|Cuando observas tu mente con atención descubres que la( mayoría de tus pensamientos se repiten cada día,)?$|mayoría|máticamente)/.test(t) && !t.includes('y termina el capítulo') && !t.includes('dice el maestro'))
   assert.deepEqual(others(chapters), others(before.chapters))
+})
+
+test('a joined second half keeps its footnote link and the note is written once; a word broken with no hyphen is one word again', () => {
+  const NOTE = `<a class="_idFootnoteLink _idGenColorInherit" href="#footnote-001" id="footnote-001-backlink">*</a>`
+  const { r, chapters } = exportWith([
+    [`<p class="Texto">${LONG}, y ese es el primer paso para cambiar.${NOTE}</p>`,
+      // an unthreaded frame broke "pequeñas" with no hyphen; a soft hyphen and a line-end hyphen of a word the book spells whole
+      `<p class="Texto">El trabajo de observar la mente empieza siempre por las cosas pe</p>\n${pb(13)}\n<p class="Texto">queñas del día y de cada obser­</p>\n<p class="Texto">vación de los pensa-</p>\n<p class="Texto">mientos, ${LONG}, y ese es el primer paso para cambiar.${NOTE}</p>`],
+  ])
+  const ps = paras(chapters).map(plain)
+  assert.ok(ps.some((t) => t.startsWith('El trabajo de observar la mente empieza siempre por las cosas pequeñas del día y de cada observación de los pensamientos, Cuando')), ps.join('\n'))
+  // every link inside the book points at an id that exists, and the note is there once
+  const all = [...r.files].filter(([p]) => p.endsWith('.xhtml')).map(([, d]) => text(d)).join('\n')
+  const ids = new Set([...all.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]))
+  for (const m of chapters.matchAll(/href="[^"#]*#([^"]+)"/g)) assert.ok(ids.has(m[1]), `link target exists: #${m[1]}`)
+  assert.equal((all.match(/Este capítulo está tomado de una conferencia/g) ?? []).length, 1)
+  assert.equal((chapters.match(/doc-noteref|epub:type="noteref"/g) ?? []).length, (all.match(/doc-noteref|epub:type="noteref"/g) ?? []).length)
+})
+
+test('the glue at a join: a space only where the source had one or two whole words meet; letters never change', () => {
+  const words = new Map([['las', 3], ['cosas', 2], ['más', 2], ['pequeñas', 2], ['pensamientos', 1], ['auto', 2], ['máticamente', 0]])
+  assert.equal(joinGlue('las cosas más ', 'pequeñas', words), ' ') // the source kept its space
+  assert.equal(joinGlue('las cosas más', 'pequeñas', words), ' ') // two whole words, the run-together form is not in the book
+  assert.equal(joinGlue('la cosa pe', 'queñas', words), '') // broken mid-word, no hyphen
+  assert.equal(joinGlue('de los pensa-', 'mientos', words), 'unhyphenate') // the book spells it whole: the line-end hyphen goes
+  assert.equal(joinGlue('cada día, auto-', 'máticamente', words), '') // a real hyphen is kept as typed
+  assert.equal(joinGlue('cada obser­', 'vación', words), '') // a soft hyphen
 })
 
 test('headings, set-in blocks, short lines, verse and capitalised sentences are never joined', () => {
