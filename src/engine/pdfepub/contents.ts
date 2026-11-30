@@ -63,8 +63,9 @@ export function rowsOf(lines: PLine[], width: number, pageIdx: number): Row[] {
     const m = text.match(REF)
     if (m && text.length > m[0].length) {
       const raw = m[1]
-      // a page reference is the last thing on the row, at the right; roman numerals only as roman pages (not "mix", "civil"…)
-      const right = r.x1 > width * 0.6
+      // a page reference is the last thing on the row, at the right (or on a centred contents row, where short entries end near mid-page);
+      // roman numerals only as roman pages (not "mix", "civil"…)
+      const right = r.x1 > width * 0.6 || (r.x0 > width * 0.25 && r.x1 > width * 0.52 && !/^(chapter|part|cap[ií]tulo|parte|kapitel|teil|chapitre|partie|secci[oó]n|section)\b/i.test(text))
       if (/^\d+$/.test(raw) ? right : ROMAN.test(raw) && right && /[.·…\s]/.test(text.charAt(text.length - raw.length - 1))) {
         r.ref = /^\d+$/.test(raw) ? Number(raw) : raw
         text = text.slice(0, text.length - m[0].length).replace(/[\s.·…]+$/, '').trim()
@@ -74,6 +75,17 @@ export function rowsOf(lines: PLine[], width: number, pageIdx: number): Row[] {
       }
     }
     r.text = text
+  }
+  // the page number alone on the next row, at the right edge ("Inflammation" / "10"): it belongs to the title above it
+  for (let i = rows.length - 1; i > 0; i--) {
+    const r = rows[i]
+    const above = rows[i - 1]
+    const lone = r.text.match(/^(\d{1,4})$/)
+    if (lone && r.ref === undefined && above.ref === undefined && above.text.length > 2 && !/^\d+$/.test(above.text) && r.x0 > width * 0.7 && r.base - above.base < Math.max(r.lines[0].size, above.lines[0].size) * 2.2 && above.x1 < r.x0 - 3) {
+      above.ref = Number(lone[1])
+      above.lines.push(...r.lines)
+      rows.splice(i, 1)
+    }
   }
   // the text column of the page: number-less rows centred in it are part headings
   const ref = rows.filter((r) => r.ref !== undefined)
@@ -105,7 +117,11 @@ export function entriesOf(rows: Row[], pageIdx: number, skipLine?: (l: PLine) =>
     buf = []
   }
   for (const r of rows) {
-    if (skipLine && r.lines.every(skipLine)) continue
+    if (skipLine && r.lines.every(skipLine)) {
+      // a skipped separator (such as a lone chapter number between one entry's subtitle and the next entry) ends any open loose block
+      flushLoose()
+      continue
+    }
     // a bare chapter label ("Capítulo 3") heads the entries under it: it is not the first line of the next entry
     if (buf.length === 1 && !buf[0].centred && sectionTypeOf(buf[0].text) === 'chapter' && buf[0].text.split(/\s+/).length <= 3) flushLoose()
     if (r.ref === undefined) {
@@ -113,8 +129,11 @@ export function entriesOf(rows: Row[], pageIdx: number, skipLine?: (l: PLine) =>
       buf.push(r)
       continue
     }
-    // a wrapped title continues on an indented row; a row at the same left edge starts its own entry
-    if (buf.length && !buf[0].centred && r.x0 > buf[0].x0 + 3) {
+    // a wrapped title continues on an indented row in the same style; a row at the same left edge or a different style (italic subtitle -> upright title) starts its own entry
+    const prevLine = buf[buf.length - 1]?.lines[0]
+    const curLine = r.lines[0]
+    const sameStyle = !!prevLine && !!curLine && Math.abs(prevLine.size - curLine.size) <= 0.6 && Boolean(prevLine.runs[0]?.italic) === Boolean(curLine.runs[0]?.italic)
+    if (buf.length && !buf[0].centred && sameStyle && r.x0 > buf[0].x0 + 3) {
       entries.push(mk([...buf, r], 'entry', typeof r.ref === 'number' ? r.ref : undefined))
       buf = []
       continue
@@ -139,12 +158,19 @@ export function readContents(pages: { index: number; width: number; lines: PLine
   }
   if (first < 0) return undefined
   const tocPages = [first]
+  let lastRef = rowsOf(pages[first].lines, pages[first].width, first).map((r) => r.ref).filter((x): x is number => typeof x === 'number').pop()
   for (let i = first + 1; i < limit; i++) {
     const rows = rowsOf(pages[i].lines, pages[i].width, i)
     const withRef = rows.filter((r) => r.ref !== undefined).length
     // continuation pages: mostly rows that end in page numbers (plus centred part headings)
     const runningHead = pages[i].lines.some((l) => sectionTypeOf(l.text.trim().replace(/^\d+\s*|\s*\d+$/g, '')) === 'toc')
-    if (withRef >= 3 && (withRef >= rows.filter((r) => !r.centred).length * 0.5 || runningHead)) tocPages.push(i)
+    // a centred contents page also has a chapter number and a subtitle row under every entry: the page numbers still rise from the page before
+    const refs = rows.map((r) => r.ref).filter((x): x is number => typeof x === 'number')
+    const rising = refs.length >= 3 && refs.every((n, k) => k === 0 || n >= refs[k - 1]) && refs[0] >= (lastRef ?? 0)
+    if (withRef >= 3 && (withRef >= rows.filter((r) => !r.centred).length * 0.5 || runningHead || rising)) {
+      tocPages.push(i)
+      lastRef = refs[refs.length - 1] ?? lastRef
+    }
     else break
   }
   const entries0 = tocPages.flatMap((pi) => entriesOf(rowsOf(pages[pi].lines, pages[pi].width, pi), pi, (l) => isTocHeading(l, bodySize) || sectionTypeOf(l.text.trim()) === 'toc' || /^\d{1,4}\s*[•·]?$/.test(l.text.trim())))
@@ -166,7 +192,16 @@ export function readContents(pages: { index: number; width: number; lines: PLine
     const xs = entries.filter((e) => e.kind === 'entry' && e.on === pi).map((e) => e.lines[0].x0).sort((a, b) => a - b)
     leftOf.set(pi, xs.length ? xs[Math.floor(xs.length * 0.1)] : 0)
   }
-  for (const e of entries) e.level = e.kind === 'entry' && e.lines[0].x0 > (leftOf.get(e.on) ?? 0) + 8 && !sectionTypeOf(e.text) ? 2 : 1
+  // a contents page set on the middle of the page (every entry centred, so the left edges all differ) has one level: an indent means nothing there
+  const centredOn = new Set<number>()
+  for (const pi of tocPages) {
+    const es = entries.filter((e) => e.kind === 'entry' && e.on === pi)
+    const mids = es.map((e) => (e.lines[0].x0 + e.lines[0].x1) / 2)
+    const lefts = es.map((e) => e.lines[0].x0)
+    const spread = (xs: number[]) => (xs.length ? Math.max(...xs) - Math.min(...xs) : 0)
+    if (es.length >= 4 && spread(mids) < 16 && spread(lefts) > 15 && spread(mids) < spread(lefts) * 0.5) centredOn.add(pi)
+  }
+  for (const e of entries) e.level = e.kind === 'entry' && !centredOn.has(e.on) && e.lines[0].x0 > (leftOf.get(e.on) ?? 0) + 8 && !sectionTypeOf(e.text) ? 2 : 1
   return entries.filter((e) => e.kind !== 'label').length >= 3 ? { pages: tocPages, entries } : undefined
 }
 
