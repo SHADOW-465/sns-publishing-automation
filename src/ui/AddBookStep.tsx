@@ -109,7 +109,7 @@ export function AddBookStep({ busy, initialItems, initialClient, initialOutput, 
   const handleStart = () => begin(output)
 
   return (
-    <div className="add-book">
+    <div className="add-book" data-ui-state={busy ? 'loading' : 'ready'}>
       <div className="smart-drop">
         <div
           className={`smart-drop-zone${over ? ' over' : ''}${items.length ? ' has' : ''}`}

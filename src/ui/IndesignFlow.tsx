@@ -45,6 +45,7 @@ import { launchFile, type FileRole, type FlowLaunch } from './smart-drop.ts'
 import { AUTOSAVE_MS, beginBook, bookGeneration, clearSession, collectInputs, filesForRole, isPlain, saveNote, saveSession, stringList, type SavedSession } from './autosave.ts'
 import { specHash } from '../engine/spec/layers.ts'
 import type { Decision } from '../engine/spec/store.ts'
+import { flowUiState } from './ui-state.ts'
 
 const toProfile = (styles: StyleInfo[]): Profile => Object.fromEntries(styles.map((s) => [s.key, { role: s.role, outClass: s.outClass }]))
 
@@ -835,7 +836,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
   }
 
   return (
-    <div className="flow">
+    <div className="flow" data-ui-state={flowUiState({ busy: !!busy, error: !!error, ready: !!result })} data-step={step}>
       <SimpleSteps at={step} canCheck={!!ready} canDownload={!!ready} onGo={onGo} undoCount={undo.count} undoLabel={undo.lastLabel} onUndo={onUndo} savedAt={savedAt} onSaveClose={exp ? onSaveClose : undefined} />
       <Status busy={showInlineProgress ? undefined : busy} error={error} notice={notice} progress={jobProgress} step={jobStep} detail={jobCtrl.job.detail} onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined} />
 

@@ -45,6 +45,7 @@ import { decideDetails, decideStructure, leftNote, missingDetails, reviewNotes, 
 import { placeholderCover } from '../engine/epub/placeholder-cover.ts'
 import { ruleById } from '../engine/spec/rules.ts'
 import type { GateOverride } from '../engine/check/exportgate.ts'
+import { flowUiState } from './ui-state.ts'
 
 // Print PDF, or a Word manuscript read from its heading styles, → EPUB 3. A .docx is the source when
 // one is attached; otherwise the print PDF is. The cover is a JPG or PNG. The vision key stays in Settings.
@@ -891,7 +892,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
   }
 
   return (
-    <div className="flow">
+    <div className="flow" data-ui-state={flowUiState({ busy: !!busy, error: !!error, ready: !!result })} data-step={step}>
       <SimpleSteps at={step} canCheck={!!ready} canDownload={!!ready} onGo={onGo} undoCount={undo.count} undoLabel={undo.lastLabel} onUndo={onUndo} savedAt={savedAt} onSaveClose={docx || pdf ? onSaveClose : undefined} />
       <Status busy={showInlineProgress ? undefined : busy} error={error} notice={notice} progress={jobProgress} step={jobStep} detail={jobCtrl.job.detail} onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined} />
 

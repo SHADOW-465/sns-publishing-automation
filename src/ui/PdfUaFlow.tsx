@@ -35,6 +35,7 @@ import { actorName } from './SpecStep.tsx'
 import { conflictNotes } from '../engine/spec/precedence.ts'
 import { instructionNotes, knobsOf, type AppliedInstruction } from '../engine/spec/instruction.ts'
 import type { ReviewItem } from '../engine/epub/package.ts'
+import { flowUiState } from './ui-state.ts'
 
 // Print PDF → accessible PDF (PDF/UA-1). The PDF is re-tagged from scratch; the reviewer checks
 // text styles and picture descriptions, then runs PAC on the download as the final check.
@@ -709,7 +710,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
   }
 
   return (
-    <div className="flow">
+    <div className="flow" data-ui-state={flowUiState({ busy: !!busy, error: !!error, ready: !!result })} data-step={step}>
       <SimpleSteps at={step} canCheck={!!ready} canDownload={!!ready} onGo={onGo} undoCount={undo.count} undoLabel={undo.lastLabel} onUndo={onUndo} savedAt={savedAt} onSaveClose={pdf ? onSaveClose : undefined} />
       <Status busy={showInlineProgress ? undefined : busy} error={error} notice={notice} progress={jobProgress} step={jobStep} detail={jobCtrl.job.detail} onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined} />
 

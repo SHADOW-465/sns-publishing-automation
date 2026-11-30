@@ -96,7 +96,7 @@ export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
 
   const headingSpaceKnown = s.headingSpaceAboveEm === 2 || s.headingSpaceAboveEm === 3 || s.headingSpaceAboveEm === 4.5
   return (
-    <div className="flow">
+    <div className="flow" data-ui-state="ready">
       <div className="settings-tabs" role="tablist" aria-label="Settings">
         <button role="tab" aria-selected={pane === 'basic'} onClick={() => setPane('basic')}>Basic</button>
         <button role="tab" aria-selected={pane === 'admin'} onClick={() => setPane('admin')}>Admin</button>
@@ -143,9 +143,9 @@ export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
         </section>
       )}
       {pane === 'admin' && (
-      <>
-      <section className="card">
-        <h2>Settings</h2>
+      <div className="admin-folds">
+      <details className="flow-fold">
+        <summary>Save, load, or reset settings</summary>
         <p className="muted">
           The house defaults under every client’s spec. Clients set their own rules in the <strong>House style</strong> step of each book; what they set there wins
           over these. Save the settings to a file to use them on another computer.
@@ -159,16 +159,17 @@ export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
           <button onClick={() => setConfirmReset(true)}>Reset to defaults</button>
           {saved && <span className="note small">{saved}</span>}
         </div>
-      </section>
+      </details>
 
-      <section className="card">
-        <h2>House rules ({RULES.length})</h2>
-        <div className="form">
-          <label>
-            <span>Find a rule</span>
-            <input value={filter} placeholder="e.g. table, footnote, CSS" onChange={(e) => setFilter(e.target.value)} />
-          </label>
-        </div>
+      <div className="admin-rule-search form">
+        <label>
+          <span>Find a rule</span>
+          <input value={filter} placeholder="e.g. table, footnote, CSS" onChange={(e) => setFilter(e.target.value)} />
+        </label>
+      </div>
+
+      <details className="flow-fold" open={filter.trim().length > 0 || undefined}>
+        <summary>House rules ({RULES.length})</summary>
         <RuleList
           resolved={resolved}
           filter={filter}
@@ -187,10 +188,10 @@ export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
           Accessibility rules (TBL-01, A11Y-01) default to the accessible choice. A client who wants otherwise changes them in his own spec and ticks the waiver there,
           so the record shows it was his decision.
         </Help>
-      </section>
+      </details>
 
-      <section className="card">
-        <h2>Lines removed from the copyright page</h2>
+      <details className="flow-fold">
+        <summary>Lines removed from the copyright page</summary>
         <p className="muted">Removed already, before the phrases of rule FM-01:</p>
         <Help title="Built-in list">
           <ul>
@@ -199,10 +200,10 @@ export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
             ))}
           </ul>
         </Help>
-      </section>
+      </details>
 
-      <section className="card">
-        <h2>Words shown to readers</h2>
+      <details className="flow-fold">
+        <summary>Words shown to readers (16 languages)</summary>
         <p className="muted">Names of pages and menus that readers and screen readers see. Leave a field empty to use the default.</p>
         <label className="row small">
           Language
@@ -220,87 +221,90 @@ export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
             </label>
           ))}
         </div>
-      </section>
+      </details>
 
-      <section className="card">
-        <h2>AI (Groq)</h2>
-        <p className="muted">
-          Optional. Matches a client’s free-form requirement file (Word, Excel) to the rules when keyword matching is not enough. Only the requirement text is sent to
-          Groq, never the book. Get a free key at <code>console.groq.com/keys</code>. The key stays in this browser and is not saved in settings or spec files.
-        </p>
-        <div className="form">
-          <label>
-            <span>Groq API key</span>
-            <input type="password" autoComplete="off" value={ai.apiKey} placeholder="gsk_…" onChange={(e) => (setAi({ ...ai, apiKey: e.target.value }), saveAiConfig({ ...ai, apiKey: e.target.value }))} />
-          </label>
-          <label>
-            <span>Model</span>
-            <select value={ai.model} onChange={(e) => (setAi({ ...ai, model: e.target.value }), saveAiConfig({ ...ai, model: e.target.value }))}>
-              {GROQ_MODELS.map(([v, l]) => (
-                <option key={v} value={v}>{l}</option>
-              ))}
-            </select>
+      <details className="flow-fold">
+        <summary>Optional online helper settings</summary>
+        <div className="admin-subpanel">
+          <h3>AI (Groq)</h3>
+          <p className="muted">
+            Optional. Matches a client’s free-form requirement file (Word, Excel) to the rules when keyword matching is not enough. Only the requirement text is sent to
+            Groq, never the book. Get a free key at <code>console.groq.com/keys</code>. The key stays in this browser and is not saved in settings or spec files.
+          </p>
+          <div className="form">
+            <label>
+              <span>Groq API key</span>
+              <input type="password" autoComplete="off" value={ai.apiKey} placeholder="gsk_…" onChange={(e) => (setAi({ ...ai, apiKey: e.target.value }), saveAiConfig({ ...ai, apiKey: e.target.value }))} />
+            </label>
+            <label>
+              <span>Model</span>
+              <select value={ai.model} onChange={(e) => (setAi({ ...ai, model: e.target.value }), saveAiConfig({ ...ai, model: e.target.value }))}>
+                {GROQ_MODELS.map(([v, l]) => (
+                  <option key={v} value={v}>{l}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <div className="admin-subpanel">
+          <h3>Online fix</h3>
+          <p className="muted">
+            Files stay on this computer. The optional online helper is off unless you switch it on in Settings. When it is on, “Fix with AI” and picture drafting send page text and pictures to an online service. A saved API key does not send anything while this is off.
+          </p>
+          <label className="row small">
+            <input type="checkbox" checked={s.cloudFix} onChange={(e) => toggleCloudFix(e.target.checked)} />
+            <span>Allow the optional online fix (sends page text and pictures to an online service)</span>
           </label>
         </div>
-      </section>
 
-      <section className="card">
-        <h2>Online fix</h2>
-        <p className="muted">
-          Files stay on this computer. The optional online helper is off unless you switch it on in Settings. When it is on, “Fix with AI” and picture drafting send page text and pictures to an online service. A saved API key does not send anything while this is off.
-        </p>
-        <label className="row small">
-          <input type="checkbox" checked={s.cloudFix} onChange={(e) => toggleCloudFix(e.target.checked)} />
-          <span>Allow the optional online fix (sends page text and pictures to an online service)</span>
-        </label>
-      </section>
-
-      <section className="card">
-        <h2>Picture descriptions</h2>
-        <p className="muted">
-          Optional. A vision model drafts a short description of each picture that does not have one yet. The picture and its caption are sent to the address below only when the online helper above is switched on.
-          Groq is the default. OpenRouter, or any other OpenAI-compatible address, works too. The key stays in this browser and is never written into the book.
-        </p>
-        <div className="form">
-          <label>
-            <span>Provider</span>
-            <select
-              value={vision.baseUrl.includes('openrouter.ai') ? 'openrouter' : vision.baseUrl.includes('groq.com') ? 'groq' : 'custom'}
-              onChange={(e) => {
-                const next = e.target.value === 'openrouter' ? { ...vision, baseUrl: OPENROUTER_BASE } : e.target.value === 'groq' ? { ...vision, baseUrl: GROQ_VISION_BASE, model: GROQ_VISION_MODEL } : vision
-                setVision(next)
-                saveVisionConfig(next)
-              }}
-            >
-              <option value="groq">Groq</option>
-              <option value="openrouter">OpenRouter</option>
-              <option value="custom">Other</option>
-            </select>
-          </label>
-          <label>
-            <span>API base URL</span>
-            <input value={vision.baseUrl} onChange={(e) => (setVision({ ...vision, baseUrl: e.target.value }), saveVisionConfig({ ...vision, baseUrl: e.target.value }))} />
-          </label>
-          <label>
-            <span>Model</span>
-            <input value={vision.model} onChange={(e) => (setVision({ ...vision, model: e.target.value }), saveVisionConfig({ ...vision, model: e.target.value }))} />
-          </label>
-          <label>
-            <span>API key</span>
-            <input type="password" autoComplete="off" value={vision.apiKey} placeholder="Stored in this browser only" onChange={(e) => (setVision({ ...vision, apiKey: e.target.value }), saveVisionConfig({ ...vision, apiKey: e.target.value }))} />
-          </label>
+        <div className="admin-subpanel">
+          <h3>Picture descriptions</h3>
+          <p className="muted">
+            Optional. A vision model drafts a short description of each picture that does not have one yet. The picture and its caption are sent to the address below only when the online helper above is switched on.
+            Groq is the default. OpenRouter, or any other OpenAI-compatible address, works too. The key stays in this browser and is never written into the book.
+          </p>
+          <div className="form">
+            <label>
+              <span>Provider</span>
+              <select
+                value={vision.baseUrl.includes('openrouter.ai') ? 'openrouter' : vision.baseUrl.includes('groq.com') ? 'groq' : 'custom'}
+                onChange={(e) => {
+                  const next = e.target.value === 'openrouter' ? { ...vision, baseUrl: OPENROUTER_BASE } : e.target.value === 'groq' ? { ...vision, baseUrl: GROQ_VISION_BASE, model: GROQ_VISION_MODEL } : vision
+                  setVision(next)
+                  saveVisionConfig(next)
+                }}
+              >
+                <option value="groq">Groq</option>
+                <option value="openrouter">OpenRouter</option>
+                <option value="custom">Other</option>
+              </select>
+            </label>
+            <label>
+              <span>API base URL</span>
+              <input value={vision.baseUrl} onChange={(e) => (setVision({ ...vision, baseUrl: e.target.value }), saveVisionConfig({ ...vision, baseUrl: e.target.value }))} />
+            </label>
+            <label>
+              <span>Model</span>
+              <input value={vision.model} onChange={(e) => (setVision({ ...vision, model: e.target.value }), saveVisionConfig({ ...vision, model: e.target.value }))} />
+            </label>
+            <label>
+              <span>API key</span>
+              <input type="password" autoComplete="off" value={vision.apiKey} placeholder="Stored in this browser only" onChange={(e) => (setVision({ ...vision, apiKey: e.target.value }), saveVisionConfig({ ...vision, apiKey: e.target.value }))} />
+            </label>
+          </div>
+          <p className="muted">
+            {s.cloudFix
+              ? vision.apiKey.trim()
+                ? 'The online helper is on. Picture descriptions are sent to the address above with the key saved in this browser.'
+                : 'The online helper is on. With no key here, picture descriptions use the app’s online service.'
+              : 'The optional online helper is off, so no pictures are sent, even with a key saved here. Switch it on under Online fix.'}
+          </p>
         </div>
-        <p className="muted">
-          {s.cloudFix
-            ? vision.apiKey.trim()
-              ? 'The online helper is on. Picture descriptions are sent to the address above with the key saved in this browser.'
-              : 'The online helper is on. With no key here, picture descriptions use the app’s online service.'
-            : 'The optional online helper is off, so no pictures are sent, even with a key saved here. Switch it on under Online fix.'}
-        </p>
-      </section>
+      </details>
 
-      <section className="card">
-        <h2>Client styles and decisions</h2>
+      <details className="flow-fold">
+        <summary>Client styles and decision record ({clients.length} styles · {log.length} records)</summary>
         <p className="muted">
           Each client’s own rules, and the record of every change, waiver and acceptance (who, when, and the exact spec). Records are never changed or deleted.
         </p>
@@ -354,8 +358,8 @@ export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
             </ul>
           </details>
         )}
-      </section>
-      </>
+      </details>
+      </div>
       )}
       {confirmReset && (
         <ConfirmDialog

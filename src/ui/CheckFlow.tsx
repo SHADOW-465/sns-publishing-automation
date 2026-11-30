@@ -13,6 +13,7 @@ import { settings } from '../engine/settings.ts'
 import { unzip, type Files } from '../engine/zip.ts'
 import type { SectionType } from '../engine/epub/locale.ts'
 import { spineOf } from './spine.ts'
+import { flowUiState } from './ui-state.ts'
 
 export { spineOf }
 
@@ -91,7 +92,7 @@ export function CheckFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
   }, [launch])
 
   return (
-    <div className="flow">
+    <div className="flow" data-ui-state={flowUiState({ busy: !!busy, error: !!error, ready: !!out })}>
       <section className="card">
         <h2>Check an EPUB</h2>
         <p className="muted">
