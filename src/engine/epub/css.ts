@@ -88,8 +88,8 @@ const emStr = (n: number) => `${n}em`
 const bodyPx = (body: Decls) => em(body['font-size'] || '1em') * 12 || 12
 
 /** House declarations for a book-specific class, derived from InDesign's: fonts reduced to serif /
- *  sans-serif, lengths converted to em of the body text, first-line indents normalised to the house
- *  1.5em, print spacing capped for small screens. Margins are written out (margin-top, -bottom,
+ *  sans-serif, lengths converted to em of the body text, first-line indents kept at their own size
+ *  (0.5em to 3em), print spacing capped for small screens. Margins are written out (margin-top, -bottom,
  *  -right, -left) in the order the reference stylesheet uses. */
 export function houseDecls(tag: string, d: Decls, body: Decls): Decls {
   const out: Decls = {}
@@ -104,7 +104,7 @@ export function houseDecls(tag: string, d: Decls, body: Decls): Decls {
   const indent = px(d['text-indent'])
   const left = r(px(d['margin-left']) / base)
   // a hanging indent keeps its geometry: the first line starts where it starts in print
-  const ti = indent > 0 ? 1.5 : indent < 0 ? -Math.max(0.5, r(-indent / base)) : 0
+  const ti = indent > 0 ? Math.min(3, Math.max(0.5, Math.round((indent / base) * 20) / 20)) : indent < 0 ? -Math.max(0.5, r(-indent / base)) : 0
   // part, chapter and section titles open low on the printed page (V3 row 16: "top space missing")
   const opener = tag === 'h1' || tag === 'h2'
   out['margin-top'] = emStr(Math.max(v(d['margin-top']), opener ? settings().headingSpaceAboveEm : 0))

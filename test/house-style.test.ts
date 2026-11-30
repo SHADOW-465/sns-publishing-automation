@@ -32,7 +32,7 @@ test('V3 corrections: the Cambia spec gives the hand-finished EPUB', () => {
   const ch2 = f('chapter02.xhtml')
 
   // rows 1–4 (V2, "Updated"): still in place
-  assert.match(ch2, /<h2 class="Antetitulo_SUPER" id="chap2" role="heading" aria-level="2">Capítulo 2 <span class="Titulo_SUPER">Hábitos del falso Yo<\/span><\/h2>/)
+  assert.match(ch2, /<h2 class="Antetitulo_SUPER" id="chap2" role="heading" aria-level="2"><span [^>]*epub:type="pagebreak"[^>]*id="page-17"[^>]*\/>Capítulo 2 <span class="Titulo_SUPER">Hábitos del falso Yo<\/span><\/h2>/)
   assert.match(ch2, /<h3 class="Ladillo-2">H<span class="small-caps">ÁBITO<\/span> 5: B<span class="small-caps">USCAR SEGURIDAD<\/span><\/h3>/)
   assert.match(ch2, /<p class="extract1">«Mi poder y mi independencia se elevan,<\/p>\n<p class="extract2">Mi <span class="small-caps">YO SOY<\/span> ruge/)
   assert.match(ch2, /<section aria-labelledby="chap2" epub:type="chapter" role="doc-chapter">\n<div xml:lang="es-ES">/)
@@ -72,7 +72,7 @@ test('V3 corrections: the Cambia spec gives the hand-finished EPUB', () => {
   assert.match(css, /p\.Texto_BLANCA-BLANCA\n\{\ntext-align:justify;\nmargin-top:1\.5em;\nmargin-bottom:1\.5em;/)
   // …and a style overridden everywhere in InDesign looks like its paragraphs, not like its bare definition
   assert.match(ch2, /<p class="Texto_BLANCA">Se volvió hacia mí/)
-  assert.match(css, /p\.Texto_BLANCA\n\{[^}]*text-indent:1\.5em;/)
+  assert.match(css, /p\.Texto_BLANCA\n\{[^}]*text-indent:1\.65em;/) // its own first-line indent (18px), no longer forced to 1.5em
 
   // row 15: a short line above the footnotes, as in print
   assert.match(ch1, /<div class="footnotes">\n<hr class="footline"\/>\n<div epub:type="footnote" id="fn-01"/)

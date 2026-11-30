@@ -191,7 +191,7 @@ test('10: the cover page title is a configurable client label, not a hardcoded w
 test('4: a chapter title is an h2 with class chapter-b, never a classed paragraph', () => {
   const { f, css } = book()
   const ch = f('chapter01.xhtml')
-  assert.match(ch, /<h2 class="chapter-b" id="chap1" role="heading" aria-level="2">Alpha<\/h2>/)
+  assert.match(ch, /<h2 class="chapter-b" id="chap1" role="heading" aria-level="2">(?:<span [^>]*epub:type="pagebreak"[^>]*\/>)?Alpha<\/h2>/)
   assert.doesNotMatch(ch, /<p class="h1"|<h1/)
   assert.match(css, /h2\.chapter-b\n\{/)
   assert.match(book({ chapterTag: 'source', chapterHeadingClass: 'style' }).f('chapter01.xhtml'), /<h1 class="h1" id="chap1"/)

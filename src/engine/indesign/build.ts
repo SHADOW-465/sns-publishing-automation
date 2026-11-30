@@ -290,6 +290,14 @@ function textAround(blocks: Block[], at: number): { caption: string; nearby: str
 }
 
 /** A picture caption style (German BU / Bildunterschrift, Spanish pie / leyenda, or a name that says caption). */
+/** styles whose lines are short on purpose: never joined to the next paragraph */
+const NO_JOIN_STYLE = /verse|vers[oi]|poe[mst]|poesia|quote|cita|extract|epigra|dialog|toc|contents|[ií]ndice|index|caption|credit|cr[eé]dito|note|nota|t[ií]tul|title|head|ladillo|list|bullet|vi[ñn]eta/i
+/** the second paragraph goes on with the first: the first is a real line of prose that stops mid-sentence (or mid-word, at a hyphen), the second starts in lowercase */
+export const continuesSentence = (a: string, b: string): boolean => {
+  const x = a.trim()
+  const y = b.trim()
+  return x.length > 25 && !!y && !/[.!?:;…”’»)\]"]$/.test(x) && /^[(“‘"'«]?\p{Ll}/u.test(y)
+}
 const CAPTION_STYLE = /(?:^|[\s_-])(?:captions?\d*|bildunterschrift|bildlegende|figcaption|leyenda|bu|pie)(?:$|[\s_-])/i
 
 /** Alt text written into the e-book. Decorative pictures are empty on purpose. A missing description stays empty: the word "Bild" is not a description.
@@ -1120,6 +1128,10 @@ export function build(a: Analysis, rawInput: BuildInput): BuildResult {
     const meta0 = SECTION_META[s.type]
     const heading = renderHeading(s, ctx, classOf, styleDeclsOf, use, bodyDecls)
     const items: Item[] = []
+    // a body paragraph broken by a stray return or an unthreaded frame: the next piece joins it (the copyright page's rule, for chapters)
+    const markerItems = new Set<Item>()
+    let lastBody: { item: Item; text: string } | undefined
+    const joinSec = !['index', 'toc', 'list', 'bibliography', 'notes', 'glossary'].includes(s.type)
     const isFront = s.type === 'halftitle' || s.type === 'title' || s.type === 'copyright'
     // end-of-chapter notes: a "Notes" subheading followed by numbered paragraphs
     let inNotes = false
@@ -1134,7 +1146,9 @@ export function build(a: Analysis, rawInput: BuildInput): BuildResult {
       const b = s.items[bi]
       if (consumed.has(b)) continue
       if (b.t === 'pb') {
-        items.push({ kind: 'other', html: ctx.pageMarker(b.n) })
+        const m: Item = { kind: 'other', html: ctx.pageMarker(b.n) }
+        markerItems.add(m)
+        items.push(m)
         continue
       }
       if (b.t === 'img') {
@@ -1204,12 +1218,27 @@ export function build(a: Analysis, rawInput: BuildInput): BuildResult {
         const inset = px(d['margin-left']) > 0 && px(d['margin-left']) + px(d['text-indent']) > 0
         const note = inNotes ? b.text.match(/^(\d{1,3})(?!\d)/)?.[1] : undefined
         const html = `<p class="${ca}">${inlineHtml(b.el, ctx, { stripPageNumber: r === 'toc' })}</p>`
+        const joinable = joinSec && r === 'p' && !b.list && !vc && !inNotes && !inset && !CAPTION_STYLE.test(`${b.key} ${cls}`) && !NO_JOIN_STYLE.test(`${b.key} ${cls}`) && !(hold && moveCap.has(b))
+        const at = lastBody ? items.indexOf(lastBody.item) : -1
+        if (joinable && lastBody && at >= 0 && items.slice(at + 1).every((x) => markerItems.has(x)) && continuesSentence(lastBody.text, b.text)) {
+          // the page markers in between move inside the paragraph, where the page turns; a word broken at a hyphen is kept as typed
+          const marks = items.splice(at + 1).map((x) => x.html).join('')
+          const glue = /\p{L}[-‐]$/u.test(lastBody.text.trim()) ? '' : ' '
+          lastBody.item.html = lastBody.item.html.replace(/<\/p>$/, `${glue}${marks}${inlineHtml(b.el, ctx)}</p>`)
+          lastBody.text += glue + b.text
+          continue
+        }
+        lastBody = undefined
         if (hold && moveCap.has(b)) {
           const token = `figpark${parkNo++}`
           parked.push({ target: hold.target, home: file, html: `${hold.figure}\n${html}`, token, src: hold.src })
           items.push({ kind: 'other', html: `<!--${token}-->` })
           hold = undefined
-        } else items.push({ kind: inNotes ? 'note' : inset && !vc ? 'inset' : 'other', note, html })
+        } else {
+          const item: Item = { kind: inNotes ? 'note' : inset && !vc ? 'inset' : 'other', note, html }
+          items.push(item)
+          if (joinable) lastBody = { item, text: b.text }
+        }
       }
     }
     releaseHold()
@@ -1242,18 +1271,13 @@ export function build(a: Analysis, rawInput: BuildInput): BuildResult {
     } else if (isFront) {
       body += renderFront(s, ctx, meta, logos, imgName, imgOut, ex, L, review, declsOf, dropped, use, (input.printPages ?? []).find((p) => p.n === s.firstPage))
     } else {
-      // omit standalone page markers directly preceding a chapter/front-body first heading
+      // page markers just before a chapter/front-body first heading go inside it, at its start:
+      // the page is kept, and nothing stands between the section and its heading
       let k = 0
-      const dropLead = !!heading && skipLeadHeading(s.type)
-      while (k < items.length && items[k].html.startsWith('<span') && items[k].kind === 'other') {
-        const span = items[k++].html
-        if (dropLead) {
-          for (const m of span.matchAll(/id="page-([^"]+)"/g)) omittedPages.add(m[1])
-        } else {
-          body += span + '\n'
-        }
-      }
-      body += heading + '\n' + groupItems(items.slice(k))
+      const lead: string[] = []
+      while (k < items.length && items[k].html.startsWith('<span') && items[k].kind === 'other') lead.push(items[k++].html)
+      const into = lead.length > 0 && !!heading && skipLeadHeading(s.type) && /<h[1-6]\b[^>]*>/.test(heading)
+      body += (into ? heading.replace(/<h[1-6]\b[^>]*>/, (t) => t + lead.join('')) : lead.map((x) => x + '\n').join('') + heading) + '\n' + groupItems(items.slice(k))
     }
     if (notes.length) body += `\n<div class="footnotes">\n${settings().footnoteRule === 'none' ? '' : '<hr class="footline"/>\n'}${notes.join('\n')}\n</div>`
     const name = s.nav || (s.type === 'dedication' ? L.dedication : s.type === 'epigraph' ? L.epigraph : L.front)
@@ -1464,9 +1488,11 @@ function renderHeading(
     const tc = classOf(s.title[0])
     const ld = declsOf(s.label[0])
     const td = declsOf(s.title[0])
-    use(h, lc, ld)
+    // the heading carries the space below the title; the title span keeps the print gap above it (at least a little) and adds none below
+    use(h, lc, { ...ld, 'margin-bottom': td['margin-bottom'] ?? ld['margin-bottom'] ?? '0' })
+    const gap = Math.max(px(ld['margin-bottom']), px(td['margin-top']), 8)
     // the title span sits inside the heading: its size is relative to the label's, not to the body text
-    use('span', tc, { ...td, 'font-size': `${(em(td['font-size']) / em(ld['font-size'])) * em(bodyDecls['font-size'] || '1em')}em` })
+    use('span', tc, { ...td, 'font-size': `${(em(td['font-size']) / em(ld['font-size'])) * em(bodyDecls['font-size'] || '1em')}em`, 'margin-top': `${gap}px`, 'margin-bottom': '0' })
     return `<${h} class="${lc}" id="${s.headId}"${settings().roleHeading ? ` role="heading" aria-level="${h.slice(1)}"` : ''}${extra}>${html(s.label)} <span class="${tc}">${html(s.title)}</span></${h}>`
   }
   const only = s.label.length ? s.label : s.title
