@@ -62,7 +62,8 @@ test('detectOpenerOrnaments detects repeating opener art and excludes it from pi
   const det = detectOpenerOrnaments(pages, roleOf, 357)
   assert.equal(det.assets.length, 1)
   assert.equal(det.byPage.size, 2)
-  assert.equal(det.assets[0].widthPct, 33)
+  assert.equal(det.assets[0].heightEm, 4.68)
+  assert.ok(det.assets[0].heightEm <= det.assets[0].padTopEm + 1, 'ornament height must fit within padTop + 1 line height')
 
   const book = {
     doc: null as never,
@@ -89,7 +90,8 @@ test('detectOpenerOrnaments detects repeating opener art and excludes it from pi
   assert.doesNotMatch(ch1, /<figure class="img_cont">/)
   assert.match(ch2, /<span class="ch-num opener-orn"/)
   assert.match(ch2, /<img [^>]*style="max-width:50%;height:auto;"/)
-  assert.match(css, /span\.ch-num\.opener-orn[\s\S]*?background-image:\s*url\('\.\.\/images\/opener-ornament\.jpg'\);[\s\S]*?background-size:\s*33% auto;/)
+  assert.match(css, /span\.ch-num\.opener-orn[\s\S]*?background-image:\s*url\('\.\.\/images\/opener-ornament\.jpg'\);[\s\S]*?background-size:\s*auto 4\.68em;/)
+  assert.doesNotMatch(css, /opener-orn[\s\S]*?background-size:\s*\d+%/)
   assert.ok(res.files.has('OEBPS/images/opener-ornament.jpg'))
   assert.ok(text(res.files.get('OEBPS/content.opf')!).includes('images/opener-ornament.jpg'))
 })
@@ -125,8 +127,10 @@ test('opener ornament sits behind first head line only (number or label) with ov
   const chInfo = det.byPage.get(1)!
   assert.ok(chInfo.overlap > 0 && chInfo.overlap < 1, `expected partial overlap on number, got ${chInfo.overlap}`)
   assert.ok(chInfo.overlap * 36 < 36, 'overlap in pt must be less than number height')
+  assert.ok(chInfo.heightEm <= chInfo.padTopEm + 1, `ch ornament height ${chInfo.heightEm}em must fit in padTop ${chInfo.padTopEm}em + 1 line`)
   const introInfo = det.byPage.get(0)!
   assert.ok(introInfo.overlap > 0 && introInfo.overlap < 1, `expected partial overlap on label, got ${introInfo.overlap}`)
+  assert.ok(introInfo.heightEm <= introInfo.padTopEm + 1, `intro ornament height ${introInfo.heightEm}em must fit in padTop ${introInfo.padTopEm}em + 1 line`)
 
   const book = {
     doc: null as never,
@@ -152,8 +156,9 @@ test('opener ornament sits behind first head line only (number or label) with ov
   assert.doesNotMatch(ch1, /<h1[^>]*\bopener-orn\b/)
   assert.doesNotMatch(ch1, /<span class="ch2[^"]*\bopener-orn\b/)
 
-  // Label + title page: opener-orn on span.ch-label only, NOT on h1 and NOT on span.ch2
-  assert.match(intro, /<span class="ch-label opener-orn"[^>]*>INTRODUCTION<\/span>/)
+  // Label + title page: opener-orn on span.ch-label only, NOT on h1 and NOT on span.ch2; per-page height in em, never %
+  assert.match(intro, /<span class="ch-label opener-orn"[^>]*background-size:auto 5em;[^>]*>INTRODUCTION<\/span>/)
+  assert.doesNotMatch(intro, /background-size:\s*\d+%/)
   assert.doesNotMatch(intro, /<h1[^>]*\bopener-orn\b/)
   assert.doesNotMatch(intro, /<span class="ch2[^"]*\bopener-orn\b/)
 })

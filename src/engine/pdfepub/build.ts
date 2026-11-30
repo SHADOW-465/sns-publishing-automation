@@ -211,7 +211,7 @@ export interface OpenerOrnamentAsset {
   path: string
   data: Uint8Array
   cls: string
-  widthPct: number
+  heightEm: number
   padTopEm: number
   overlap: number
 }
@@ -224,9 +224,9 @@ export interface OpenerOrnamentAsset {
 export function detectOpenerOrnaments(
   pages: { index: number; width: number; height: number; lines: PLine[]; images: ImgBox[] }[],
   roleOf: (l: PLine) => PdfRole,
-  colWidth: number,
-): { byPage: Map<number, { im: ImgBox; asset: OpenerOrnamentAsset; overlap: number; padTopEm: number; barePadTopEm: number }>; assets: OpenerOrnamentAsset[] } {
-  type Cand = { pageIdx: number; im: ImgBox; firstLine: PLine; isNum: boolean; overlap: number; padTopEm: number; barePadTopEm: number; hashKey: string; boxKey: string }
+  _colWidth?: number,
+): { byPage: Map<number, { im: ImgBox; asset: OpenerOrnamentAsset; overlap: number; heightEm: number; padTopEm: number; barePadTopEm: number }>; assets: OpenerOrnamentAsset[] } {
+  type Cand = { pageIdx: number; im: ImgBox; firstLine: PLine; isNum: boolean; overlap: number; heightEm: number; padTopEm: number; barePadTopEm: number; hashKey: string; boxKey: string }
   const cands: Cand[] = []
   for (const page of pages) {
     if (!page.images.length) continue
@@ -244,11 +244,14 @@ export function detectOpenerOrnaments(
       if (w <= 0 || h <= 0) continue
       if (im.y0 >= page.height * 0.5 || w >= page.width * 0.85 || h >= page.height * 0.5) continue
       const overlap = Math.max(0, Math.min(1, (im.y1 - firstTop) / lineHeight))
-      const padTopEm = Math.max(0, Math.min(12, Math.round(((h - overlap * lineHeight) / lineSize) * 100) / 100))
-      const barePadTopEm = Math.max(0.5, Math.min(12, Math.round((h / lineSize) * 100) / 100))
+      const heightEm = Math.max(0.5, Math.min(20, Math.round((h / lineSize) * 100) / 100))
+      const rawPad = Math.round(((h - overlap * lineHeight) / lineSize) * 100) / 100
+      const minPad = Math.round(Math.max(0, heightEm - 1) * 100) / 100
+      const padTopEm = Math.max(minPad, Math.min(heightEm, rawPad))
+      const barePadTopEm = heightEm
       const hashKey = `h:${bytesFingerprint(im.jpeg)}`
       const boxKey = `b:${Math.round(im.x0 / 8)}:${Math.round(im.y0 / 8)}:${Math.round(w / 8)}:${Math.round(h / 8)}`
-      cands.push({ pageIdx: page.index, im, firstLine, isNum, overlap, padTopEm, barePadTopEm, hashKey, boxKey })
+      cands.push({ pageIdx: page.index, im, firstLine, isNum, overlap, heightEm, padTopEm, barePadTopEm, hashKey, boxKey })
     }
   }
   const byHash = new Map<string, Cand[]>()
@@ -257,7 +260,7 @@ export function detectOpenerOrnaments(
     ;(byHash.get(c.hashKey) ?? (byHash.set(c.hashKey, []), byHash.get(c.hashKey)!)).push(c)
     ;(byBox.get(c.boxKey) ?? (byBox.set(c.boxKey, []), byBox.get(c.boxKey)!)).push(c)
   }
-  const byPage = new Map<number, { im: ImgBox; asset: OpenerOrnamentAsset; overlap: number; padTopEm: number; barePadTopEm: number }>()
+  const byPage = new Map<number, { im: ImgBox; asset: OpenerOrnamentAsset; overlap: number; heightEm: number; padTopEm: number; barePadTopEm: number }>()
   const assets: OpenerOrnamentAsset[] = []
   const usedCands = new Set<Cand>()
   const groups = [...byHash.values(), ...byBox.values()].sort((a, b) => b.length - a.length)
@@ -269,13 +272,11 @@ export function detectOpenerOrnaments(
     const idx = assets.length
     const cls = idx === 0 ? 'opener-orn' : `opener-orn-${idx + 1}`
     const path = idx === 0 ? 'images/opener-ornament.jpg' : `images/opener-ornament-${idx + 1}.jpg`
-    const w = Math.abs(rep.im.x1 - rep.im.x0)
-    const widthPct = imageWidthPct(w, colWidth)
-    const asset: OpenerOrnamentAsset = { path, data: rep.im.jpeg!, cls, widthPct, padTopEm: rep.padTopEm, overlap: rep.overlap }
+    const asset: OpenerOrnamentAsset = { path, data: rep.im.jpeg!, cls, heightEm: rep.heightEm, padTopEm: rep.padTopEm, overlap: rep.overlap }
     assets.push(asset)
     for (const c of fresh) {
       usedCands.add(c)
-      byPage.set(c.pageIdx, { im: c.im, asset, overlap: c.overlap, padTopEm: c.padTopEm, barePadTopEm: c.barePadTopEm })
+      byPage.set(c.pageIdx, { im: c.im, asset, overlap: c.overlap, heightEm: c.heightEm, padTopEm: c.padTopEm, barePadTopEm: c.barePadTopEm })
     }
   }
   return { byPage, assets }
@@ -1591,8 +1592,14 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       const headAlCls = headAlign && (headAlign === 'center' || headAlign === 'right' || headAlign === 'justify') ? ` al-${headAlign}` : ''
       const ornCls = s.openerOrnament ? ` ${s.openerOrnament}` : ''
       const ornInfo = s.openerOrnPage !== undefined ? openerOrnaments.byPage.get(s.openerOrnPage) : undefined
+      const ornSizeDecl = ornInfo && Math.abs(ornInfo.heightEm - ornInfo.asset.heightEm) >= 0.05 ? `background-size:auto ${ornInfo.heightEm}em;` : ''
       const ornPadDecl = ornInfo && Math.abs(ornInfo.padTopEm - ornInfo.asset.padTopEm) >= 0.05 ? `padding-top:${ornInfo.padTopEm}em;` : ''
-      const bareOrnStyle = ornInfo && Math.abs(ornInfo.barePadTopEm - ornInfo.asset.padTopEm) >= 0.05 ? ` style="padding-top:${ornInfo.barePadTopEm}em;"` : ''
+      const ornStyleDecl = `${ornSizeDecl}${ornPadDecl}`
+      const bareOrnDecls = [
+        ornInfo && Math.abs(ornInfo.heightEm - ornInfo.asset.heightEm) >= 0.05 ? `background-size:auto ${ornInfo.heightEm}em;` : '',
+        ornInfo && Math.abs(ornInfo.barePadTopEm - ornInfo.asset.padTopEm) >= 0.05 ? `padding-top:${ornInfo.barePadTopEm}em;` : '',
+      ].join('')
+      const bareOrnStyle = bareOrnDecls ? ` style="${bareOrnDecls}"` : ''
       const cls = (tpl?.class ? tpl.class.replace('{style}', own) : own) + headAlCls
       const numCls = settings().pdfChapterNumClass
       const titCls = settings().pdfChapterTitleClass
@@ -1612,7 +1619,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
           (h0.text === h0.text.toLocaleUpperCase() && /\p{Ll}/u.test(h1.text))
         if (separated && shortLabel && diffStyle) {
           const spanLook = openerHeadSpanStyle(h0, h1, true)
-          labelStyleStr = `${spanLook}${ornPadDecl}`
+          labelStyleStr = `${spanLook}${ornStyleDecl}`
           const styleAttr = labelStyleStr ? ` style="${labelStyleStr}"` : ''
           labelHtml = `<span class="ch-label${ornCls}"${styleAttr}>${segHtml(s.title[0])}</span>`
           restTitleHtml = `<span class="${titCls}">${s.title.slice(1).map(segHtml).join(' ')}</span>`
@@ -1621,7 +1628,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       const numLook = s.number !== undefined && s.headLines && s.headLines.length >= 2 && s.headLines[0].font !== s.headLines[1].font
         ? openerHeadSpanStyle(s.headLines[0], s.headLines[1], false)
         : ''
-      const numStyleStr = `${numLook}${ornPadDecl}`
+      const numStyleStr = `${numLook}${ornStyleDecl}`
       const numStyleAttr = numStyleStr ? ` style="${numStyleStr}"` : ''
       // split: two plain paragraphs and no chapter id (one correction sheet). The default keeps number and title
       // inside one heading, which is what the Crowood ceramics reference does.
@@ -1702,7 +1709,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   const ornCss = [
     ...openerOrnaments.assets.map(
       (a) =>
-        `span.${ornNumCls}.${a.cls}, span.ch-label.${a.cls}, span.opener-orn-bar.${a.cls}, p.${ornNumCls}.${a.cls}, p.ch-label.${a.cls}, p.opener-orn-bar.${a.cls} { display: block; background-image: url('../${a.path}'); background-repeat: no-repeat; background-position: center top; background-size: ${a.widthPct}% auto; padding-top: ${a.padTopEm}em; }`
+        `span.${ornNumCls}.${a.cls}, span.ch-label.${a.cls}, span.opener-orn-bar.${a.cls}, p.${ornNumCls}.${a.cls}, p.ch-label.${a.cls}, p.opener-orn-bar.${a.cls} { display: block; background-image: url('../${a.path}'); background-repeat: no-repeat; background-position: center top; background-size: auto ${a.heightEm}em; padding-top: ${a.padTopEm}em; }`
     ),
     ...(openerOrnaments.assets.length ? [`.opener-orn-bar { display: block; height: 0; margin: 0; }`] : []),
     ...(tocFramePath ? [`.toc-frame { background-image: url('../${tocFramePath}'); background-repeat: no-repeat; background-position: center top; background-size: 100% 100%; padding: 6% 8%; }`] : []),
