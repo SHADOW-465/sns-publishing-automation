@@ -117,3 +117,12 @@ test('shaded box headings stay in y reading order right before their own paragra
   assert.ok(iIntro > 0 && iVitA > iIntro && iBeta > iVitA && iVitB1 > iBeta && iThia > iVitB1,
     `boxes must appear in y-order before their own paragraphs (intro=${iIntro}, vitA=${iVitA}, beta=${iBeta}, vitB1=${iVitB1}, thia=${iThia}):\n${ch1}`)
 })
+
+test('isBoldFont recognises Smbd / SmbdIt semibold italic fonts (e.g. GaramondPremrPro-SmbdIt)', async () => {
+  const { isBoldFont, isItalicFont } = await import('../src/engine/pdf/layout.ts')
+  assert.equal(isBoldFont('GaramondPremrPro-SmbdIt'), true)
+  assert.equal(isItalicFont('GaramondPremrPro-SmbdIt'), true)
+  assert.equal(isBoldFont('GaramondPremrPro-Smbd'), true)
+  assert.equal(isBoldFont('GaramondPremrPro-It'), false)
+  assert.equal(isBoldFont('GaramondPremrPro'), false)
+})
