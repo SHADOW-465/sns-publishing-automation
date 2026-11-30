@@ -82,8 +82,10 @@ interface Float {
   html: string
   /** picture on a page without text (chapter/section opener): travels to the next section */
   opener: boolean
-  /** where the picture sits on the page (its top, or the chart caption's y): it is placed at the paragraph break after that line */
+  /** where the picture or shaded box sits on the page (its top, or the chart caption's y): it is placed at the paragraph break after that line */
   anchorY?: number
+  /** column start of a shaded box on a multi-column page, so it stays in column-then-y reading order */
+  anchorCol?: number
   /** the line it sits beside has been read: it goes in at the next paragraph break (before the open paragraph when it was armed near its start) */
   armed?: boolean
   armedPara?: unknown
@@ -470,9 +472,18 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     for (const f of floats) (dueFloat(f, upto, openers) ? cur.blocks.push({ kind: 'raw', html: f.html }) : keep.push(f))
     floats = keep
   }
-  /** the picture sits beside this line: it will be placed at the next paragraph break, never inside the sentence being read */
+  /** the picture or shaded box sits beside this line: it will be placed at the next paragraph break, never inside the sentence being read */
   function armFloats(page: number, y: number, at?: PLine) {
-    for (const f of floats) if (f.page === page && f.anchorY !== undefined && !f.armed && (f.anchor === undefined ? f.anchorY <= y : f.anchor === (at ?? null))) Object.assign(f, { armed: true, armedPara: para, armedLines: para?.n ?? 0 })
+    for (const f of floats) {
+      if (f.page !== page || f.anchorY === undefined || f.armed) continue
+      const reached =
+        f.anchor !== undefined
+          ? f.anchor === (at ?? null)
+          : f.anchorCol !== undefined && at !== undefined
+            ? at.col > f.anchorCol || (at.col === f.anchorCol && f.anchorY <= y)
+            : f.anchorY <= y
+      if (reached) Object.assign(f, { armed: true, armedPara: para, armedLines: para?.n ?? 0 })
+    }
     // no paragraph is open: this is a break already
     if (!para && cur && !tocLike(cur)) {
       const keep: Float[] = []
@@ -761,8 +772,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       })
     })
     if (pics.length) pageMarker = ''
-    for (const b of boxes) floats.push({ page: page.index, opener: false, html: renderBox(b, pageMarker) }), (pageMarker = '')
-    if (pageMarker && cur) cur.blocks.push({ kind: 'raw', html: pageMarker }) // blank page
+    if (!boxes.length && pageMarker && cur) (cur.blocks.push({ kind: 'raw', html: pageMarker }), (pageMarker = '')) // blank page
 
     // reading order: columns left to right, full-width lines (headings) where they fall
     // columns come from body text only (captions and pictures sit anywhere)
@@ -770,6 +780,14 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     const starts = columnStarts(bodyLines.length > 3 ? bodyLines : flow.filter((l) => roleOf(l) === 'body' || roleOf(l) === 'text'))
     const colStarts = starts.length ? starts : columnStarts(flow)
     for (const l of flow) l.col = columnOf(colStarts, l.x0)
+    // shaded boxes stay in column-then-y reading order right before their following text
+    const orderedBoxes = boxes
+      .map((b) => ({ b, col: columnOf(colStarts, b.rect.x0) }))
+      .sort((a, b) => a.col - b.col || a.b.rect.y0 - b.b.rect.y0)
+    for (const { b, col } of orderedBoxes) {
+      floats.push({ page: page.index, opener: false, anchorY: b.rect.y0, anchorCol: colStarts.length > 1 ? col : undefined, html: renderBox(b, pageMarker) })
+      pageMarker = ''
+    }
     // a chapter opener (the label, then the title) sits at the top. Its lines are centred and of different widths, so a
     // column split invented from those widths would read the title before the label. They stay in vertical order.
     const openerLine = (l: PLine) => l.y < page.height * 0.45 && (roleOf(l) === 'title' || roleOf(l) === 'chapter-number' || isLabelLine(l.text.trim()))

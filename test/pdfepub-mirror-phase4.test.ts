@@ -80,3 +80,40 @@ test('stacked chapter opener has no underline rule and splits centred epigraph f
   assert.match(ch1, /<p class="noindent al-center"><em>The one who controls fever controls disease\.<\/em><\/p>/, `epigraph should be centred: ${ch1}`)
   assert.match(ch1, /<p class="noindent al-right">Attributed to Hippocrates<\/p>/, `attribution should be right-aligned on its own line: ${ch1}`)
 })
+
+test('shaded box headings stay in y reading order right before their own paragraphs', async () => {
+  setSettings(DEFAULT_SETTINGS)
+  const doc = await PDFDocument.create()
+  const serif = await doc.embedFont(StandardFonts.TimesRoman)
+  const bold = await doc.embedFont(StandardFonts.TimesRomanBold)
+  const W = 477, H = 684
+  const p = doc.addPage([W, H])
+  p.drawText('1', { x: 230, y: H - 60, size: 22, font: bold })
+  p.drawText('Vitamins', { x: 185, y: H - 90, size: 26, font: bold })
+  // Intro paragraph above the first shaded box
+  p.drawText('Introductory paragraph about preventive health care before any vitamin box appears.', { x: 90, y: H - 150, size: 12, font: serif })
+  p.drawText('This sentence continues the introductory paragraph at the top of the page.', { x: 90, y: H - 167, size: 12, font: serif })
+  // First shaded box: Vitamin A (at y ~ 220..244)
+  const { rgb } = await import('pdf-lib')
+  p.drawRectangle({ x: 90, y: H - 244, width: 357, height: 24, color: rgb(0.9, 0.9, 0.9) })
+  p.drawText('Vitamin A', { x: 235, y: H - 236, size: 12, font: bold })
+  // Paragraph belonging to Vitamin A
+  p.drawText('Also known as beta-carotene, vitamin A helps maintain healthy skin and mucosa.', { x: 90, y: H - 270, size: 12, font: serif })
+  p.drawText('Deficiency diminishes the activities of macrophages and neutrophils in the body.', { x: 90, y: H - 287, size: 12, font: serif })
+  // Second shaded box: Vitamin B1 (at y ~ 340..364)
+  p.drawRectangle({ x: 90, y: H - 364, width: 357, height: 24, color: rgb(0.9, 0.9, 0.9) })
+  p.drawText('Vitamin B1', { x: 235, y: H - 356, size: 12, font: bold })
+  // Paragraph belonging to Vitamin B1
+  p.drawText('Thiamine is essential for carbohydrate metabolism and nervous system function.', { x: 90, y: H - 390, size: 12, font: serif })
+  p.drawText('It supports cellular energy production throughout the tissues of the body.', { x: 90, y: H - 407, size: 12, font: serif })
+  const b = await analyzePdf(pdfjs, await doc.save(), nodeRaster)
+  const r = await buildPdfEpub(b, { styles: b.styles, meta: { ...b.meta, title: 'Vitamins Book', authors: 'Author', eisbn: '9780306406157', language: 'en-US' }, rules: rulesFor('en'), cover: { name: 'cover.png', data: COVER } }, nodeRaster)
+  const ch1 = text(r.files.get('OEBPS/chapter01.xhtml')!)
+  const iIntro = ch1.indexOf('Introductory paragraph')
+  const iVitA = ch1.indexOf('Vitamin A')
+  const iBeta = ch1.indexOf('beta-carotene')
+  const iVitB1 = ch1.indexOf('Vitamin B1')
+  const iThia = ch1.indexOf('Thiamine')
+  assert.ok(iIntro > 0 && iVitA > iIntro && iBeta > iVitA && iVitB1 > iBeta && iThia > iVitB1,
+    `boxes must appear in y-order before their own paragraphs (intro=${iIntro}, vitA=${iVitA}, beta=${iBeta}, vitB1=${iVitB1}, thia=${iThia}):\n${ch1}`)
+})
