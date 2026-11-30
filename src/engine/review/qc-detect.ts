@@ -2,7 +2,7 @@
 // They only READ the finished EPUB. Nothing here changes book text; each finding names the file and the nearest printed page so
 // the screen can open the preview at that spot. Rule ids are the rulebook's (TXT-006, TXT-010, IDX-001, IDX-002, PGM-001, SEM-005, DOC-012).
 import { text, type Files } from '../zip.ts'
-import { expandPageEnd } from '../pdfua/indexlinks.ts'
+import { expandPageEnd, rangeStartBefore } from '../pdfua/indexlinks.ts'
 
 export type QcHeadingKey = 'text' | 'formatting' | 'structure' | 'order' | 'navigation' | 'images' | 'metadata'
 
@@ -150,15 +150,15 @@ function indexLinks(d: Doc, pageHome: Map<string, { file: string; id: string }>,
     if (bare && /<a\b/.test(para)) add({ ...err, level: 'warn', kind: 'Page numbers not linked', rule: 'IDX-001', msg: `Index entry “${entry}” has a page number that is not a link: ${bare[1]}.` })
     // each link must reach the page it prints
     const links = [...para.matchAll(LINK)].map((a) => ({ attrs: a[1], t: textOf(a[2]), end: (a.index ?? 0) + a[0].length, start: a.index ?? 0 }))
-    links.forEach((l, i) => {
+    links.forEach((l) => {
       const target = hrefPage(l.attrs)
       if (!target || !/^\d+$/.test(l.t)) return
-      const prev = links[i - 1]
-      const rangeEnd = !!prev && /^\s*[–—-]\s*$/.test(para.slice(prev.end, l.start)) && /^\d+$/.test(prev.t)
-      const want = rangeEnd && l.t.length <= prev.t.length && !(l.t.length === prev.t.length && !l.t.startsWith('0')) ? String(expandPageEnd(Number(prev.t), l.t)) : l.t
+      const rangeStart = rangeStartBefore(para, l.start)
+      const rangeEnd = !!rangeStart
+      const want = rangeStart ? String(expandPageEnd(Number(rangeStart), l.t)) : l.t
       if (target === want) return
-      if (rangeEnd && Number(target) < Number(prev.t)) return // the guard already says this one
-      const text = rangeEnd ? `${prev.t}-${l.t}` : l.t
+      if (rangeStart && Number(target) < Number(rangeStart)) return // the guard already says this one
+      const text = rangeStart ? `${rangeStart}-${l.t}` : l.t
       if (pageHome.has(want)) add({ ...err, kind: 'Index links to the wrong page', rule: 'IDX-002', msg: `Index entry “${entry}”: ${rangeEnd ? `the end of ${text}` : text} should link to page ${want} but links to page ${target}.` })
       else add({ ...err, level: 'warn', kind: 'Index links that fall back', rule: 'IDX-002', msg: `Index entry “${entry}”: page ${want} has no marker in the book, so ${rangeEnd ? `the end of ${text}` : text} falls back to page ${target}.` })
     })

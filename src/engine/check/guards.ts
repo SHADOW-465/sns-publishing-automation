@@ -3,7 +3,7 @@
 import type { Files } from '../zip.ts'
 import { text } from '../zip.ts'
 import { resolvePath } from '../xml.ts'
-import { expandPageEnd } from '../pdfua/indexlinks.ts'
+import { expandPageEnd, rangeStartBefore } from '../pdfua/indexlinks.ts'
 import type { ReviewItem } from '../epub/package.ts'
 import { settings } from '../settings.ts'
 import { imageFacts } from '../epub/image-spec.ts'
@@ -194,15 +194,18 @@ export function scriptGuards(files: Files): ReviewItem[] {
 /** IDX-002: the second link of an abbreviated range must not point at an earlier page than the start. */
 export function indexRangeGuards(files: Files): ReviewItem[] {
   const out: ReviewItem[] = []
-  const re = /<a\b[^>]*href="[^"]*#page-(\d+)"[^>]*>(\d{1,4})<\/a>(\s*[–—-]\s*)<a\b[^>]*href="[^"]*#page-(\d+)"[^>]*>(\d{1,4})<\/a>/g
+  const re = /<a\b[^>]*href="[^"]*#page-(\d+)"[^>]*>(\d{1,4})<\/a>/g
   for (const [path, data] of files) {
     if (!path.endsWith('.xhtml')) continue
-    for (const m of text(data).matchAll(re)) {
-      const start = Number(m[2])
-      const hrefEnd = Number(m[4])
-      const endText = m[5]
+    const html = text(data)
+    for (const m of html.matchAll(re)) {
+      const startStr = rangeStartBefore(html, m.index ?? 0)
+      if (!startStr) continue
+      const start = Number(startStr)
+      const hrefEnd = Number(m[1])
+      const endText = m[2]
       // a shorter end, or a same-width end with a leading zero, is the abbreviation. A full page that happens to be lower is not.
-      const abbreviated = endText.length < String(start).length || (endText.length === String(start).length && endText.startsWith('0'))
+      const abbreviated = endText.length < startStr.length || (endText.length === startStr.length && endText.startsWith('0'))
       if (!abbreviated) continue
       const expanded = expandPageEnd(start, endText)
       // the end may sit on a later marker when the expanded page has none, or on the start when nothing later is marked

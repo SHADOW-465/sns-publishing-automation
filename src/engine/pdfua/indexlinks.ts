@@ -54,6 +54,21 @@ export function linkIndexLocators(html: string): string {
 export const rangeEndAnchor = (body: string, offset: number) => /<\/a>\s*[–—-]\s*$/.test(body.slice(Math.max(0, offset - 80), offset))
 
 /**
+ * If an index link at `offset` in `html` immediately follows `<digits><dash>` (whether the start number
+ * is linked or plain text, and with en dash `–`, em dash `—`, hyphen `-`, or their HTML entities),
+ * returns the start page's digits; otherwise undefined.
+ */
+export function rangeStartBefore(html: string, offset: number): string | undefined {
+  const before = html
+    .slice(Math.max(0, offset - 160), offset)
+    .replace(/<[^>]+>/g, '')
+    .replace(/&(?:ndash|#8211|#x2013);/gi, '–')
+    .replace(/&(?:mdash|#8212|#x2014);/gi, '—')
+    .replace(/&#45;/g, '-')
+  return before.match(/(?:^|[^\d])(\d{1,4})\s*[–—-]\s*$/)?.[1]
+}
+
+/**
  * Index links (`#pg:N`) become links to the file that holds page N's marker.
  * A number with no marker (a year, a regiment, a locator whose page was not marked) stays the printed digits.
  * The end of a range is the exception: it links to the nearest marked page at or after the expanded page,
