@@ -128,8 +128,9 @@ test('AddBookStep explains a missing or mismatched file and can switch output', 
     assert.equal(altBox.checked, false)
     const publishers = [...optionsFold.querySelectorAll('#publishers option')].map((o) => o.getAttribute('value'))
     assert.ok(publishers.length >= 5)
-    assert.ok(publishers.includes(publisher.value))
-    assert.match(optionsFold.querySelector('summary')?.textContent ?? '', new RegExp(`Book options.*Publisher: ${publisher.value}.*Picture alerts: Shown`))
+    // no shipped client's house rules are pre-picked: an empty publisher auto-detects from the book (a BeBra default put h2.chapter-b and tdm on every book)
+    assert.equal(publisher.value, '')
+    assert.match(optionsFold.querySelector('summary')?.textContent ?? '', /Book options.*Publisher: Auto-detect.*Picture alerts: Shown/)
     for (const title of ['Accessible e-book', 'Standard e-book', 'Accessible PDF', 'Just check an e-book']) {
       assert.equal((named(empty.host, title) as HTMLButtonElement).disabled, false, title)
     }

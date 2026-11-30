@@ -42,7 +42,7 @@ export function AddBookStep({ busy, initialItems, initialClient, initialOutput, 
   const [over, setOver] = useState(false)
   const [rejected, setRejected] = useState<string[]>([])
   const [publishers, setPublishers] = useState(shippedPublishers)
-  const [client, setClient] = useState(initialClient ?? shippedPublishers()[0] ?? '')
+  const [client, setClient] = useState(initialClient ?? '') // empty = auto-detect from the book; never pre-pick a shipped client's house rules
   const [output, setOutput] = useState<SmartOutput>(initialOutput ?? 'accessible-epub')
   const [clientWritesAlt, setClientWritesAlt] = useState(() => initialClientWritesAlt ?? settings().clientWritesAlt)
   const [guide, setGuide] = useState<{ message: string; suggestOutput?: SmartOutput }>()
@@ -53,7 +53,6 @@ export function AddBookStep({ busy, initialItems, initialClient, initialOutput, 
       if (!live) return
       const names = [...new Set([...shippedPublishers(), ...layers.map((l) => l.name)].filter(Boolean))]
       setPublishers((cur) => (cur.join('\0') === names.join('\0') ? cur : names))
-      setClient((cur) => cur || names[0] || '')
     }).catch(() => { /* the list that ships with the tool is enough */ })
     return () => { live = false }
   }, [])
