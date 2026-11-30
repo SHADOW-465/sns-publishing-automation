@@ -43,7 +43,7 @@ test('Simple: book + cover image + plates PDF', { skip: !has(D) && 'samples miss
   })
   assert.equal(a.meta.title, 'Gladiators in the Greek World: How A Roman Blood Sport Took Ancient Greece By Storm')
   assert.equal(a.meta.author, 'Alexandra Sills')
-  assert.equal(a.meta.lang, 'en')
+  assert.equal(a.meta.lang, 'en-US') // PDF catalog declares en-US and text is English (bookLanguage keeps declared tag)
   assert.equal(a.figures.length, 30)
   // everything but the two logos (publisher, FSC) has alt text from the Word file
   assert.deepEqual(a.figures.filter((f) => !f.alt).map((f) => f.page), [3, 4])

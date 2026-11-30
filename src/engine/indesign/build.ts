@@ -1784,11 +1784,11 @@ function renderFront(
     if (s.type !== 'title' || settings().titleOrder !== 'print') return s.items
     const ordered = inPrintOrder(s.items, printPage)
     if (ordered !== s.items) return ordered
-    // No print PDF or could not match all lines: if InDesign dumped the author after the publisher (or at the bottom), fall back to house order (author, title, subtitle, other, publisher)
+    // No print PDF or could not match all lines: if InDesign dumped the author after the publisher, fall back to house order (author, title, subtitle, other, publisher)
     const ps = s.items.filter((b): b is PBlock => b.t === 'p' && !!b.text)
     const autIdx = ps.findIndex((b) => isAuthor(b.text))
     const pubIdx = ps.findIndex((b) => meta.publisher && eq(b.text, meta.publisher))
-    if (autIdx < 0 || (pubIdx >= 0 ? autIdx < pubIdx : autIdx < ps.length - 1)) return s.items
+    if (autIdx < 0 || pubIdx < 0 || autIdx < pubIdx) return s.items
     const sorted = [...ps].sort((a, b) => rank(a.text) - rank(b.text))
     let k = 0
     return s.items.map((b) => (b.t === 'p' && b.text ? sorted[k++] : b))
