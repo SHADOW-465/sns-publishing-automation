@@ -1,6 +1,20 @@
+import { pdfOpen } from './wasm.ts'
 // Page layout from a print PDF via pdf.js: text lines with real font names, placed images
 // (visible area after frame clipping) and filled boxes (tinted panels). Coordinates are
 // top-down page points. pdf.js is injected (browser worker build or Node legacy build).
+
+/**
+ * Letter-spaced type ("M at t h e w" for MATTHEW): six or more pieces, nearly all one or two characters, each letter taking
+ * well over half an em. Ordinary short words ("to be or not to be") sit tighter, so they are left alone.
+ */
+export function letterSpaced(its: { str: string; x: number; x1: number; size: number }[]): boolean {
+  const tokens = its.flatMap((it) => it.str.split(' ').filter(Boolean))
+  if (tokens.length < 6 || tokens.filter((t) => t.length <= 2).length < tokens.length * 0.8) return false
+  const letters = tokens.join('').length
+  const size = Math.max(...its.map((it) => it.size))
+  const width = Math.max(...its.map((it) => it.x1)) - Math.min(...its.map((it) => it.x))
+  return width / letters >= size * 0.6
+}
 
 /** A bare list marker: bullet, dash, "12.", "(a)". */
 export const LIST_MARK = /^([•●◦▪■–—-]|\(?\d{1,3}[.)]|\(?[a-z][.)])$/
@@ -37,6 +51,8 @@ export interface Run {
   sub?: boolean
   /** lowercase letters drawn with capital-sized glyphs: small caps (InDesign span.small-caps) */
   sc?: boolean
+  /** set in a dedicated small-caps font (e.g. *-SC700, *-SmCp): keep source letters, style with CSS font-variant: small-caps */
+  scFont?: boolean
 }
 
 export interface Line {
@@ -125,6 +141,10 @@ function bboxOf(m: M, x0: number, y0: number, x1: number, y1: number) {
 }
 
 const DINGBAT = /wingding|dingbat|zapf|symbol|webding/i
+/** Ornament and fleuron fonts ("GoldenCockerelInitOrnITC"): their glyphs are decoration drawn from the keyboard's "]" and "}", never text. */
+export const isOrnamentFont = (font: string): boolean => /ornament|fleuron|printers?\s?flowers/i.test(font) || /(?<=[a-z])Orn(?=[A-Z]|$)/.test(font)
+/** Dedicated small-caps fonts ("AngieSansStd-Demi-SC700", "GaramondPremrPro-SmCp"): lowercase letters are drawn as small capitals. */
+export const isSmallCapsFont = (font: string): boolean => /(?:[-_]|^)(?:SC\d*|SmallCaps?|SmCp)(?:[-_]|$)/i.test(font)
 const PUA = /[-\u0000-\u0008\u000b-\u001f�]/g
 export const cleanFont = (n: string) => n.replace(/^[A-Z]{6}\+/, '')
 export const isBoldFont = (f: string) => /bold|black|heavy|semibold|demi|-[6-9]00\b|-[6-9]\d\d$/i.test(f)
@@ -282,7 +302,9 @@ export async function pageLayout(pdfjs: Any, page: Any, index: number, opts: { /
         const vis = clip ? { x0: Math.max(full.x0, clip.x0), y0: Math.max(full.y0, clip.y0), x1: Math.min(full.x1, clip.x1), y1: Math.min(full.y1, clip.y1) } : full
         const w = full.x1 - full.x0
         const h = full.y1 - full.y0
-        if (vis.x1 - vis.x0 < 20 || vis.y1 - vis.y0 < 20 || w <= 0 || h <= 0) break // tiny / invisible
+        const vw = vis.x1 - vis.x0
+        const vh = vis.y1 - vis.y0
+        if (vw < 10 || vh < 10 || vw * vh < 400 || w <= 0 || h <= 0) break // tiny / invisible (keep wide wordmarks & logos)
         images.push({
           id,
           x0: vis.x0, x1: vis.x1, y0: H - vis.y1, y1: H - vis.y0,
@@ -397,21 +419,25 @@ export async function pageLayout(pdfjs: Any, page: Any, index: number, opts: { /
   function makeLine(its: Item[]): Line {
     const runs: Run[] = []
     let marker = false
+    // letter-spaced display type: the spaces pdf.js put between the letters go, a word space is a much wider gap
+    const spaced = letterSpaced(its)
+    const wordGap = spaced ? 0.35 : 0.12
     for (const it of its) {
+      if (isOrnamentFont(it.font)) continue
       if (DINGBAT.test(it.font)) {
         if (!runs.length) marker = true
         continue
       }
-      const text = it.str.replace(PUA, '')
+      const text = (spaced ? it.str.replace(/ /g, '') : it.str).replace(PUA, '')
       if (!text) continue
       const last = runs[runs.length - 1]
       if (last && last.font === it.font && Math.abs(last.size - it.size) < 0.2) {
-        if (it.x - last.x1 > it.size * 0.12 && !/\s$/.test(last.text) && !/^\s/.test(text)) last.text += ' '
+        if (it.x - last.x1 > it.size * wordGap && !/\s$/.test(last.text) && !/^\s/.test(text)) last.text += ' '
         last.text += text
         last.x1 = it.x1
       } else {
-        if (last && it.x - last.x1 > it.size * 0.12 && !/\s$/.test(last.text) && !/^\s/.test(text)) last.text += ' '
-        runs.push({ text, x0: it.x, x1: it.x1, font: it.font, size: it.size, bold: isBoldFont(it.font), italic: isItalicFont(it.font), base: it.base })
+        if (last && it.x - last.x1 > it.size * wordGap && !/\s$/.test(last.text) && !/^\s/.test(text)) last.text += ' '
+        runs.push({ text, x0: it.x, x1: it.x1, font: it.font, size: it.size, bold: isBoldFont(it.font), italic: isItalicFont(it.font), scFont: isSmallCapsFont(it.font) || undefined, base: it.base })
       }
     }
     // dominant font = most characters
@@ -428,7 +454,7 @@ export async function pageLayout(pdfjs: Any, page: Any, index: number, opts: { /
       if (big) [font, size, sc] = [big[0], big[1], true]
     }
     const sz = Number(size)
-    const shown = its.filter((it) => !DINGBAT.test(it.font) && it.str.replace(PUA, '').trim())
+    const shown = its.filter((it) => !DINGBAT.test(it.font) && !isOrnamentFont(it.font) && it.str.replace(PUA, '').trim())
     const lead = shown.length > 1 && LIST_MARK.test(shown[0].str.trim()) ? { text: shown[0].str.trim(), x1: shown[0].x1, next: shown[1].x } : undefined
     return {
       lead,
@@ -574,6 +600,7 @@ export function glyphChunks(ops: { fnArray: number[]; argsArray: Any[] }, OPS: {
  * Lowercase words drawn with capital-sized glyphs. A whole line of body text (spaces, narrow letters) sets the
  * page's normal width; a short lowercase word far wider than that is small caps ("uaem", "cnpq").
  */
+const COMMON_WORD = /^(?:a|an|and|the|of|in|on|at|to|or|by|for|with|from|that|this|are|was|not|but|you|all|can|her|his|she|has|had|how|its|our|out|who|why|und|der|die|das|den|dem|des|von|mit|auf|ein|que|los|las|por|con|una|del|para|est|les|une|dans|pour|sur|che|non|per|gli|nel|dei|uma|com|dos|das|nos|nas)$/
 export function smallCapTokens(chunks: GlyphChunk[]): string[] {
   const lettersOf = (t: string) => t.replace(/[^\p{L}]/gu, '')
   const body = chunks.filter((c) => {
@@ -595,11 +622,16 @@ export function smallCapTokens(chunks: GlyphChunk[]): string[] {
     const tail = /^(\p{Ll}{1,2})[^\p{L}\p{N}]+$/u.exec(raw)
     return tail ? tail[1] : ''
   }
+  // a word the page also prints at normal width in running text ("and" between italic titles, set a little wider in roman) or a
+  // function word of the languages we publish is never small caps: only an odd word ("uaem", "cnpq") is
+  const normal = new Map<string, number>()
+  for (const c of body) for (const w of c.text.toLowerCase().match(/\p{L}+/gu) ?? []) normal.set(w, (normal.get(w) ?? 0) + 1)
+  const common = (w: string) => COMMON_WORD.test(w) || (normal.get(w) ?? 0) >= 2
   const out: string[] = []
   let buf = ''
   let bufAvg = 0
   const flush = () => {
-    if (buf.length >= 2 && buf.length <= 10) out.push(buf)
+    if (buf.length >= 2 && buf.length <= 10 && !common(buf)) out.push(buf)
     buf = ''
     bufAvg = 0
   }
@@ -657,7 +689,7 @@ export function markSmallCapRuns<L extends Line>(lines: L[], tokens: string[]): 
 
 /** Every small-cap word in a print PDF, from glyph widths. One pass of the operator list per page. */
 export async function smallCapTokensOf(pdfjs: Any, data: Uint8Array): Promise<string[]> {
-  const doc = await pdfjs.getDocument({ data: data.slice(), disableFontFace: true, isEvalSupported: false }).promise
+  const doc = await pdfjs.getDocument(pdfOpen(data)).promise
   const all = new Set<string>()
   for (let i = 1; i <= doc.numPages; i++) {
     const page = await doc.getPage(i)
