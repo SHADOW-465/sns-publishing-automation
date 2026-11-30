@@ -69,3 +69,41 @@ test('a picture after a finished sentence still closes the paragraph', () => {
   const kids = st.root.kids.flatMap((k) => (k.tag === 'Sect' ? k.kids : [k])).map((k) => k.tag)
   assert.deepEqual(kids, ['P', 'Figure', 'P'])
 })
+
+test('turnovers of a bulleted list do not make the page a hanging-indent page: prose lines ending in a hyphen or comma go on', () => {
+  const item = (y: number, t: string) => body(0, y, `• ${t}`)
+  const turn = (y: number, t: string) => body(0, y, t, 56, 300)
+  const book = bookOf([[
+    item(60, 'The first point of the plan runs right across the column'), turn(74, 'and wraps under its own words.'),
+    item(88, 'The second point of the plan runs right across the column'), turn(102, 'and wraps under its own words.'),
+    item(116, 'The third point of the plan runs right across the column'), turn(130, 'and wraps under its own words.'),
+    body(0, 160, 'The committee met in the old town hall and dis-'), body(0, 174, 'cussed the plans for the new bridge over the river,'), body(0, 188, 'which had been put off for many years by the war.', 40, 280),
+  ]])
+  const st = buildStructure(book, roles, new Map())
+  const ps = find(st.root, 'P')
+  assert.equal(ps.length, 1, ps.map(words).join(' | '))
+  assert.match(words(ps[0]), /^The committee met .* by the war\.$/)
+})
+
+test('on a real hanging-indent page a flush line after a full line ending in a hyphen, comma or quote goes on', () => {
+  const entry = (y: number, t: string, x0 = 40, x1 = 340) => body(0, y, t, x0, x1)
+  const turn = (y: number, t: string) => body(0, y, t, 58, 300)
+  const book = bookOf([[
+    entry(60, 'Adams, J. A History of the River Valley and its Towns in'), turn(74, 'the Middle Ages. London, 1990.'),
+    entry(88, 'Brown, K. The Market Towns of the Coast and their Trade in'), turn(102, 'the Early Modern Period. York, 2001.'),
+    entry(116, 'Clark, L. Bridges and Roads of the Northern Counties from'), turn(130, 'Roman Times. Leeds, 2005.'),
+    entry(160, 'This list was drawn up by the committee in the old hall-'), entry(174, 'way of the library from the notes of the late Dr. Evans,'), entry(188, 'who kept them for forty years.', 40, 200),
+  ]])
+  const st = buildStructure(book, roles, new Map())
+  const ps = find(st.root, 'P').map(words)
+  assert.ok(ps.includes('This list was drawn up by the committee in the old hall- way of the library from the notes of the late Dr. Evans, who kept them for forty years.'), ps.join(' | '))
+  assert.equal(ps.filter((t) => /^(Adams|Brown|Clark)/.test(t)).length, 3) // each entry is still its own paragraph
+})
+
+test('a larger-type intro keeps its own line spacing: it is one paragraph, not one per line', () => {
+  const intro = (y: number, t: string, x1 = 340) => line(0, t, 40, x1, y, 15, 'I 15')
+  const book = bookOf([[intro(60, 'Every recipe in this book was cooked'), intro(82, 'in a small kitchen with ordinary pans'), intro(104, 'and tested by friends at the table.', 300), body(0, 160, 'The first chapter is about breakfast.', 40, 260)]])
+  const st = buildStructure(book, roles, new Map())
+  const ps = find(st.root, 'P').map(words)
+  assert.deepEqual(ps, ['Every recipe in this book was cooked in a small kitchen with ordinary pans and tested by friends at the table.', 'The first chapter is about breakfast.'])
+})

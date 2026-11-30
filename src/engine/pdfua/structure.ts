@@ -295,10 +295,14 @@ export function buildStructure(book: PdfBook, roles: Map<string, UaRole>, figure
     const right = new Map<number, number>()
     for (const [l, c] of col) right.set(c, Math.max(right.get(c) ?? 0, l.x1))
     const ls = [...p.lines].sort((a, b) => col.get(a)! - col.get(b)! || a.y - b.y)
+    let inItem = false // inside a bulleted item: its turnovers are a list's, not a hanging-indent page's
     ls.forEach((l, k) => {
       const prev = ls[k - 1]
       const c = col.get(l)!
-      if (!prev || col.get(prev) !== c || prev.key !== l.key || l.x0 - c <= step * 0.5) return
+      if (!prev || col.get(prev) !== c) inItem = false
+      if (labelOf.has(l) || labels.has(l) || BULLET.test(l.text.trim())) inItem = true
+      else if (l.x0 - c <= step * 0.5) inItem = false
+      if (inItem || !prev || col.get(prev) !== c || prev.key !== l.key || l.x0 - c <= step * 0.5) return
       votes.set(`${p.index}|${l.key}`, (votes.get(`${p.index}|${l.key}`) ?? 0) + (prev.x1 > right.get(c)! - 6 || /,$/.test(prev.text.trim()) ? 1 : -1))
     })
   }
@@ -917,7 +921,7 @@ export function buildStructure(book: PdfBook, roles: Map<string, UaRole>, figure
       const prev = para?.kind !== 'Note' ? para?.last : undefined
       const off = l.x0 - l.col
       const sameFlow = prev && prev.page === l.page && prev.col === l.col
-      const gap = sameFlow && l.y - prev!.y > lead * 1.45
+      const gap = sameFlow && l.y - prev!.y > Math.max(lead, (prev!.size * lead) / book.bodySize) * 1.45 // larger type has its own, wider line spacing
       // a dash that wraps to the start of a line (or page) is prose: the line before is full and mid-sentence
       const hasBodyText = labelOf.has(l) ? text.length > 0 : text.replace(BULLET, '').trim().length > 0
       const bullet = (labelOf.has(l) || BULLET.test(text)) && hasBodyText && !(prev && para?.kind === 'P' && full(prev) && !/[.:;!?]$/.test(prev.text.trim()))
@@ -935,7 +939,7 @@ export function buildStructure(book: PdfBook, roles: Map<string, UaRole>, figure
       if (centred && para?.kind === 'P' && !bullet && l.size === prev!.size) start = l.y - prev!.y > prev!.size * 1.9
       // hanging indents (bibliographies): a flush line starts the entry, indented lines continue it
       // (a flush line after a full line that stops mid-sentence is a wrapped line, not a new entry: a cover note beside a hanging list)
-      if (hanging.has(`${l.page}|${l.key}`) && para?.kind === 'P' && !bullet) start = gap || (!indented && !(prev && full(prev) && /\p{Ll}$/u.test(prev.text.trim())))
+      if (hanging.has(`${l.page}|${l.key}`) && para?.kind === 'P' && !bullet) start = gap || (!indented && !(prev && full(prev) && /(?:[\p{Ll}\-‐‑­,;]|(?<![.!?…])["'“”‘’«»()[\]])$/u.test(prev.text.trim()))) // goes on after a lowercase word, hyphen, comma, semicolon, or a quote/paren that does not close a sentence
       // an index: every entry is a paragraph. A flush line starts one; an indented line continues the entry before it until that
       // entry ends in a number or a colon, and then it starts a sub-entry
       if (inIndex && para?.kind === 'P' && !bullet && para.last) start = l.x0 - l.col < 4 || /[\d.:;]$/.test(para.last.text.trim())
