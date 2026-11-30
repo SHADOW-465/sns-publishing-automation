@@ -3,6 +3,8 @@ import { type Picked } from './FileDrop.tsx'
 import { BookDetails, download, remember, useObjectUrls } from './shared.tsx'
 import { StepNav, Help, Status, Outline, runEpubcheck, runAccessibility, type A11yResult } from './wizard.tsx'
 import { SimpleSteps } from './SimpleSteps.tsx'
+import { ProgressCard } from './ProgressCard.tsx'
+import { CANCEL_MESSAGE, useJob, type JobPatch } from './use-job.ts'
 import { useUndo } from './use-undo.ts'
 import { useHouseSettings } from './use-settings.ts'
 import type { ValidatorResult } from '../engine/check/gate.ts'
@@ -85,8 +87,8 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
   const [cover, setCover] = useState<Picked>()
   const [pdf, setPdf] = useState<Picked>()
   const [bookDetails, setBookDetails] = useState<Picked>()
-  const [busy, setBusy] = useState<string>()
-  const [progress, setProgress] = useState<{ done: number; total: number }>()
+  const jobCtrl = useJob()
+  const busy = jobCtrl.job.active ? jobCtrl.job.title : undefined
   const [error, setError] = useState<string>()
   const [notice, setNotice] = useState<string>()
   const [analysis, setAnalysis] = useState<Analysis>()
@@ -140,52 +142,83 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
 
   const thumbs = useObjectUrls(useMemo(() => [...(analysis?.ex.images ?? [])], [analysis]))
 
+  const onCancelJob = () => {
+    jobCtrl.cancel()
+    setNotice(CANCEL_MESSAGE)
+  }
+
+  type RunCtx = { runId: number; signal: AbortSignal; update: (patch: JobPatch) => void; check: () => void }
   /** a failed job shows its error and returns undefined: the person can try again or go on anyway */
-  const run = async <T,>(label: string, fn: () => Promise<T> | T): Promise<T | undefined> => {
-    setBusy(label)
-    setProgress(undefined)
+  const run = async <T,>(
+    label: string,
+    fn: (ctx: RunCtx) => Promise<T> | T,
+    opts?: Omit<JobPatch, 'title'>,
+  ): Promise<T | undefined> => {
+    const { runId, signal } = jobCtrl.start(label, opts)
     setError(undefined)
-    await new Promise((r) => setTimeout(r, 30)) // let the status line paint
+    const check = () => {
+      if (!jobCtrl.isCurrent(runId) || signal.aborted) throw new DOMException('Cancelled', 'AbortError')
+    }
+    const update = (patch: JobPatch) => jobCtrl.update(runId, patch)
+    await new Promise((r) => setTimeout(r, 30)) // let the status card paint
     try {
-      return await fn()
+      check()
+      const res = await fn({ runId, signal, update, check })
+      check()
+      return res
     } catch (e) {
+      if (!jobCtrl.isCurrent(runId) || signal.aborted || (e instanceof Error && e.name === 'AbortError')) return undefined
       setError((e as Error).message)
       return undefined
     } finally {
-      setBusy(undefined)
-      setProgress(undefined)
+      jobCtrl.finish(runId)
     }
   }
 
-  const onAnalyse = (src?: { exp: Picked; cover?: Picked; pdf?: Picked; bookDetails?: Picked }) =>
-    run('Reading the InDesign export…', async () => {
+  const onAnalyse = (src?: { exp: Picked; cover?: Picked; pdf?: Picked; bookDetails?: Picked }) => {
+    const pdfNow = src && 'pdf' in src ? src.pdf : pdf
+    const totalSteps = pdfNow ? 4 : 2
+    return run('Reading the InDesign export', async ({ update, check }) => {
       const expNow = src?.exp ?? exp
-      const pdfNow = src && 'pdf' in src ? src.pdf : pdf
       const coverNow = src && 'cover' in src ? src.cover : cover
       const detailsNow = src && 'bookDetails' in src ? src.bookDetails : bookDetails
       if (!expNow) return
       const files = unzip(expNow.data)
-      let a = await analyzeSteps(files, {}, [], (label) => setBusy(label))
+      let a = await analyzeSteps(files, {}, [], (label) => {
+        check()
+        update({ title: label, step: 1, totalSteps })
+      })
+      check()
       // the publisher picked on Step 1 drives the client rules; the name in the book is the fallback
       const clientName = chosenClient(a.meta.publisher)
       const sp0 = await openSpec({ client: clientName, series: '', book: a.meta.title })
+      check()
       applySpec(sp0)
       try {
-        a = await analyzeSteps(files, {}, [], (label) => setBusy(label))
+        a = await analyzeSteps(files, {}, [], (label) => {
+          check()
+          update({ title: label, step: 1, totalSteps })
+        })
       } finally {
         setSettings(houseSettings())
       }
+      check()
       // style settings an older version kept in this browser move into the client's rules once (they have provenance there)
       const saved = remember<Profile>('profile', clientName)
       if (saved && Object.keys(saved).length) {
         const moved = await migrateProfile(sp0, saved, actorName())
+        check()
         remember('profile', clientName, {})
         applySpec(moved)
         try {
-          a = await analyzeSteps(files, {}, [], (label) => setBusy(label))
+          a = await analyzeSteps(files, {}, [], (label) => {
+            check()
+            update({ title: label, step: 1, totalSteps })
+          })
         } finally {
           setSettings(houseSettings())
         }
+        check()
         setNotice(`Moved the style settings saved in this browser for “${clientName}” into the client’s rules.`)
       } else setNotice(undefined)
       if (jobChoice()?.client?.trim() && !a.meta.publisher.trim()) a.meta.publisher = clientName
@@ -205,30 +238,36 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
       setStale(true)
       let pagesNow: PrintPage[] | undefined
       if (pdfNow) {
-        setBusy('Reading the print PDF…')
+        update({ step: 2, totalSteps, title: 'Reading the print pages', detail: undefined, done: undefined, total: undefined })
         const { printPagesOf } = await import('./pdf.ts') // pdf.js is large: load it only when needed
+        check()
         const pp = await printPagesOf(pdfNow.data, (done, total) => {
-          setBusy(`Reading the print PDF, page ${done} of ${total}…`)
-          setProgress({ done, total })
+          check()
+          update({ step: 2, totalSteps, title: 'Reading the print pages', detail: `Page ${done} of ${total}`, done, total })
         })
+        check()
         pagesNow = pp
         setPrintPages(pp)
         // pictures come from the print PDF, not from InDesign (client image spec); missing or grey-placeholder ones too (IMG-009)
         if (exportPictures(a.ex).length) {
+          update({ step: 3, totalSteps, title: 'Taking pictures from the print PDF', detail: undefined, done: undefined, total: undefined })
           const { pdfjs } = await import('./pdf.ts')
+          check()
           // page by page, each page released before the next: a 70 MB book is never in memory whole
           const pics = await readPdfPictures(pdfjs, pdfNow.data, browserRaster, pp, (done, total) => {
-            setBusy(`Taking the pictures from the print PDF, page ${done} of ${total}…`)
-            setProgress({ done, total })
+            check()
+            update({ step: 3, totalSteps, title: 'Taking pictures from the print PDF', detail: `Page ${done} of ${total}`, done, total })
           })
+          check()
           await usePdfPictures(a, pics, [], {
             printPages: pp,
             render: pdfRenderer(pdfjs, pdfNow.data, browserRaster),
             onRender: (done, total) => {
-              setBusy(`Drawing the pictures the PDF has no file for, ${done} of ${total}…`)
-              setProgress({ done, total })
+              check()
+              update({ step: 3, totalSteps, title: 'Drawing missing pictures from the print PDF', detail: `Picture ${done} of ${total}`, done, total })
             },
           })
+          check()
           rn.add(a.pictureNotes)
           setAnalysis({ ...a })
           setImages(a.images)
@@ -238,13 +277,15 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
         // no print PDF to take pictures from: InDesign's grey placeholders are still listed, never placed silently
         if (missingPictures(a.ex).length) {
           await usePdfPictures(a, [])
+          check()
           rn.add(a.pictureNotes)
           setAnalysis({ ...a })
         }
       }
       pending.current = { analysis: a, styles: a.styles, meta: metaNow, images: a.images, printPages: pagesNow, cover: coverNow, bookDetails: detailsNow, types: {}, navs: {} }
       return true
-    })
+    }, { step: 1, totalSteps })
+  }
 
   /** builds the EPUB (fast) and runs the quality check on it */
   const rebuild = (then?: number, over?: { images?: ImageChoice[]; spec?: Spec; styles?: StyleInfo[]; meta?: BookMeta; types?: Record<number, SectionType> }) => {
@@ -259,34 +300,41 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
     const detailsNow = snap ? snap.bookDetails : bookDetails
     const typesNow = over?.types ?? snap?.types ?? types
     const navsNow = snap?.navs ?? navs
-    return run('Building the preview. Large books can take a minute or two; the page is working…', async () => {
+    return run('Building the e-book preview', async ({ update, check }) => {
       if (!analysisNow || !metaNow) return
       // the publisher picked on Step 1 is applied quietly; Change publisher rules can revise it
       let sp = over?.spec ?? (snap ? undefined : spec) ?? (await openSpec({ client: chosenClient(metaNow.publisher), series: '', book: metaNow.eisbn || metaNow.title }))
+      check()
       // the client's Book_Details file is a book-layer setting, read by the spec loader and recorded in the log
       if (detailsNow && sp.layers.find((l) => l.level === 'book')?.bookDetails?.source !== detailsNow.name) {
         const bd = readRequirements(detailsNow.name, detailsNow.data).bookDetails
         if (!bd) throw new Error(`“${detailsNow.name}” is not a Book_Details file: it has no NAV-NCX sheet with a “Chapter Name” column.`)
         sp = await applyBookDetailsToSpec(sp, 'book', bd, actorName() || 'reviewer')
+        check()
       }
       if (sp !== spec) setSpec(sp)
       applySpec(sp)
       setGate(undefined)
       try {
-        setProgress({ done: 0, total: 2 })
+        update({ step: 1, totalSteps: 4, title: 'Building the e-book preview', detail: 'Large books can take a minute or two', done: 1, total: 4 })
         await new Promise((r) => setTimeout(r, 30))
+        check()
         const r = build(analysisNow, { styles: stylesNow, meta: metaNow, images: imagesNow, cover: coverNow ? { name: coverNow.name, data: coverNow.data } : undefined, printPages: pagesNow, sectionTypes: typesNow, sectionNav: navsNow })
+        check()
         setResult(r)
-        setBusy('Checking the e-book…')
-        setProgress({ done: 1, total: 2 })
+        update({ step: 2, totalSteps: 4, title: 'Checking the e-book', detail: undefined, done: 2, total: 4 })
         await new Promise((r) => setTimeout(r, 30))
+        check()
         const rep = checkEpub(r.files, r.source)
+        check()
         setReport(rep)
-        setBusy('Running EPUBCheck…')
+        update({ step: 3, totalSteps: 4, title: 'Running EPUBCheck', detail: undefined, done: 3, total: 4 })
         const ecNow = await runEpubcheck(r.epub)
+        check()
         setEc(ecNow)
-        setBusy('Checking accessibility…')
+        update({ step: 4, totalSteps: 4, title: 'Checking accessibility', detail: undefined, done: 4, total: 4 })
         const a11yNow = await runAccessibility(r.epub)
+        check()
         setA11y(a11yNow)
         // VAL-001: every guard and EPUBCheck, before any download
         setGate(collectGate({ report: rep, review: r.review, stages: uiStages(r.files, settings(), ecNow, a11yNow) }))
@@ -295,7 +343,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
       }
       setStale(false)
       if (then === 1 || then === 2) setStep(then)
-    })
+    }, { step: 1, totalSteps: 4, detail: 'Large books can take a minute or two', done: 0, total: 4 })
   }
   const changed = <T,>(set: (v: T) => void) => (v: T) => (pushUndo('Changed book details'), set(v), setStale(true))
 
@@ -373,7 +421,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
   const unapproved = 'AI description not approved yet'
   const pictureNeeds: Need[] = [...outputErrors.map(outputNeed), ...needAlt.map((im) => pictureNeed(im, noAlt)), ...pendingAi.filter((im) => !needAlt.includes(im)).map((im) => pictureNeed(im, unapproved))]
   /** asks the vision model for the pictures given; returns the new list (nothing is set here) and what happened to each. With the switch off, no request is made. */
-  const draftFor = async (targets: ImageChoice[], list: ImageChoice[]) => {
+  const draftFor = async (targets: ImageChoice[], list: ImageChoice[], ctx?: RunCtx) => {
     if (!settings().cloudFix) return undefined
     const drafted = await draftPictureAlts(
       targets.map((im) => {
@@ -382,8 +430,12 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
       }),
       meta?.language || analysis?.meta.language || 'en',
       visionConfig(),
-      (done, total) => setProgress({ done, total }),
+      (done, total) => {
+        ctx?.check()
+        ctx?.update({ detail: `Picture ${done} of ${total}`, done, total })
+      },
     )
+    ctx?.check()
     const byId = new Map(drafted.map((d) => [d.id, d]))
     const next = list.map((im) => {
       const d = byId.get(im.src)
@@ -393,8 +445,9 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
     return { next, drafted }
   }
   const draftImages = (targets: ImageChoice[]) =>
-    run(targets.length === 1 ? 'Drafting a description…' : 'Drafting picture descriptions…', async () => {
-      const draftedNow = await draftFor(targets, images)
+    run(targets.length === 1 ? 'Drafting a description' : 'Drafting picture descriptions', async (ctx) => {
+      const draftedNow = await draftFor(targets, images, ctx)
+      ctx.check()
       if (!draftedNow) {
         setNotice('The optional online helper is off. Switch it on in Settings.')
         return
@@ -409,11 +462,12 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
   /** Fix with AI on the pictures: the vision model describes the ones without a description only when the online helper is on, every AI draft is
    *  approved, and a setting that breaks the chosen kind of e-book takes the standard's own value. What cannot be decided is written as left. */
   const fixPictures = (): Promise<{ notes: DecisionNote[]; over: { images: ImageChoice[]; spec?: Spec } } | undefined> =>
-    run('Deciding the pictures…', async () => {
+    run('Deciding the pictures', async (ctx) => {
       const notes: DecisionNote[] = []
       let list = images
       if (visionOn && needAlt.length) {
-        const draftedNow = await draftFor(needAlt, list)
+        const draftedNow = await draftFor(needAlt, list, ctx)
+        ctx.check()
         if (draftedNow) {
           list = draftedNow.next
           const failed = draftedNow.drafted.find((d) => d.error)
@@ -742,18 +796,24 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
     })
   }
 
+  const showInlineProgress = step === 1 && !result && jobCtrl.job.active
+  const jobStep = jobCtrl.job.step && jobCtrl.job.totalSteps ? { current: jobCtrl.job.step, total: jobCtrl.job.totalSteps } : undefined
+  const jobProgress = jobCtrl.job.done !== undefined && jobCtrl.job.total !== undefined ? { done: jobCtrl.job.done, total: jobCtrl.job.total } : undefined
+
   return (
     <div className="flow">
       <SimpleSteps at={step} canCheck={!!ready} canDownload={!!ready} onGo={onGo} undoCount={undo.count} undoLabel={undo.lastLabel} onUndo={onUndo} savedAt={savedAt} onSaveClose={exp ? onSaveClose : undefined} />
-      <Status busy={busy} error={error} notice={notice} progress={progress} />
+      <Status busy={showInlineProgress ? undefined : busy} error={error} notice={notice} progress={jobProgress} step={jobStep} detail={jobCtrl.job.detail} onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined} />
 
       {step === 1 && (
         <section className="card">
           <h2>2. Check and fix</h2>
           {result && report ? (
             <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow(true)} sections={liveSections} printPdf={pdf?.data} printPages={printPages} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} onFixAction={onFixAction} />
+          ) : busy ? (
+            <ProgressCard title={jobCtrl.job.title} detail={jobCtrl.job.detail} step={jobCtrl.job.step} totalSteps={jobCtrl.job.totalSteps} done={jobCtrl.job.done} total={jobCtrl.job.total} onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined} />
           ) : (
-            <p className="muted">{busy ? 'Reading the book and building the first check…' : 'Add a book on step 1. The check will show up here.'}</p>
+            <p className="muted">Add a book on step 1. The check will show up here.</p>
           )}
           <Help title="Why these files?">
             <ul>
@@ -928,7 +988,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
         </details>
       )}
 
-      {step === 1 && (
+      {step === 1 && result && (
         <div className="stepnav-download">
           <StepNav onNext={() => (stale || !result ? rebuild(2) : setStep(2))} next="Next: Download →" nextDisabled={!!busy} />
         </div>

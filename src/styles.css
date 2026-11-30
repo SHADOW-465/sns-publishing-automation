@@ -472,7 +472,101 @@ table.req select { max-width: 240px; }
 .confirm-dialog p { margin: 0; }
 .confirm-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: 18px; }
 .need-highlight { outline: 3px solid var(--warn); outline-offset: 4px; border-radius: 8px; transition: outline-color 0.4s; }
-.busy { position: sticky; top: 8px; z-index: 20; }
+
+/* Progress card: non-overlapping status panel with step counter, percentage, animated bar, and Cancel */
+.progress-card {
+  display: grid;
+  gap: 10px;
+  padding: 16px 18px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+  color: var(--ink);
+}
+.progress-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.progress-title-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.progress-step {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 99px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.progress-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.progress-pct {
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.progress-track {
+  position: relative;
+  width: 100%;
+  height: 8px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  overflow: hidden;
+}
+.progress-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--accent);
+  transition: width 0.2s var(--ease);
+}
+.progress-fill.indeterminate {
+  position: relative;
+  width: 38%;
+  animation: progress-indeterminate 1.4s ease-in-out infinite;
+}
+@keyframes progress-indeterminate {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(300%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .progress-fill.indeterminate {
+    width: 100%;
+    opacity: 0.55;
+    animation: none;
+  }
+}
+.progress-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.progress-detail {
+  font-size: 13.5px;
+  color: var(--ink-2);
+}
+.progress-cancel {
+  padding: 6px 14px;
+  font-size: 13.5px;
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  color: var(--accent);
+}
 
 /* Review page: seven QC headings, items that need action, and a preview of the spot */
 .qc { display: grid; gap: 12px; }

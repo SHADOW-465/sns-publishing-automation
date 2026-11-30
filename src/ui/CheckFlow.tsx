@@ -3,6 +3,7 @@ import { ReviewBoard } from './ReviewBoard.tsx'
 import { FileDrop, type Picked } from './FileDrop.tsx'
 import { launchFile, type FlowLaunch } from './smart-drop.ts'
 import { Status, Outline, Help } from './wizard.tsx'
+import { CANCEL_MESSAGE, useJob } from './use-job.ts'
 import { GateBanner } from './gate-banner.tsx'
 import type { PrintPage } from '../engine/pdf/pages.ts'
 import { checkEpubBytes, type CheckReport } from '../engine/check/epub.ts'
@@ -21,11 +22,16 @@ export { spineOf }
 export function CheckFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBackToAdd?: () => void }) {
   const [epub, setEpub] = useState<Picked>()
   const [pdf, setPdf] = useState<Picked>()
-  const [busy, setBusy] = useState<string>()
-  const [progress, setProgress] = useState<{ done: number; total: number }>()
+  const jobCtrl = useJob()
+  const busy = jobCtrl.job.active ? jobCtrl.job.title : undefined
   const [error, setError] = useState<string>()
   const [hint, setHint] = useState<string>()
   const [out, setOut] = useState<{ verdict: GateReport; report: CheckReport; files: Files; base: string; sections: { file: string; type: SectionType; nav: string }[]; layout?: PrintPage[] }>()
+
+  const onCancelJob = () => {
+    jobCtrl.cancel()
+    setHint(CANCEL_MESSAGE)
+  }
 
   const onCheck = async (epubNow = epub, pdfNow = pdf) => {
     if (!epubNow) {
@@ -33,33 +39,40 @@ export function CheckFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
       return
     }
     setHint(undefined)
-    setBusy('Checking…')
-    setProgress(undefined)
     setError(undefined)
+    const totalSteps = pdfNow ? 3 : 2
+    const { runId, signal } = jobCtrl.start(pdfNow ? 'Reading the print pages' : 'Checking the EPUB', { step: 1, totalSteps })
+    const check = () => {
+      if (!jobCtrl.isCurrent(runId) || signal.aborted) throw new DOMException('Cancelled', 'AbortError')
+    }
     await new Promise((r) => setTimeout(r, 30))
     try {
+      check()
       let layout: PrintPage[] | undefined
       if (pdfNow) {
         const { printPagesOf } = await import('./pdf.ts')
+        check()
         layout = await printPagesOf(pdfNow.data, (done, total) => {
-          setBusy(`Reading the print PDF, page ${done} of ${total}…`)
-          setProgress({ done, total })
+          check()
+          jobCtrl.update(runId, { step: 1, totalSteps, title: 'Reading the print pages', detail: `Page ${done} of ${total}`, done, total })
         })
+        check()
       }
-      setBusy('Checking the EPUB…')
-      setProgress(undefined)
+      jobCtrl.update(runId, { step: pdfNow ? 2 : 1, totalSteps, title: 'Checking the EPUB', detail: undefined, done: undefined, total: undefined })
       const report = checkEpubBytes(epubNow.data, { printPages: layout?.filter((p) => !p.blank).map((p) => p.n), printLayout: layout })
+      check()
       const files = unzip(epubNow.data)
       // conformance is for books built here, not for any EPUB dropped in; EPUBCheck and Ace come from the local service when it is there
       // (without EPUBCheck the verdict is never green); axe-core checks every page here in the browser
-      setBusy('Running EPUBCheck and the accessibility checks…')
+      jobCtrl.update(runId, { step: totalSteps, totalSteps, title: 'Running EPUBCheck and accessibility checks', detail: undefined, done: undefined, total: undefined })
       const verdict = await gate(epubNow.data, settings(), { conformance: false, validator: httpValidator('/api/epubcheck'), ace: httpValidator('/api/ace'), axe: iframeAxe })
+      check()
       setOut({ verdict, report, files, ...spineOf(files), layout })
     } catch (e) {
+      if (!jobCtrl.isCurrent(runId) || signal.aborted || (e instanceof Error && e.name === 'AbortError')) return
       setError((e as Error).message)
     } finally {
-      setBusy(undefined)
-      setProgress(undefined)
+      jobCtrl.finish(runId)
     }
   }
   const checkRef = useRef(onCheck)
@@ -106,7 +119,14 @@ export function CheckFlow({ launch, onBackToAdd }: { launch?: FlowLaunch; onBack
         </div>
         {hint && <p className="note small" role="status">{hint}</p>}
       </section>
-      <Status busy={busy} error={error} progress={progress} />
+      <Status
+        busy={busy}
+        error={error}
+        progress={jobCtrl.job.done !== undefined && jobCtrl.job.total !== undefined ? { done: jobCtrl.job.done, total: jobCtrl.job.total } : undefined}
+        step={jobCtrl.job.step && jobCtrl.job.totalSteps ? { current: jobCtrl.job.step, total: jobCtrl.job.totalSteps } : undefined}
+        detail={jobCtrl.job.detail}
+        onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined}
+      />
       {out && (
         <section className="card">
           <h2>Report</h2>

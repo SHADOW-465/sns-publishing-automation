@@ -4,6 +4,8 @@ import { BookDetails, remember, useObjectUrls } from './shared.tsx'
 import { plainError } from './plain-words.ts'
 import { StepNav, Help, Status, Outline, runEpubcheck, runAccessibility, type A11yResult } from './wizard.tsx'
 import { SimpleSteps } from './SimpleSteps.tsx'
+import { ProgressCard } from './ProgressCard.tsx'
+import { CANCEL_MESSAGE, useJob, type JobPatch } from './use-job.ts'
 import { useUndo } from './use-undo.ts'
 import { useHouseSettings } from './use-settings.ts'
 import { PublisherRules, SpecStep } from './SpecStep.tsx'
@@ -104,8 +106,8 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
   const [docx, setDocx] = useState<Picked>()
   const [cover, setCover] = useState<Picked>()
   const [bookDetails, setBookDetails] = useState<Picked>()
-  const [busy, setBusy] = useState<string>()
-  const [progress, setProgress] = useState<{ done: number; total: number }>()
+  const jobCtrl = useJob()
+  const busy = jobCtrl.job.active ? jobCtrl.job.title : undefined
   const [error, setError] = useState<string>()
   const [notice, setNotice] = useState<string>()
   const [book, setBook] = useState<PdfBook>()
@@ -164,21 +166,37 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
   }
   const scCache = useRef<{ key: string; words: string[] } | undefined>(undefined)
 
+  const onCancelJob = () => {
+    jobCtrl.cancel()
+    setNotice(CANCEL_MESSAGE)
+  }
+
+  type RunCtx = { runId: number; signal: AbortSignal; update: (patch: JobPatch) => void; check: () => void }
   /** a failed job shows its error and returns undefined: the person can try again or go on anyway */
-  const run = async <T,>(label: string, fn: () => Promise<T>): Promise<T | undefined> => {
-    setBusy(label)
-    setProgress(undefined)
+  const run = async <T,>(
+    label: string,
+    fn: (ctx: RunCtx) => Promise<T>,
+    opts?: Omit<JobPatch, 'title'>,
+  ): Promise<T | undefined> => {
+    const { runId, signal } = jobCtrl.start(label, opts)
     setError(undefined)
+    const check = () => {
+      if (!jobCtrl.isCurrent(runId) || signal.aborted) throw new DOMException('Cancelled', 'AbortError')
+    }
+    const update = (patch: JobPatch) => jobCtrl.update(runId, patch)
     await new Promise((r) => setTimeout(r, 30))
     try {
-      return await fn()
+      check()
+      const res = await fn({ runId, signal, update, check })
+      check()
+      return res
     } catch (e) {
+      if (!jobCtrl.isCurrent(runId) || signal.aborted || (e instanceof Error && e.name === 'AbortError')) return undefined
       console.error(label, e)
       setError(plainError((e as Error).message, label.replace(/…$/, '')))
       return undefined
     } finally {
-      setBusy(undefined)
-      setProgress(undefined)
+      jobCtrl.finish(runId)
     }
   }
 
@@ -187,7 +205,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
     const docxNow = src && 'docx' in src ? src.docx : docx
     const coverNow = src && 'cover' in src ? src.cover : cover
     const detailsNow = src && 'bookDetails' in src ? src.bookDetails : bookDetails
-    return run(docxNow ? 'Reading the Word manuscript…' : 'Loading the PDF reader…', async () => {
+    return run(docxNow ? 'Reading the Word manuscript' : 'Reading the print pages', async ({ update, check }) => {
       setResult(undefined)
       setLayout(undefined)
       setAlt({})
@@ -202,6 +220,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
       setStale(true)
       if (docxNow) {
         const { readWordBook } = await import('../engine/wordepub/read.ts')
+        check()
         const wb = readWordBook(docxNow.data)
         const savedRules = remember<CopyrightRules>('copyright', chosenClient(wb.publisher))
         const rulesNow = savedRules ?? rulesFor(wb.language)
@@ -220,11 +239,14 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
       }
       if (!pdfNow) return
       const { pdfjs } = await import('./pdf.ts')
+      check()
       const { analyzePdf } = await import('../engine/pdfepub/analyze.ts')
+      check()
       const b = await analyzePdf(pdfjs, pdfNow.data, browserRaster, {}, (done, total) => {
-        setBusy(`Reading page ${done} of ${total} (text, fonts and pictures)…`)
-        setProgress({ done, total })
+        check()
+        update({ step: 1, totalSteps: 4, title: 'Reading the print pages', detail: `Page ${done} of ${total} (text, fonts and pictures)`, done, total })
       }, { splitSpreads: true })
+      check()
       const clientName = chosenClient(b.meta.publisher)
       const saved = remember<PdfProfile>('pdfprofile', clientName)
       const savedRules = remember<CopyrightRules>('copyright', clientName)
@@ -242,34 +264,37 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
       setMeta(metaNow)
       pending.current = { meta: metaNow, wordBook: undefined, book: b, styles: stylesNow, rules: rulesNow, pdf: pdfNow, docx: undefined, cover: coverNow, bookDetails: detailsNow, layout: undefined, navs: {} }
       return true
-    })
+    }, { step: 1, totalSteps: 4 })
   }
 
   const outputKind = (meta?.profile ?? settings().defaultProfile) === 'standard' ? 'standard-epub' as const : 'accessible-epub' as const
   /** the publisher picked on Step 1, then this book's Book_Details file, are the rules this build follows */
-  const rebuild = async (then?: number, over?: Over) => {
+  const rebuild = async (then?: number, over?: Over, ctx?: RunCtx) => {
     const snap = pending.current
     pending.current = undefined
     const metaNow = over?.meta ?? snap?.meta ?? meta!
     const outputKind = (metaNow.profile ?? settings().defaultProfile) === 'standard' ? 'standard-epub' as const : 'accessible-epub' as const
     let sp = await openSpec({ client: chosenClient(metaNow.publisher), series: '', book: metaNow.eisbn || metaNow.title, kind: outputKind })
+    ctx?.check()
     const detailsNow = snap ? snap.bookDetails : bookDetails
     if (detailsNow && sp.layers.find((l) => l.level === 'book')?.bookDetails?.source !== detailsNow.name) {
       const bd = readRequirements(detailsNow.name, detailsNow.data).bookDetails
       if (!bd) throw new Error(`“${detailsNow.name}” is not a Book_Details file: it has no NAV-NCX sheet with a “Chapter Name” column.`)
       sp = await applyBookDetailsToSpec(sp, 'book', bd, 'reviewer')
+      ctx?.check()
     }
     setSpec(sp)
     try {
       applySpec(sp)
       const extra = { ...fixedSettings, ...over?.fix }
       if (Object.keys(extra).length) setSettings({ ...settings(), ...extra })
-      await rebuildBook(then, over, snap)
+      await rebuildBook(then, over, snap, ctx)
     } finally {
       setSettings(houseSettings())
     }
   }
-  const rebuildBook = async (then?: number, over?: Over, bag?: PdfSnap) => {
+  const rebuildBook = async (then?: number, over?: Over, bag?: PdfSnap, ctx?: RunCtx) => {
+    ctx?.check()
     setGate(undefined)
     const altNow = over?.alt ?? alt
     const aiNow = over?.ai ?? ai
@@ -284,37 +309,45 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
     const navsNow = bag?.navs ?? navs
     let coverImg = coverNow ?? placeholderCover() // no cover must not stop the export: a plain one is used and the review notes say so
     if (bookNow && coverNow && /\.pdf$/i.test(coverNow.name)) {
-      setBusy('Cutting the front cover out of the cover PDF…')
+      ctx?.update({ step: 1, totalSteps: 4, title: 'Cutting the front cover out of the cover PDF', detail: undefined, done: undefined, total: undefined })
       const { pdfjs } = await import('./pdf.ts')
+      ctx?.check()
       const { coverFromSpread } = await import('../engine/pdfepub/cover.ts')
+      ctx?.check()
       coverImg = { name: 'cover.jpg', data: await coverFromSpread(pdfjs, coverNow.data, bookNow.pages[0], browserRaster, []) }
+      ctx?.check()
     }
-    setBusy('Building the e-book…')
-    setProgress({ done: 0, total: 2 })
+    ctx?.update({ step: 1, totalSteps: 4, title: 'Building the e-book', detail: undefined, done: 1, total: 4 })
     await new Promise((r) => setTimeout(r, 30))
+    ctx?.check()
     let r: PdfBuildResult
     let lay = bag ? bag.layout : layout
     if (wordBookNow) {
       const { buildWordEpub } = await import('../engine/wordepub/build.ts')
+      ctx?.check()
       let printPages: { n: string; text: string }[] | undefined
       let smallCapWords: string[] | undefined
       if (pdfNow && (settings().wordPagesFromPdf || settings().wordSmallCapsFromPdf)) {
         const { printPagesOf, pdfjs } = await import('./pdf.ts')
+        ctx?.check()
         if (settings().wordPagesFromPdf) {
           if (!lay) {
             setLayout((lay = await printPagesOf(pdfNow.data, (done, total) => {
-              setBusy(`Reading the print PDF, page ${done} of ${total}…`)
-              setProgress({ done, total })
+              ctx?.check()
+              ctx?.update({ step: 1, totalSteps: 4, title: 'Reading the print pages', detail: `Page ${done} of ${total}`, done, total })
             })))
+            ctx?.check()
           }
           printPages = lay.filter((p) => !p.blank && !p.bare && p.text.trim().length >= 24).map((p) => ({ n: p.n, text: p.text }))
         }
         if (settings().wordSmallCapsFromPdf) {
           const key = `${pdfNow.name}:${pdfNow.data.byteLength}`
           if (scCache.current?.key !== key) {
-            setBusy('Reading small caps from the print PDF…')
+            ctx?.update({ step: 1, totalSteps: 4, title: 'Reading small caps from the print PDF', detail: undefined, done: undefined, total: undefined })
             const { smallCapTokensOf } = await import('../engine/pdf/layout.ts')
+            ctx?.check()
             scCache.current = { key, words: await smallCapTokensOf(pdfjs, pdfNow.data) }
+            ctx?.check()
           }
           smallCapWords = scCache.current.words
         }
@@ -322,7 +355,9 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
       r = buildWordEpub(wordBookNow, { meta: metaNow, cover: { name: coverImg.name, data: coverImg.data }, alt: altNow, pictures: picsNow, ai: aiNow, sectionNav: navsNow, printPages, smallCapWords })
     } else {
       const { buildPdfEpub } = await import('../engine/pdfepub/build.ts')
+      ctx?.check()
       r = await buildPdfEpub(bookNow!, { styles: stylesNow, meta: metaNow, rules: rulesNow, cover: coverImg, alt: altNow, pictures: picsNow, ai: aiNow, sectionNav: navsNow }, browserRaster)
+      ctx?.check()
     }
     const typeNow = over?.types ?? types
     let built = r
@@ -335,21 +370,26 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
     setResult(built)
     // `alt` stays the reviewer's own text. Copying the resolved description in here would make the
     // next build treat a spec row, an image-file text, or an AI draft as something the reviewer typed.
-    setProgress({ done: 1, total: 2 })
     if (pdfNow && !lay) {
       const { printPagesOf } = await import('./pdf.ts')
+      ctx?.check()
       setLayout((lay = await printPagesOf(pdfNow.data, (done, total) => {
-        setBusy(`Reading the print PDF, page ${done} of ${total}…`)
-        setProgress({ done, total })
+        ctx?.check()
+        ctx?.update({ step: 2, totalSteps: 4, title: 'Reading the print pages', detail: `Page ${done} of ${total}`, done, total })
       })))
+      ctx?.check()
     }
-    setBusy('Checking the e-book…')
-    setProgress({ done: 2, total: 2 })
+    ctx?.update({ step: 2, totalSteps: 4, title: 'Checking the e-book', detail: undefined, done: 2, total: 4 })
     const rep = checkEpub(built.files, { ...built.source, printLayout: lay })
+    ctx?.check()
     setReport(rep)
+    ctx?.update({ step: 3, totalSteps: 4, title: 'Running EPUBCheck', detail: undefined, done: 3, total: 4 })
     const ecNow = await runEpubcheck(built.epub)
+    ctx?.check()
     setEc(ecNow)
+    ctx?.update({ step: 4, totalSteps: 4, title: 'Checking accessibility', detail: undefined, done: 4, total: 4 })
     const a11yNow = await runAccessibility(built.epub)
+    ctx?.check()
     setA11y(a11yNow)
     // VAL-001: every guard and EPUBCheck, before any download
     setGate(collectGate({ report: rep, review: built.review, stages: uiStages(built.files, settings(), ecNow, a11yNow) }))
@@ -358,7 +398,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
     remember('copyright', chosenClient(metaNow.publisher), rulesNow)
     if (then === 1 || then === 2) setStep(then)
   }
-  const buildAnd = (then?: number, over?: Over) => run('Building the e-book…', () => rebuild(then, over))
+  const buildAnd = (then?: number, over?: Over) => run('Building the e-book', (ctx) => rebuild(then, over, ctx), { step: 1, totalSteps: 4, done: 0, total: 4 })
   const setRole = (key: string, role: PdfRole) => (pushUndo('Changed heading'), setStyles((s) => s.map((x) => (x.key === key ? { ...x, role, unsure: false } : x))), setStale(true))
 
   const ready = !!book || !!wordBook
@@ -418,7 +458,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
     return { notes, over: { meta: d.meta, fix } }
   }
   /** asks the vision model for the pictures given; nothing is set here. With the switch off, no request is made. */
-  const draftNext = async (paths: string[]) => {
+  const draftNext = async (paths: string[], ctx?: RunCtx) => {
     if (!settings().cloudFix) return undefined
     const targets = result!.pictures.filter((p) => paths.includes(p.path))
     const drafted = await draftPictureAlts(
@@ -428,19 +468,24 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
       }),
       meta?.language || wordBook?.language || book?.meta.language || 'en',
       visionConfig(),
-      (done, total) => setProgress({ done, total }),
+      (done, total) => {
+        ctx?.check()
+        ctx?.update({ detail: `Picture ${done} of ${total}`, done, total })
+      },
     )
+    ctx?.check()
     const next = { ...ai }
     for (const d of drafted) if (d.alt || d.longDesc || d.decorative) next[d.id] = { alt: d.alt, longDesc: d.longDesc, decorative: d.decorative, approved: false }
     return { next, drafted }
   }
   /** Fix with AI on the pictures: the vision model describes the ones without a description only when the online helper is on, and every AI draft is approved. */
   const fixPictures = (): Promise<{ notes: DecisionNote[]; over: Over } | undefined> =>
-    run('Deciding the pictures…', async () => {
+    run('Deciding the pictures', async (ctx) => {
       if (!result) return { notes: [], over: {} }
       let next = { ...ai }
       if (visionOn && todo.length) {
-        const r = await draftNext(todo.map((p) => p.path))
+        const r = await draftNext(todo.map((p) => p.path), ctx)
+        ctx.check()
         if (r) {
           next = r.next
           const failed = r.drafted.find((d) => d.error)
@@ -576,9 +621,10 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
   }
 
   const draftPictures = (paths: string[]) =>
-    run(paths.length === 1 ? 'Drafting a description…' : 'Drafting picture descriptions…', async () => {
+    run(paths.length === 1 ? 'Drafting a description' : 'Drafting picture descriptions', async (ctx) => {
       if (!result) return
-      const draftedNow = await draftNext(paths)
+      const draftedNow = await draftNext(paths, ctx)
+      ctx.check()
       if (!draftedNow) {
         setNotice('The optional online helper is off. Switch it on in Settings.')
         return
@@ -587,7 +633,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
       setAi(next)
       const failed = drafted.filter((d) => d.error)
       setNotice(failed[0]?.error ?? `Drafted ${drafted.filter((d) => d.alt || d.decorative).length} description(s). Each one needs approval.`)
-      await rebuild(undefined, { ai: next })
+      await rebuild(undefined, { ai: next }, ctx)
     })
 
   const approve = (paths: string[]) => {
@@ -603,15 +649,16 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
   }
 
   const loadPictureSheet = (file: File) =>
-    run('Reading the picture sheet…', async () => {
+    run('Reading the picture sheet', async (ctx) => {
       const { pictures } = readRequirements(file.name, new Uint8Array(await file.arrayBuffer()))
+      ctx.check()
       if (!pictures?.length) {
         setNotice('That file has no picture-description sheet. It needs a file-name column and an alt-text column.')
         return
       }
       setSpecPictures(pictures)
       setNotice(`Loaded ${pictures.length} picture description${pictures.length === 1 ? '' : 's'} from ${file.name}. A typed description still wins.`)
-      await rebuild(undefined, { pictures })
+      await rebuild(undefined, { pictures }, ctx)
     })
 
   const onGo = (i: 0 | 1 | 2) => {
@@ -805,18 +852,24 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
     })
   }
 
+  const showInlineProgress = step === 1 && !result && jobCtrl.job.active
+  const jobStep = jobCtrl.job.step && jobCtrl.job.totalSteps ? { current: jobCtrl.job.step, total: jobCtrl.job.totalSteps } : undefined
+  const jobProgress = jobCtrl.job.done !== undefined && jobCtrl.job.total !== undefined ? { done: jobCtrl.job.done, total: jobCtrl.job.total } : undefined
+
   return (
     <div className="flow">
       <SimpleSteps at={step} canCheck={!!ready} canDownload={!!ready} onGo={onGo} undoCount={undo.count} undoLabel={undo.lastLabel} onUndo={onUndo} savedAt={savedAt} onSaveClose={docx || pdf ? onSaveClose : undefined} />
-      <Status busy={busy} error={error} notice={notice} progress={progress} />
+      <Status busy={showInlineProgress ? undefined : busy} error={error} notice={notice} progress={jobProgress} step={jobStep} detail={jobCtrl.job.detail} onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined} />
 
       {step === 1 && (
         <section className="card">
           <h2>2. Check and fix</h2>
           {result && report ? (
             <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={sectionsNow} printPdf={pdf?.data} printPages={layout} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} onFixAction={onFixAction} />
+          ) : busy ? (
+            <ProgressCard title={jobCtrl.job.title} detail={jobCtrl.job.detail} step={jobCtrl.job.step} totalSteps={jobCtrl.job.totalSteps} done={jobCtrl.job.done} total={jobCtrl.job.total} onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined} />
           ) : (
-            <p className="muted">{busy ? 'Reading the book and building the first check…' : 'Add a book on step 1. The check will show up here.'}</p>
+            <p className="muted">Add a book on step 1. The check will show up here.</p>
           )}
           <Help title="Word manuscript or print PDF?">
             <ul>
@@ -999,7 +1052,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
         </details>
       )}
 
-      {step === 1 && (
+      {step === 1 && result && (
         <div className="stepnav-download">
           <StepNav onNext={() => (stale || !result ? buildAnd(2) : setStep(2))} next="Next: Download →" nextDisabled={!!busy} />
         </div>

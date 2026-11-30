@@ -10,6 +10,7 @@ import { axePages, iframeAxe } from '../engine/check/axe.ts'
 import { Icon, type IconName } from './icons.tsx'
 import { NeedsDialog, NeedsLine } from './NeedsDialog.ts'
 import { acceptableNeeds, isInput, nextPlan, type Need } from './needs.ts'
+import { ProgressCard } from './ProgressCard.tsx'
 
 // Building blocks of the step-by-step screens: the step bar, inline help, the book outline and
 // the quality report. Plain words first; the technical term in brackets where it helps.
@@ -107,16 +108,35 @@ export function Help({ title = 'What is this?', children }: { title?: string; ch
   )
 }
 
-export function Status({ busy, error, notice, progress }: { busy?: string; error?: string; notice?: string; progress?: { done: number; total: number } }) {
-  const pct = progress && progress.total > 0 ? Math.min(100, Math.round((100 * progress.done) / progress.total)) : undefined
+export function Status({
+  busy,
+  error,
+  notice,
+  progress,
+  step,
+  detail,
+  onCancel,
+}: {
+  busy?: string
+  error?: string
+  notice?: string
+  progress?: { done: number; total: number }
+  step?: { current: number; total: number }
+  detail?: string
+  onCancel?: () => void
+}) {
   return (
     <>
       {busy && (
-        <div className="busy" role="status">
-          <span className="spinner" aria-hidden="true" />
-          <span>{busy}</span>
-          {pct !== undefined && <span className="bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={busy}><span style={{ width: `${pct}%` }} /></span>}
-        </div>
+        <ProgressCard
+          title={busy}
+          detail={detail}
+          step={step?.current}
+          totalSteps={step?.total}
+          done={progress?.done}
+          total={progress?.total}
+          onCancel={onCancel}
+        />
       )}
       {error && (
         <p className="err box" role="alert">

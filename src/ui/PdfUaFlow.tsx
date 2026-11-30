@@ -6,6 +6,8 @@ import { plainCard } from './plain-cards.ts'
 import { collectPdfGate, type ExportGate } from '../engine/check/exportgate.ts'
 import { Help, Status, StepNav } from './wizard.tsx'
 import { SimpleSteps } from './SimpleSteps.tsx'
+import { ProgressCard } from './ProgressCard.tsx'
+import { CANCEL_MESSAGE, useJob, type JobPatch } from './use-job.ts'
 import { useUndo } from './use-undo.ts'
 import { useHouseSettings } from './use-settings.ts'
 import { PublisherRules, SpecStep } from './SpecStep.tsx'
@@ -79,8 +81,8 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
   const [altDocx, setAltDocx] = useState<Picked>()
   const [extras, setExtras] = useState<Picked[]>([])
   const [plates, setPlates] = useState<Picked | undefined>()
-  const [busy, setBusy] = useState<string>()
-  const [progress, setProgress] = useState<{ done: number; total: number }>()
+  const jobCtrl = useJob()
+  const busy = jobCtrl.job.active ? jobCtrl.job.title : undefined
   const [error, setError] = useState<string>()
   const [a, setA] = useState<UaAnalysis>()
   const [styles, setStyles] = useState<UaStyle[]>([])
@@ -125,20 +127,36 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
     setStale(true)
   }
 
+  const onCancelJob = () => {
+    jobCtrl.cancel()
+    setNotice(CANCEL_MESSAGE)
+  }
+
+  type RunCtx = { runId: number; signal: AbortSignal; update: (patch: JobPatch) => void; check: () => void }
   /** a failed job shows its error and returns undefined: the person can try again or go on anyway */
-  const run = async <T,>(label: string, fn: () => Promise<T>): Promise<T | undefined> => {
-    setBusy(label)
-    setProgress(undefined)
+  const run = async <T,>(
+    label: string,
+    fn: (ctx: RunCtx) => Promise<T>,
+    opts?: Omit<JobPatch, 'title'>,
+  ): Promise<T | undefined> => {
+    const { runId, signal } = jobCtrl.start(label, opts)
     setError(undefined)
+    const check = () => {
+      if (!jobCtrl.isCurrent(runId) || signal.aborted) throw new DOMException('Cancelled', 'AbortError')
+    }
+    const update = (patch: JobPatch) => jobCtrl.update(runId, patch)
     await new Promise((r) => setTimeout(r, 30))
     try {
-      return await fn()
+      check()
+      const res = await fn({ runId, signal, update, check })
+      check()
+      return res
     } catch (e) {
+      if (!jobCtrl.isCurrent(runId) || signal.aborted || (e instanceof Error && e.name === 'AbortError')) return undefined
       setError((e as Error).message)
       return undefined
     } finally {
-      setBusy(undefined)
-      setProgress(undefined)
+      jobCtrl.finish(runId)
     }
   }
 
@@ -149,9 +167,11 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
     const platesNow = src && 'plates' in src ? src.plates : plates
     const extrasNow = src && 'extras' in src ? src.extras ?? [] : extras
     if (!pdfNow) return Promise.resolve(undefined)
-    return run('Loading the PDF reader…', async () => {
+    return run('Reading the print pages', async ({ update, check }) => {
       const { pdfjs } = await import('./pdf.ts')
+      check()
       const { analyzeUa } = await import('../engine/pdfua/index.ts')
+      check()
       const inputs = {
         main: pdfNow.data,
         plates: platesNow?.data,
@@ -160,10 +180,18 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
         altDocx: altDocxNow?.data,
       }
       const r = await analyzeUa(pdfjs, browserRaster, inputs, (done, total, stage) => {
-        const name = stage ?? 'Reading the pages'
-        setBusy(total ? `${name}: ${done} of ${total}` : name)
-        setProgress(total ? { done, total } : undefined)
+        check()
+        const name = stage ?? 'Reading the print pages'
+        update({
+          step: 1,
+          totalSteps: 3,
+          title: name,
+          detail: total ? `Page ${done} of ${total}` : undefined,
+          done: total ? done : undefined,
+          total: total || undefined,
+        })
       })
+      check()
       const clientName = chosenClient(r.book.meta.publisher)
       const saved = remember<Record<string, UaRole>>('uaprofile', clientName)
       const stylesNow = r.styles.map((s) => (saved?.[s.key] ? { ...s, role: saved[s.key], reason: 'from saved publisher profile' } : s))
@@ -181,7 +209,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
       setResult(undefined)
       pending.current = { a: r, styles: stylesNow, meta: r.meta, pdf: pdfNow, cover: coverNow, altDocx: altDocxNow, plates: platesNow, extras: extrasNow, alt: altNow, decorative: {}, spec: {}, ai: {} }
       return true
-    })
+    }, { step: 1, totalSteps: 3 })
   }
 
   type Over = { meta?: UaAnalysis['meta']; alt?: Record<string, string>; decorative?: Record<string, boolean>; ai?: typeof ai; styles?: UaStyle[] }
@@ -197,7 +225,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
     const aiSnap = snap?.ai
     const specFromState = spec
     const specSnap = snap?.spec
-    return run('Tagging the PDF…', async () => {
+    return run('Tagging the PDF', async ({ update, check }) => {
       const a = analysed
       const styles = stylesNow
       const pdf = pdfNow
@@ -207,13 +235,17 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
       const decorativeNow = over?.decorative ?? decorativeSnap ?? decorative
       const aiNow = over?.ai ?? aiSnap ?? ai
       const { buildUa } = await import('../engine/pdfua/index.ts')
+      check()
       const { openSpec } = await import('../engine/spec/session.ts')
+      check()
       const { uaOptionsFrom } = await import('../engine/pdfua/structure.ts')
+      check()
       // the client's layers, then the Accessible PDF defaults, give the options (heading level, bookmarks, logos, links)
       const book = metaNow.isbn || metaNow.title
       const instructionNow = instruction ?? loadApplied(book)
       const clientName = chosenClient(a!.book.meta.publisher)
       const uaSpec = await openSpec({ client: clientName, series: '', book, kind: 'accessible-pdf', ...(instructionNow ? { instruction: instructionNow } : {}) })
+      check()
       // the instruction's directives that have a setting here (caption_style); the rest are in REVIEW_NOTES as hints
       const captionStyle = instructionNow && knobsOf(instructionNow.compiled).captionStyle
       const options = { ...uaOptionsFrom(uaSpec.resolved.settings), ...(captionStyle ? { captionStyle } : {}) }
@@ -222,19 +254,30 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
       const built = await buildUa(a!, {
         styles, meta: metaNow, alt: altNow, spec, ai: aiNow, decorative: decorativeNow, cropToTrim: crop, sourceName: pdf!.name, options,
         onProgress: (done, total, stage) => {
+          check()
           const name = stage ?? 'Tagging the PDF'
-          setBusy(total ? `${name}: ${done} of ${total}` : name)
-          setProgress(total ? { done, total } : undefined)
+          update({
+            step: 2,
+            totalSteps: 3,
+            title: name,
+            detail: total ? `Page ${done} of ${total}` : undefined,
+            done: total ? done : undefined,
+            total: total || undefined,
+          })
         },
       })
+      check()
       // VAL-001: the Matterhorn checks run again on the written file before any download
       const { checkUa } = await import('../engine/pdfua/check.ts')
-      setBusy('Checking the PDF…')
-      setResult({ ...built, gate: collectPdfGate(await checkUa(built.pdf), built.review), client: clientName })
+      check()
+      update({ step: 3, totalSteps: 3, title: 'Checking the PDF', detail: undefined, done: undefined, total: undefined })
+      const checked = await checkUa(built.pdf)
+      check()
+      setResult({ ...built, gate: collectPdfGate(checked, built.review), client: clientName })
       setStale(false)
       if (clientName) remember('uaprofile', clientName, Object.fromEntries(styles.map((s) => [s.key, s.role])))
       if (then === 2) setStep(2)
-    })
+    }, { step: 2, totalSteps: 3 })
   }
 
   const pickExtras = async (files: FileList | null) =>
@@ -259,17 +302,22 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
   useHouseSettings()
   const visionOn = settings().cloudFix
   /** asks the vision model for the pictures given; nothing is set here. With the switch off, no request is made. */
-  const draftNext = async (keys: string[]) => {
-    const r = await draftUaPictures(a!.figures, keys, meta?.lang || 'en', (done, total) => setProgress({ done, total }))
+  const draftNext = async (keys: string[], ctx?: RunCtx) => {
+    const r = await draftUaPictures(a!.figures, keys, meta?.lang || 'en', (done, total) => {
+      ctx?.check()
+      ctx?.update({ detail: `Picture ${done} of ${total}`, done, total })
+    })
+    ctx?.check()
     if (!r.ok) return r
     const next = { ...ai }
     for (const d of r.drafted) if (d.alt || d.longDesc || d.decorative) next[d.id] = { alt: d.alt, longDesc: d.longDesc, decorative: d.decorative, approved: false }
     return { ok: true as const, next, drafted: r.drafted }
   }
   const draftFigures = (keys: string[]) =>
-    run(keys.length === 1 ? 'Drafting a description…' : 'Drafting picture descriptions…', async () => {
+    run(keys.length === 1 ? 'Drafting a description' : 'Drafting picture descriptions', async (ctx) => {
       if (!a) return
-      const r = await draftNext(keys)
+      const r = await draftNext(keys, ctx)
+      ctx.check()
       if (!r.ok) {
         setNotice(r.reason === 'off' ? 'The optional online helper is off. Switch it on in Settings.' : 'Those pictures have no preview to send to the vision model.')
         return
@@ -296,7 +344,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
   /** Fix with AI: a missing title takes the file name and a missing language the one the text is in (or English); the vision model describes the pictures
    *  without a description only when the online helper is on; every AI draft is approved. What cannot be decided is written as left. */
   const fixBuild = (): Promise<{ notes: DecisionNote[]; over: Over } | undefined> =>
-    run('Deciding the open items…', async () => {
+    run('Deciding the open items', async (ctx) => {
       const notes: DecisionNote[] = []
       let m = meta!
       if (!m.title.trim()) {
@@ -311,7 +359,8 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
       }
       let next = { ...ai }
       if (visionOn && todoFigs.length) {
-        const r = await draftNext(todoFigs.map((f) => f.key))
+        const r = await draftNext(todoFigs.map((f) => f.key), ctx)
+        ctx.check()
         if (r.ok) {
           next = r.next
           const failed = r.drafted.find((d) => d.error)
@@ -622,10 +671,14 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
     })
   }
 
+  const showInlineProgress = step === 1 && !result && jobCtrl.job.active
+  const jobStep = jobCtrl.job.step && jobCtrl.job.totalSteps ? { current: jobCtrl.job.step, total: jobCtrl.job.totalSteps } : undefined
+  const jobProgress = jobCtrl.job.done !== undefined && jobCtrl.job.total !== undefined ? { done: jobCtrl.job.done, total: jobCtrl.job.total } : undefined
+
   return (
     <div className="flow">
       <SimpleSteps at={step} canCheck={!!ready} canDownload={!!ready} onGo={onGo} undoCount={undo.count} undoLabel={undo.lastLabel} onUndo={onUndo} savedAt={savedAt} onSaveClose={pdf ? onSaveClose : undefined} />
-      <Status busy={busy} error={error} notice={notice} progress={progress} />
+      <Status busy={showInlineProgress ? undefined : busy} error={error} notice={notice} progress={jobProgress} step={jobStep} detail={jobCtrl.job.detail} onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined} />
 
       {step === 1 && (
         <section className="card">
@@ -635,8 +688,10 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
           </p>
           {result ? (
             <ReviewBoard pdf={{ stats: result.stats, review: result.review, left: leftNow(), pdfData: result.pdf, totalPages: a?.book.pages.length, pageLabels: a?.book.numbers, figures: a?.figures.map((f) => ({ key: f.key, page: f.page, box: f.box })) }} ignoredIds={ignoredIds} onFixAction={onFixAction} />
+          ) : busy ? (
+            <ProgressCard title={jobCtrl.job.title} detail={jobCtrl.job.detail} step={jobCtrl.job.step} totalSteps={jobCtrl.job.totalSteps} done={jobCtrl.job.done} total={jobCtrl.job.total} onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined} />
           ) : (
-            <p className="muted">{busy ? 'Reading the PDF and building the first check…' : 'Add a book on step 1. The check will show up here.'}</p>
+            <p className="muted">Add a book on step 1. The check will show up here.</p>
           )}
         <Help title="What are these files for?">
           <ul>
@@ -786,7 +841,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
         </section>
       )}
 
-      {step === 1 && (
+      {step === 1 && result && (
         <div className="stepnav-download">
           <StepNav onNext={() => (result ? setStep(2) : onBuild(undefined, 2))} next="Next: Download →" nextDisabled={!!busy} />
         </div>
