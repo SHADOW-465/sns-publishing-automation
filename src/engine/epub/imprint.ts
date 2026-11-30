@@ -64,12 +64,16 @@ export interface ImprintPara {
   text: string
   /** vertical space before this paragraph in print */
   gap: boolean
+  /** how the print sets this paragraph (PDF input): left, center, right or justify */
+  align?: string
 }
 
 export interface ImprintResult {
-  paras: { html: string; cls: 'first' | 'tight' | 'spaced' }[]
+  paras: { html: string; cls: 'first' | 'tight' | 'spaced'; align?: string }[]
   removed: string[]
   isbnReplaced: string | undefined
+  /** further ISBN lines (the e-book's own, "ISBN … (ebook)") that the one e-book ISBN line replaces: not lost text */
+  isbnMerged: string[]
 }
 
 export function transformImprint(
@@ -80,6 +84,7 @@ export function transformImprint(
   const out: ImprintResult['paras'] = []
   const removed: string[] = []
   let isbnReplaced: string | undefined
+  const isbnMerged: string[] = []
   let noticeDone = false
   const addNotice = () => {
     if (noticeDone) return
@@ -111,7 +116,7 @@ export function transformImprint(
           out.push({ html: opt.esc(line), cls: p.gap ? 'spaced' : 'tight' })
         }
         isbnReplaced = p.text
-      }
+      } else if (isbnReplaced) isbnMerged.push(p.text)
       continue
     }
     if (PRINT_RIGHTS.test(p.text) && opt.rules.rightsStatement) {
@@ -119,7 +124,7 @@ export function transformImprint(
       out.push({ html: opt.esc(opt.rules.rightsStatement), cls: 'spaced' })
       continue
     }
-    out.push({ html: p.html, cls: out.length === 0 ? 'first' : p.gap ? 'spaced' : 'tight' })
+    out.push({ html: p.html, cls: out.length === 0 ? 'first' : p.gap ? 'spaced' : 'tight', align: p.align })
   }
   if (!noticeDone && (opt.rules.ebookNotice || opt.rules.copyrightLine)) {
     // no print rights paragraph to anchor on: notice goes after the address block
@@ -129,5 +134,5 @@ export function transformImprint(
     out.push(...before)
   }
   if (!isbnReplaced && opt.eisbn) out.push({ html: opt.esc(`ISBN ${opt.eisbn}`), cls: 'spaced' })
-  return { paras: out, removed, isbnReplaced }
+  return { paras: out, removed, isbnReplaced, isbnMerged }
 }
