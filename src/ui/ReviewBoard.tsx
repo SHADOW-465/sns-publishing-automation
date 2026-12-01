@@ -5,7 +5,7 @@ import type { CheckReport } from '../engine/check/epub.ts'
 import type { ReviewItem } from '../engine/epub/package.ts'
 import type { ValidatorResult } from '../engine/check/gate.ts'
 import type { DecisionNote } from '../engine/review/decisions.ts'
-import { buildQc, buildPdfQc, type QcItem } from '../engine/review/qc.ts'
+import { buildQc, buildPdfQc, type QcItem, type Resolution } from '../engine/review/qc.ts'
 import { settings } from '../engine/settings.ts'
 import { Icon } from './icons.tsx'
 import { FixList } from './FixList.tsx'
@@ -59,7 +59,7 @@ function pdfSpot(i: QcItem, box: PdfBox | undefined, pdf: PdfQcProps): { page: n
   return { page, box: matched, banner: pageWide ? plainCard(i.msg, i.rule).title : undefined, tone: i.level === 'error' ? 'red' : 'amber' }
 }
 
-export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, left, pdf, sections, clientWritesAlt, ignoredIds, onFixAction, printPdf, printPages, onAddPrintPdf, extraTech, headerAction, jumpToId, onOpenDecide, onFilesChange }: {
+export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, left, pdf, sections, clientWritesAlt, ignoredIds, resolved, onUndoResolved, onFixAction, printPdf, printPages, onAddPrintPdf, extraTech, headerAction, jumpToId, onOpenDecide, onFilesChange }: {
   files?: Files
   base?: string
   report?: CheckReport
@@ -73,6 +73,9 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
   /** when the client will write picture words, those alerts stay out of the list until Show anyway */
   clientWritesAlt?: boolean
   ignoredIds?: Set<string>
+  /** checks the page reader closed, by qcKey, and how to give one back */
+  resolved?: Map<string, Resolution>
+  onUndoResolved?: (key: string) => void
   /** One-click fixes on each problem card. Omitted on a read-only check. */
   onFixAction?: (action: FixAction) => void
   /** Print PDF bytes, so the preview can sit beside the printed page. */
@@ -172,6 +175,8 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
         bookSections={sections}
         clientWritesAlt={writesAlt}
         ignoredIds={ignoredIds}
+        resolved={resolved}
+        onUndoResolved={onUndoResolved}
         selectedId={at?.id}
         onSelect={pick}
         onFixAction={onFixAction}

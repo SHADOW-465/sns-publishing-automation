@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { QcSection } from '../engine/review/qc.ts'
+import type { QcSection, Resolution } from '../engine/review/qc.ts'
 import { HEADING_CHOICES, SECTION_CHOICES, bookFieldLabel, validateEisbnInput, type FixAction } from './fix-actions.ts'
 import { buildFixItems, type FixItem } from './fix-items.ts'
 import { fixCardId, fixItemsToNeeds, type Need } from './needs.ts'
@@ -9,11 +9,14 @@ import { goToNeed } from './NeedsDialog.ts'
 
 type Band = 'all' | 'red' | 'amber'
 
-export function FixList({ sections, bookSections, clientWritesAlt, ignoredIds, selectedId, onSelect, onFixAction, renderActions, extraTech, headerAction, jumpToId, onOpenDecide }: {
+export function FixList({ sections, bookSections, clientWritesAlt, ignoredIds, resolved, onUndoResolved, selectedId, onSelect, onFixAction, renderActions, extraTech, headerAction, jumpToId, onOpenDecide }: {
   sections: QcSection[]
   bookSections?: { file: string; nav?: string; type?: string }[]
   clientWritesAlt?: boolean
   ignoredIds?: Set<string>
+  /** checks the page reader closed, by qcKey: they leave the counts and are listed in a folded group, each with an undo */
+  resolved?: Map<string, Resolution>
+  onUndoResolved?: (key: string) => void
   selectedId?: string
   onSelect: (item: FixItem) => void
   /** One-click fixes. Absent on a read-only list. */
@@ -34,8 +37,8 @@ export function FixList({ sections, bookSections, clientWritesAlt, ignoredIds, s
   const redGroupRef = useRef<HTMLDetailsElement>(null)
   const amberGroupRef = useRef<HTMLDetailsElement>(null)
   const built = useMemo(
-    () => buildFixItems({ sections, bookSections, clientWritesAlt: !!clientWritesAlt && !showAlt, ignoredIds }),
-    [sections, bookSections, clientWritesAlt, showAlt, ignoredIds],
+    () => buildFixItems({ sections, bookSections, clientWritesAlt: !!clientWritesAlt && !showAlt, ignoredIds, resolved }),
+    [sections, bookSections, clientWritesAlt, showAlt, ignoredIds, resolved],
   )
   const total = built.items.length
   const redItems = useMemo(() => built.items.filter((i) => i.severity === 'red'), [built.items])
@@ -132,6 +135,23 @@ export function FixList({ sections, bookSections, clientWritesAlt, ignoredIds, s
         </>
       ) : (
         <ul className="fix-list">{shown.map(renderCard)}</ul>
+      )}
+      {built.decided.length > 0 && (
+        <details className="fix-group decided">
+          <summary>Decided by the page reader ({built.decided.length})</summary>
+          <ul className="fix-list">
+            {built.decided.map(({ item, resolution }) => (
+              <li key={item.id}>
+                <article className="fix-card">
+                  <strong>{item.title}</strong>
+                  {item.where && <span className="fix-where">{item.where}</span>}
+                  <span className="fix-detail">Read as {resolution.role} ({Math.round(resolution.p * 100)}%, {resolution.sources.join(' + ')}). {resolution.rule}</span>
+                  {onUndoResolved && <button type="button" className="link" onClick={() => onUndoResolved(item.key)}>Undo</button>}
+                </article>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
     </div>
   )

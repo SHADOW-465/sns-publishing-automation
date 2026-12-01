@@ -16,6 +16,7 @@ const { NeedsDialog } = await import('../src/ui/NeedsDialog.ts')
 const sampleItems: FixItem[] = [
   {
     id: 'pic:OEBPS/images/fig1.jpg',
+    key: 'pic:OEBPS/images/fig1.jpg',
     severity: 'red',
     headingKey: 'images',
     title: 'Picture has no description',
@@ -26,6 +27,7 @@ const sampleItems: FixItem[] = [
   },
   {
     id: 'left:style:tital',
+    key: 'left:style:tital',
     severity: 'amber',
     headingKey: 'structure',
     title: 'Style “tital” was left unsure',
@@ -35,6 +37,7 @@ const sampleItems: FixItem[] = [
   },
   {
     id: 'book:missing-title',
+    key: 'book:missing-title',
     severity: 'red',
     headingKey: 'metadata',
     title: 'Book title is missing',
@@ -45,6 +48,7 @@ const sampleItems: FixItem[] = [
   },
   {
     id: 'amber:info:page12',
+    key: 'amber:info:page12',
     severity: 'amber',
     headingKey: 'formatting',
     title: 'Page 12 looks slightly different in print',
@@ -54,6 +58,7 @@ const sampleItems: FixItem[] = [
   },
   {
     id: 'amber:hyphen:1',
+    key: 'amber:hyphen:1',
     severity: 'amber',
     headingKey: 'text',
     title: 'Split word “posses- sion”',

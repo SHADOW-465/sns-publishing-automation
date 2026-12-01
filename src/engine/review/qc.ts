@@ -8,8 +8,29 @@ import type { ReviewItem } from '../epub/package.ts'
 import type { ValidatorResult } from '../check/gate.ts'
 import type { DecisionNote } from './decisions.ts'
 import { detectQc, type QcHeadingKey, type QcItem } from './qc-detect.ts'
+import { sha256 } from '../ai/sha256.ts'
 
 export type { QcItem, QcHeadingKey }
+
+/** How a check was closed by the page reader: what it decided, from which sources, how sure, and the rule that applied. */
+export interface Resolution {
+  how: 'ai'
+  role: string
+  sources: string[]
+  p: number
+  /** the blocks it decided, as page.block ids (no text) */
+  blocks: string[]
+  rule: string
+}
+
+/**
+ * A key for a finding that survives a rebuild. Ids (`f12`) are positions in this build's list; this is what the finding is about:
+ * its rule, kind, file, page and message with the quoted words and the numbers masked (as the templates are counted).
+ */
+export function qcKey(i: Pick<QcItem, 'rule' | 'kind' | 'file' | 'page' | 'msg'>): string {
+  const msg = i.msg.replace(/[“"«][^”"»]*[”"»]/g, '"…"').replace(/\d+/g, 'N')
+  return sha256([i.rule ?? '', i.kind ?? '', i.file ?? '', i.page ?? '', msg].join('\u001f'))
+}
 
 export const QC_HEADINGS: { key: QcHeadingKey; title: string; checks: string }[] = [
   { key: 'text', title: 'Text & characters', checks: 'missing or repeated text, hyphens, soft hyphens, small caps' },

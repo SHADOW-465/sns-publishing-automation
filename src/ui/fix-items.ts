@@ -1,5 +1,5 @@
 // Flat problem list for Step 2. Read-only: titles change, book text does not.
-import type { QcHeadingKey, QcItem, QcSection } from '../engine/review/qc.ts'
+import { qcKey, type QcHeadingKey, type QcItem, type QcSection, type Resolution } from '../engine/review/qc.ts'
 import { plainCard } from './plain-cards.ts'
 import { plainLocation, splitTechCode } from './plain-words.ts'
 
@@ -7,6 +7,8 @@ export type FixKind = 'join-word' | 'strip-soft-hyphen' | 'heading' | 'section-t
 
 export interface FixItem {
   id: string
+  /** survives a rebuild (see qcKey); what a resolution is stored under */
+  key: string
   severity: 'red' | 'amber'
   headingKey: QcHeadingKey
   title: string
@@ -22,6 +24,8 @@ export interface FixListResult {
   items: FixItem[]
   hiddenAltCount: number
   counts: { red: number; amber: number }
+  /** findings the page reader closed: not in `items` or `counts`, listed so each can be undone */
+  decided: { item: FixItem; resolution: Resolution }[]
   status: 'green' | 'amber' | 'red'
   headline: string
 }
@@ -80,6 +84,7 @@ function toItem(item: QcItem, bookSections?: { file: string; nav?: string; type?
   if (card.css) tech.css = card.css
   return {
     id: item.id,
+    key: qcKey(item),
     severity: item.level === 'error' ? 'red' : 'amber',
     headingKey: item.heading,
     title: card.title,
@@ -104,9 +109,12 @@ export function buildFixItems(input: {
   bookSections?: { file: string; nav?: string; type?: string }[]
   clientWritesAlt?: boolean
   ignoredIds?: Set<string>
+  /** findings closed by the page reader, by qcKey */
+  resolved?: Map<string, Resolution>
 }): FixListResult {
   const ignored = input.ignoredIds
   const items: FixItem[] = []
+  const decided: FixListResult['decided'] = []
   let hiddenAltCount = 0
   for (const section of input.sections) {
     for (const raw of section.items) {
@@ -114,6 +122,11 @@ export function buildFixItems(input: {
       const item = toItem(raw, input.bookSections)
       if (input.clientWritesAlt && item.fixKind === 'picture-words') {
         hiddenAltCount++
+        continue
+      }
+      const resolution = input.resolved?.get(item.key)
+      if (resolution) {
+        decided.push({ item, resolution })
         continue
       }
       items.push(item)
@@ -128,5 +141,5 @@ export function buildFixItems(input: {
   const red = items.filter((i) => i.severity === 'red').length
   const amber = items.length - red
   const status = red > 0 ? 'red' : amber > 0 ? 'amber' : 'green'
-  return { items, hiddenAltCount, counts: { red, amber }, status, headline: headline(red, amber) }
+  return { items, hiddenAltCount, counts: { red, amber }, decided, status, headline: headline(red, amber) }
 }

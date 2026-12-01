@@ -33,7 +33,7 @@ import { launchFile, type FileRole, type FlowLaunch } from './smart-drop.ts'
 import { AUTOSAVE_MS, beginBook, bookGeneration, clearSession, collectInputs, filesForRole, isPlain, saveNote, saveSession, stringList, type SavedSession } from './autosave.ts'
 import { settings, setSettings, houseSettings } from '../engine/settings.ts'
 import { ReviewBoard } from './ReviewBoard.tsx'
-import { buildQc } from '../engine/review/qc.ts'
+import { buildQc, type Resolution } from '../engine/review/qc.ts'
 import { buildFixItems } from './fix-items.ts'
 import { applyHtmlFix, bookMetaPatch, headingRoleFor, matchStyleKey, repackEpub, samePicture, sectionIndexFor, stampSectionTypes, type FixAction } from './fix-actions.ts'
 import { GatedDownload } from './GatedDownload.tsx'
@@ -138,6 +138,9 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
   const [navs, setNavs] = useState<Record<number, string>>({})
   const [types, setTypes] = useState<Record<number, SectionType>>({})
   const [ignoredIds, setIgnoredIds] = useState<Set<string>>(() => new Set())
+  /** checks the page reader closed, by qcKey; each can be undone from the Review board */
+  const [resolved, setResolved] = useState<Record<string, Resolution>>({})
+  const resolvedMap = useMemo(() => new Map(Object.entries(resolved)), [resolved])
   const [jumpToId, setJumpToId] = useState<{ id: string; seq: number }>()
   const [decideReq, setDecideReq] = useState(0)
   const [acked, setAcked] = useState<Set<string>>(new Set())
@@ -744,7 +747,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
       clientWritesAlt: choice?.clientWritesAlt ?? false,
       fileMeta: bundle.fileMeta,
       edits: {
-        meta, styles, alt, ai, navs, types, rules, fixedSettings, specPictures, acked: [...acked],
+        meta, styles, alt, ai, navs, types, rules, fixedSettings, specPictures, resolved, acked: [...acked],
         undo: undo.entries.map((e) => ({
           label: e.label,
           at: e.at,
@@ -768,6 +771,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
     if (isPlain(edits.fixedSettings)) setFixedSettings(edits.fixedSettings)
     if (Array.isArray(edits.specPictures)) setSpecPictures(edits.specPictures as SpecPicture[])
     if (Array.isArray(edits.acked)) setAcked(new Set(stringList(edits.acked)))
+    setResolved(isPlain(edits.resolved) ? (edits.resolved as unknown as Record<string, Resolution>) : {})
     setIgnoredIds(new Set(session.ignoredIds))
     rn.clear()
     rn.add(session.notes)
@@ -884,7 +888,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
       })
     }, AUTOSAVE_MS)
     return () => window.clearTimeout(saveTimer.current)
-  }, [step, docx, pdf, cover, bookDetails, meta, styles, alt, ai, navs, types, rules, fixedSettings, specPictures, ignoredIds, acked, rn.notes, undo.entries, saveTick])
+  }, [step, docx, pdf, cover, bookDetails, meta, styles, alt, ai, navs, types, rules, fixedSettings, specPictures, ignoredIds, resolved, acked, rn.notes, undo.entries, saveTick])
   const onSaveClose = () => {
     window.clearTimeout(saveTimer.current)
     const built = draft.current()
@@ -907,6 +911,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
         bookSections: sectionsNow,
         clientWritesAlt,
         ignoredIds,
+        resolved: resolvedMap,
       }).items
     : []
   const step2Needs = fixItemsToNeeds(step2Items)
@@ -931,7 +936,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
         <section className="card">
           <h2>2. Check and fix</h2>
           {result && report ? (
-            <ReviewBoard onFilesChange={onLayoutEdit} files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={sectionsNow} printPdf={pdf?.data} printPages={layout} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} onFixAction={onFixAction} jumpToId={jumpToId} onOpenDecide={() => setDecideReq((n) => n + 1)} />
+            <ReviewBoard onFilesChange={onLayoutEdit} files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={sectionsNow} printPdf={pdf?.data} printPages={layout} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} resolved={resolvedMap} onUndoResolved={(key) => setResolved(({ [key]: _gone, ...rest }) => rest)} onFixAction={onFixAction} jumpToId={jumpToId} onOpenDecide={() => setDecideReq((n) => n + 1)} />
           ) : busy ? (
             <ProgressCard title={jobCtrl.job.title} detail={jobCtrl.job.detail} step={jobCtrl.job.step} totalSteps={jobCtrl.job.totalSteps} done={jobCtrl.job.done} total={jobCtrl.job.total} onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined} />
           ) : (

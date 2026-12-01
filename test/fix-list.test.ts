@@ -164,3 +164,19 @@ test('the check screen leads with the problem list, collapsible Red/Amber groups
   assert.match(css, /\.fix-group/)
   assert.match(css, /\.count-pill/)
 })
+
+test('a finding the page reader resolved leaves the counts and is listed to undo; its key survives a rebuild', async () => {
+  const { qcKey } = await import('../src/engine/review/qc.ts')
+  const mk = (id: string, n: number) => item({ id, rule: 'TXT-006', kind: 'Styled runs', file: 'ch1.xhtml', page: '12', msg: `A bold run holds only “(${n})” on page ${n}.` })
+  const key = qcKey(mk('f1', 1))
+  assert.equal(qcKey(mk('f99', 7)), key, 'ids and the numbers and quoted words in the message do not change the key')
+  assert.notEqual(qcKey({ ...mk('f1', 1), page: '13' }), key)
+  assert.notEqual(qcKey({ ...mk('f1', 1), rule: 'TXT-010' }), key)
+  const s = section('formatting', [mk('f1', 1), item({ id: 'f2', msg: 'Another look.' })])
+  const resolution = { how: 'ai' as const, role: 'Epigraph', sources: ['rule', 'det'], p: 0.91, blocks: ['p12.b03'], rule: 'centred' }
+  const r = buildFixItems({ sections: [s], resolved: new Map([[key, resolution]]) })
+  assert.equal(r.counts.amber, 1)
+  assert.deepEqual(r.items.map((i) => i.id), ['f2'])
+  assert.deepEqual(r.decided.map((d) => [d.item.id, d.resolution.role]), [['f1', 'Epigraph']])
+  assert.equal(buildFixItems({ sections: [s], resolved: new Map() }).counts.amber, 2, 'undo: the item is back')
+})
