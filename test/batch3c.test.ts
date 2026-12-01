@@ -151,7 +151,7 @@ test('a raised digit joins its line; a list number at the margin stays a line', 
   assert.equal(kept.length, 2)
 })
 
-test('small-cap tokens are wide lowercase words, and the EPUB span uppercases them', async () => {
+test('small-cap tokens are wide lowercase words, and the EPUB span keeps those letters', async () => {
   const tokens = smallCapTokens([
     { text: 'politicas publicas en el valle', avg: 385 },
     { text: 'uaem', avg: 603 },
@@ -192,7 +192,7 @@ test('small-cap tokens are wide lowercase words, and the EPUB span uppercases th
     cover: { name: 'cover.png', data: COVER },
   }, nodeRaster)
   const html = [...built.files].filter(([path]) => path.endsWith('.xhtml')).map(([, d]) => text(d)).join('\n')
-  assert.match(html, /<span class="small-caps">UAEM<\/span>/)
+  assert.match(html, /<span class="small-caps">uaem<\/span>/)
   assert.match(html, /<sup>1<\/sup>/)
   assert.equal(built.review.filter((r) => r.msg.startsWith('TXT-007:')).length, 0)
   const css = built.files.get('OEBPS/css/style.css')

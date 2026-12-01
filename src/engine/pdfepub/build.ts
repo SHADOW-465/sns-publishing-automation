@@ -3,7 +3,7 @@ import { extractFootnotes } from './notes.ts'
 import { noteRef, noteLabel, figureWrap, longDescHtml } from '../epub/markup.ts'
 import { isBoldFont, joinRaisedLines, markSmallCapPhrases, markSmallCapRuns, repairOrdinalHtml, type ImgBox, type FillBox } from '../pdf/layout.ts'
 import { decodeFrameMask, detectVectorRegions, type FrameSlices } from '../pdf/decor.ts'
-import { smallCapsSpan } from '../indesign/inline.ts'
+
 import { imageObject, sampleInkRatio, type Raster } from '../pdf/raster.ts'
 import { esc } from '../xml.ts'
 import { labelsFor, sectionTypeOf, SECTION_META, type SectionType } from '../epub/locale.ts'
@@ -187,14 +187,13 @@ function autolink(escaped: string) {
 }
 
 const noteMark = (id: number, label: string) => noteRef(`#fn-${id}`, `fnr-${id}`, esc(label))
-/** Set for the duration of one build. Small-caps uppercasing follows the book language. */
-let bookLang = 'en'
 const segsOf = (l: PLine, bodyItalic = false): Seg[] => l.replaceWith ? [{ t: l.replaceWith }] : l.runs.map((r) => {
   if (r.noteId) return { t: noteMark(r.noteId, r.text.trim()), raw: true }
   const bit = r.text.trim()
   if (bit && r.sup) return { t: `<sup>${esc(bit)}</sup>`, raw: true }
   if (bit && r.sub) return { t: `<sub>${esc(bit)}</sub>`, raw: true }
-  if (bit && r.sc) return { t: smallCapsSpan(r.text, bookLang), raw: true }
+  // the PDF's own letters; small caps is font-variant only (span.small-caps), never a case change
+  if (bit && r.sc) return { t: `<span class="small-caps">${esc(r.text)}</span>`, raw: true }
   if (bit && r.scFont && /\p{Ll}/u.test(r.text)) {
     let h = `<span class="sc">${esc(r.text)}</span>`
     if (r.italic !== bodyItalic && r.italic) h = `<em>${h}</em>`
@@ -404,7 +403,6 @@ export function pdfImgHtml(name: string, choice: AltChoice, className = '', lang
 export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: Raster): Promise<PdfBuildResult> {
   // the Book_Details sheet's language first, then the language the PDF gives (lang.ts bookLanguage)
   const meta = { ...input.meta, language: languageTag(settings().bookDetails?.language) ?? input.meta.language }
-  bookLang = meta.language || 'en'
   resetFontUse()
   const L = labelsFor(meta.language)
   const review: ReviewItem[] = []
@@ -769,7 +767,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     let html = segHtml(p.segs)
     if (!html) return
     // a page marker at the start stays before the drop cap, so the first word is not split ("I|n this")
-    if (p.dropcap) html = html.replace(/^((?:<span[^>]*epub:type="pagebreak"[^>]*\/>)*)/, `$1<span class="dropcap">${esc(p.dropcap.length === 1 ? p.dropcap.toLocaleUpperCase() : p.dropcap)}</span>`)
+    if (p.dropcap) html = html.replace(/^((?:<span[^>]*epub:type="pagebreak"[^>]*\/>)*)/, `$1<span class="dropcap">${esc(p.dropcap)}</span>`)
     const sec = cur
     // every line of a block set in from the margin, together (a quotation in a smaller face): an extract, not a paragraph
     const block = (p.kind === 'text' || p.kind === 'body') && !!p.ls && p.ls.length >= 2 && p.ls.every((x) => Math.abs(x.x0 - p.ls![0].x0) < 2 && x.col === p.ls![0].col) && p.ls[0].x0 - p.ls[0].col >= step * 0.5
