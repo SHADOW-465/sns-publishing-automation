@@ -1,0 +1,193 @@
+// The preview as a click-in editor. Click a block, then use the bar (or Enter to split a line, Backspace at the start to join it with the one
+// before). Layout, formatting and structure are editable; the words are locked: no key, paste, drop or IME input reaches the text, and the
+// letters of every page are checked against the book as loaded before anything is exported (engine/editor/lock.ts).
+import { useRef, useState } from 'react'
+import type { Files } from '../engine/zip.ts'
+import { Preview, type PreviewHighlight } from './Preview.tsx'
+import { sessionFor } from '../engine/editor/state.ts'
+import { blocksOf } from '../engine/editor/blocks.ts'
+import { allowInputType, keyIntent } from '../engine/editor/lock.ts'
+import { ROLES, ROLE_LABEL, roleOf, textOffsetIn, type Align, type EditAction, type Role } from '../engine/editor/ops.ts'
+import { fontsUsed, stackOfChoice } from '../engine/fonts/substitutes.ts'
+
+const ALIGNS: { value: Align; label: string; mark: string }[] = [
+  { value: 'left', label: 'Align left', mark: '⬅' },
+  { value: 'center', label: 'Centre', mark: '↔' },
+  { value: 'right', label: 'Align right', mark: '➡' },
+  { value: 'justify', label: 'Justify', mark: '☰' },
+]
+export const EDITOR_TARGET = 'layout-editor'
+
+export function EditablePreview({ files, file, base, anchor, highlight, onFiles }: {
+  files: Files
+  /** the page, relative to `base` */
+  file: string
+  base?: string
+  anchor?: string
+  highlight?: PreviewHighlight
+  /** the book's files after an edit: the caller makes them the book that is shown and exported */
+  onFiles: (files: Files) => void
+}) {
+  const path = (base ?? 'OEBPS/') + file
+  const [sel, setSel] = useState<number>()
+  const [role, setRole] = useState<Role>('body')
+  const [msg, setMsg] = useState('')
+  const [progress, setProgress] = useState<{ done: number; total: number }>()
+  const [, bump] = useState(0)
+  const selRef = useRef<number | undefined>(undefined)
+  const caretRef = useRef<number | undefined>(undefined)
+  const scrollRef = useRef<number | undefined>(undefined)
+  const frameRef = useRef<HTMLIFrameElement | null>(null)
+  // the listeners live as long as the loaded page: they read what they need through refs
+  const live = useRef({ files, path, onFiles })
+  live.current = { files, path, onFiles }
+  const fonts = fontsUsed().map((c) => ({ label: c.facts.family, stack: stackOfChoice(c) }))
+
+  const mark = (doc: Document) => {
+    for (const el of doc.querySelectorAll('[data-sns-sel]')) (el as HTMLElement).style.outline = '', el.removeAttribute('data-sns-sel')
+    const el = selRef.current === undefined ? undefined : blocksOf(doc)[selRef.current]
+    if (!el) return
+    ;(el as HTMLElement).style.outline = '2px solid #2563eb'
+    el.setAttribute('data-sns-sel', '1')
+    setRole(roleOf(el))
+  }
+
+  const run = (action: EditAction, label: string) => {
+    const at = selRef.current
+    if (at === undefined) return setMsg('Click a block in the preview first, then choose what to change.')
+    try {
+      const s = sessionFor(live.current.files)
+      scrollRef.current = frameRef.current?.contentWindow?.scrollY
+      const next = s.apply(live.current.path, at, action, label)
+      selRef.current = next
+      setSel(next)
+      caretRef.current = undefined
+      setMsg('')
+      live.current.onFiles(s.files)
+    } catch (e) {
+      setMsg((e as Error).message)
+    }
+  }
+  const split = () => {
+    if (caretRef.current === undefined) return setMsg('Click inside the text where the line should break, then press Enter (or Split line).')
+    run({ type: 'split', offset: caretRef.current }, 'Split line')
+  }
+  const joinNext = () => run({ type: 'join' }, 'Join with next')
+  const joinPrevious = () => {
+    const at = selRef.current
+    if (!at) return setMsg('This is the first block on the page: there is nothing before it to join with.')
+    selRef.current = at - 1
+    run({ type: 'join' }, 'Join with previous')
+  }
+  const undoRedo = (which: 'undo' | 'redo') => {
+    const s = sessionFor(live.current.files)
+    scrollRef.current = frameRef.current?.contentWindow?.scrollY
+    if (!(which === 'undo' ? s.undo() : s.redo())) return setMsg(which === 'undo' ? 'Nothing to undo.' : 'Nothing to redo.')
+    setMsg('')
+    live.current.onFiles(s.files)
+  }
+  const similar = async () => {
+    const at = selRef.current
+    if (at === undefined) return setMsg('Click a block first. Its look is copied onto blocks that were detected the same way.')
+    try {
+      const s = sessionFor(live.current.files)
+      scrollRef.current = frameRef.current?.contentWindow?.scrollY
+      setProgress({ done: 0, total: 1 })
+      const n = await s.applyToSimilar(live.current.path, at, (done, total) => setProgress({ done, total }))
+      setMsg(n ? `Applied to ${n} similar block${n === 1 ? '' : 's'}.` : 'No other block was detected the same way.')
+      if (n) live.current.onFiles(s.files)
+    } catch (e) {
+      setMsg((e as Error).message)
+    } finally {
+      setProgress(undefined)
+    }
+  }
+
+  const attach = (frame: HTMLIFrameElement) => {
+    frameRef.current = frame
+    const doc = frame.contentDocument
+    if (!doc) return
+    if (scrollRef.current !== undefined) frame.contentWindow?.scrollTo(0, scrollRef.current)
+    mark(doc)
+    const caret = () => {
+      const s = doc.getSelection()
+      const b = selRef.current === undefined ? undefined : blocksOf(doc)[selRef.current]
+      caretRef.current = b && s && s.rangeCount && s.isCollapsed && s.anchorNode && b.contains(s.anchorNode) ? textOffsetIn(b, s.anchorNode, s.anchorOffset) : undefined
+    }
+    doc.addEventListener('click', (e) => {
+      e.preventDefault() // links in the book do not leave the page
+      const t = e.target as Node
+      const i = blocksOf(doc).findIndex((b) => b === t || b.contains(t))
+      if (i < 0) return
+      selRef.current = i
+      setSel(i)
+      caret()
+      sessionFor(live.current.files).select(live.current.path, i)
+      mark(doc)
+    })
+    doc.addEventListener('selectionchange', caret)
+    // layer 1 of the word lock: nothing typed, pasted, cut, dropped or composed reaches the text
+    const stop = (e: Event) => e.preventDefault()
+    doc.addEventListener('beforeinput', (e) => { if (!allowInputType((e as InputEvent).inputType)) e.preventDefault() })
+    for (const t of ['paste', 'cut', 'drop', 'dragstart', 'compositionstart', 'compositionupdate']) doc.addEventListener(t, stop)
+    doc.addEventListener('keydown', (e) => {
+      const intent = keyIntent(e, caretRef.current === 0)
+      if (intent === 'move' || intent === 'copy') return
+      e.preventDefault()
+      if (intent === 'split') split()
+      else if (intent === 'join-previous') joinPrevious()
+      else if (intent === 'undo' || intent === 'redo') undoRedo(intent)
+    })
+  }
+
+  const s = sessionFor(files)
+  const btn = (label: string, onClick: () => void, extra: { on?: boolean; text?: string } = {}) => (
+    <button type="button" className={extra.on ? 'on' : undefined} aria-label={label} title={label} onClick={onClick}>{extra.text ?? label}</button>
+  )
+  return (
+    <div className="layout-editor" id={EDITOR_TARGET}>
+      <div className="editor-bar" role="toolbar" aria-label="Layout editor">
+        <span className="editor-group" role="group" aria-label="Alignment">
+          {ALIGNS.map((a) => btn(a.label, () => run({ type: 'align', value: a.value }, a.label), { text: a.mark }))}
+        </span>
+        <span className="editor-group" role="group" aria-label="Style">
+          {btn('Bold', () => run({ type: 'style', prop: 'bold' }, 'Bold'), { text: 'B' })}
+          {btn('Italic', () => run({ type: 'style', prop: 'italic' }, 'Italic'), { text: 'I' })}
+          {btn('Small caps', () => run({ type: 'style', prop: 'smallCaps' }, 'Small caps'), { text: 'Sc' })}
+          {btn('Indent more', () => run({ type: 'indent', delta: 1 }, 'Indent'), { text: '→|' })}
+          {btn('Indent less', () => run({ type: 'indent', delta: -1 }, 'Indent less'), { text: '|←' })}
+        </span>
+        <label className="editor-select">
+          <span>Font</span>
+          <select aria-label="Font" value="" onChange={(e) => e.target.value !== '' && run({ type: 'font', value: e.target.value === '-' ? '' : e.target.value }, 'Font')}>
+            <option value="">Choose…</option>
+            <option value="-">Book default</option>
+            {fonts.map((f) => <option key={f.stack} value={f.stack}>{f.label}</option>)}
+            <option value="serif">Serif</option>
+            <option value="sans-serif">Sans-serif</option>
+          </select>
+        </label>
+        <label className="editor-select">
+          <span>Role</span>
+          <select aria-label="Role" value={role} onChange={(e) => run({ type: 'role', value: e.target.value as Role }, ROLE_LABEL[e.target.value as Role])}>
+            {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
+          </select>
+        </label>
+        <span className="editor-group" role="group" aria-label="Structure">
+          {btn('Split line at the cursor (Enter)', split, { text: 'Split line' })}
+          {btn('Join with the next block', joinNext, { text: 'Join with next' })}
+          {btn('Apply this look to similar blocks', () => void similar(), { text: 'Apply to similar' })}
+          {btn('The layout of this block is right as it is', () => { if (selRef.current === undefined) setMsg('Click a block first.'); else (s.acceptLayout(path, selRef.current), setMsg('Recorded: this layout is right.')) }, { text: 'Layout is right' })}
+        </span>
+        <span className="editor-group" role="group" aria-label="History">
+          {btn('Undo', () => undoRedo('undo'), { text: s.canUndo ? `Undo ${s.lastLabel ?? ''}`.trim() : 'Undo' })}
+          {btn('Redo', () => undoRedo('redo'), { text: 'Redo' })}
+        </span>
+      </div>
+      <p className="note small" role="status">
+        {progress ? <><progress value={progress.done} max={progress.total} /> Applying: page {progress.done} of {progress.total}…</> : msg || (sel === undefined ? 'Click a block to edit its layout. The words themselves cannot be changed here.' : `Block ${sel + 1} selected. Enter splits the line at the cursor; Backspace at the start joins it with the one before.`)}
+      </p>
+      <Preview files={files} base={base} file={file} anchor={anchor} highlight={highlight} onFrameLoad={(f) => { attach(f); bump((n) => n + 1) }} />
+    </div>
+  )
+}

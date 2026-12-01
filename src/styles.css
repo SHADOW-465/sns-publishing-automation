@@ -710,3 +710,9 @@ button.fix-open strong { font-size: 15px; color: var(--ink); }
   .qc-grid { grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); }
   .qc-pane { position: sticky; top: 12px; }
 }
+
+/* click-in layout editor (EditablePreview): a sticky bar over the preview */
+.layout-editor .editor-bar { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; background: var(--sunk); border: 1px solid var(--rule); border-radius: 10px; padding: 6px 8px; margin: 0 0 8px; }
+.layout-editor .editor-group { display: inline-flex; gap: 4px; }
+.layout-editor .editor-bar button { min-width: 32px; padding: 4px 8px; }
+.layout-editor .editor-select { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }

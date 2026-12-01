@@ -16,6 +16,7 @@ import { jobChoice } from './job-choice.ts'
 import { plainCard } from './plain-cards.ts'
 import { plainLocation } from './plain-words.ts'
 import { Preview, type PreviewHighlight } from './Preview.tsx'
+import { EditablePreview } from './EditablePreview.tsx'
 import { PdfPagePreview } from './PdfPagePreview.tsx'
 import { ComparePrint, flaggedPages } from './wizard.tsx'
 
@@ -58,7 +59,7 @@ function pdfSpot(i: QcItem, box: PdfBox | undefined, pdf: PdfQcProps): { page: n
   return { page, box: matched, banner: pageWide ? plainCard(i.msg, i.rule).title : undefined, tone: i.level === 'error' ? 'red' : 'amber' }
 }
 
-export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, left, pdf, sections, clientWritesAlt, ignoredIds, onFixAction, printPdf, printPages, onAddPrintPdf, extraTech, headerAction, jumpToId, onOpenDecide }: {
+export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, left, pdf, sections, clientWritesAlt, ignoredIds, onFixAction, printPdf, printPages, onAddPrintPdf, extraTech, headerAction, jumpToId, onOpenDecide, onFilesChange }: {
   files?: Files
   base?: string
   report?: CheckReport
@@ -87,6 +88,8 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
   jumpToId?: { id: string; seq: number }
   /** Opens the Must-Decide popup from the traffic-light bar. */
   onOpenDecide?: (needs: Need[]) => void
+  /** The book's files after a layout edit. Given: the book page can be edited in place (words stay locked). Omitted: read-only. */
+  onFilesChange?: (files: Files) => void
 }) {
   const headings = useMemo(
     () => (pdf ? buildPdfQc({ review: pdf.review, left: pdf.left ?? left }) : buildQc({ files: files!, base, report: report!, review, ec, a11y, left })),
@@ -96,6 +99,7 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
   const [pdfAt, setPdfAt] = useState(0)
   const [spot, setSpot] = useState<{ page: number; box?: PdfBox; banner?: string; tone: 'red' | 'amber' }>()
   const [view, setView] = useState<'book' | 'print'>('book')
+  const [editing, setEditing] = useState(false)
   const writesAlt = clientWritesAlt ?? jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt
   const pane = useRef<HTMLElement>(null)
   const done = (pdf?.review ?? review ?? []).filter((r) => r.level === 'info')
@@ -218,7 +222,12 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
                   <p className="small" role="status">
                     {at?.file ? <>Showing {plainLocation(at.file, at.page, sections)}</> : file ? <>Book page. Click a problem to mark it.</> : <span className="muted">Click a problem to see its page.</span>}
                   </p>
-                  {files && file && <Preview files={files} base={base} file={file} anchor={at?.anchor} highlight={highlight} />}
+                  {onFilesChange && (
+                    <button type="button" className={editing ? 'on' : ''} aria-pressed={editing} onClick={() => setEditing((v) => !v)}>{editing ? 'Done editing layout' : 'Edit layout'}</button>
+                  )}
+                  {files && file && (editing && onFilesChange
+                    ? <EditablePreview files={files} base={base} file={file} anchor={at?.anchor} highlight={highlight} onFiles={onFilesChange} />
+                    : <Preview files={files} base={base} file={file} anchor={at?.anchor} highlight={highlight} />)}
                 </>
               )}
             </>

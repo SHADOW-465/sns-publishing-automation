@@ -15,7 +15,7 @@ function scrollPreview(frame: HTMLIFrameElement | null, anchor?: string) {
 
 /** Renders one XHTML file of an EPUB with its own stylesheets and images (sandboxed, no scripts).
  *  `file` is relative to `base` (our EPUBs keep everything in OEBPS/; others may not). */
-export function Preview({ files, file, base = 'OEBPS/', anchor, highlight }: { files: Files; file?: string; base?: string; anchor?: string; highlight?: PreviewHighlight }) {
+export function Preview({ files, file, base = 'OEBPS/', anchor, highlight, onFrameLoad }: { files: Files; file?: string; base?: string; anchor?: string; highlight?: PreviewHighlight; /** the page (re)loaded: the editor attaches its listeners here */ onFrameLoad?: (frame: HTMLIFrameElement) => void }) {
   const images = useMemo(() => [...files].filter(([p]) => /\.(jpe?g|png|gif|svg|webp)$/i.test(p)), [files])
   const urls = useObjectUrls(images)
 
@@ -56,7 +56,7 @@ export function Preview({ files, file, base = 'OEBPS/', anchor, highlight }: { f
       title={`Preview of ${file}`}
       sandbox="allow-same-origin"
       srcDoc={doc}
-      onLoad={(e) => scrollPreview(e.currentTarget, anchor)}
+      onLoad={(e) => (scrollPreview(e.currentTarget, anchor), onFrameLoad?.(e.currentTarget))}
     />
   )
 }

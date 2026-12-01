@@ -121,6 +121,10 @@ const q = (s: string) => `"${s.replace(/"/g, '')}"`
 export function fontStack(raw: string): string {
   const c = chooseFont(raw, fontFlagsByName.get(cleanFont(raw)))
   if (!used.has(c.facts.psFamily)) used.set(c.facts.psFamily, c)
+  return stackOfChoice(c)
+}
+/** the font-family value for a choice already made (the editor's font list) */
+export function stackOfChoice(c: FontChoice): string {
   const names = [...new Set([c.facts.family, c.facts.psFamily])].map(q)
   return [...names, ...(c.fallback ? [q(c.fallback.family)] : []), c.generic].join(', ')
 }

@@ -25,6 +25,8 @@ import { readRequirements } from '../engine/spec/requirements.ts'
 import type { WordBook } from '../engine/wordepub/read.ts'
 import { jobChoice, profileFor } from './job-choice.ts'
 import { PublisherSuggestion } from './PublisherSuggestion.tsx'
+import { lockFor, reapplyEdits, resetEditing } from '../engine/editor/state.ts'
+import { zipEpub } from '../engine/zip.ts'
 import { launchFile, type FileRole, type FlowLaunch } from './smart-drop.ts'
 import { AUTOSAVE_MS, beginBook, bookGeneration, clearSession, collectInputs, filesForRole, isPlain, saveNote, saveSession, stringList, type SavedSession } from './autosave.ts'
 import { settings, setSettings, houseSettings } from '../engine/settings.ts'
@@ -214,6 +216,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
     const detailsNow = src && 'bookDetails' in src ? src.bookDetails : bookDetails
     return run(docxNow ? 'Reading the Word manuscript' : 'Reading the print pages', async ({ update, check }) => {
       setResult(undefined)
+      resetEditing()
       setLayout(undefined)
       setAlt({})
       setAi({})
@@ -374,6 +377,10 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
       const sections = r.sections.map((s, i) => (typeNow[i] ? { ...s, type: typeNow[i] } : s))
       built = touched ? { ...r, files, sections, epub: repackEpub(files) } : { ...r, sections }
     }
+    // layout edits made in the editor are replayed onto the rebuilt files; the rebuilt words are the new baseline
+    const re = reapplyEdits(built)
+    built = re.result
+    if (re.skipped.length) setNotice(`${re.skipped.length} layout edit${re.skipped.length === 1 ? '' : 's'} could not be re-applied because that text changed in the rebuild.`)
     setResult(built)
     // `alt` stays the reviewer's own text. Copying the resolved description in here would make the
     // next build treat a spec row, an image-file text, or an AI draft as something the reviewer typed.
@@ -902,7 +909,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
         <section className="card">
           <h2>2. Check and fix</h2>
           {result && report ? (
-            <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={sectionsNow} printPdf={pdf?.data} printPages={layout} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} onFixAction={onFixAction} jumpToId={jumpToId} onOpenDecide={() => setDecideReq((n) => n + 1)} />
+            <ReviewBoard onFilesChange={(files) => setResult((r) => r && { ...r, files, epub: zipEpub(files) })} files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={sectionsNow} printPdf={pdf?.data} printPages={layout} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} onFixAction={onFixAction} jumpToId={jumpToId} onOpenDecide={() => setDecideReq((n) => n + 1)} />
           ) : busy ? (
             <ProgressCard title={jobCtrl.job.title} detail={jobCtrl.job.detail} step={jobCtrl.job.step} totalSteps={jobCtrl.job.totalSteps} done={jobCtrl.job.done} total={jobCtrl.job.total} onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined} />
           ) : (
@@ -1113,7 +1120,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
             </p>
           )}
           <div className="row">
-            <GatedDownload gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} onBackToFix={() => setStep(1)} busy={!!busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} ctx={{ client: chosenClient(meta.publisher), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
+            <GatedDownload textLock={() => lockFor(result.files)} gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} onBackToFix={() => setStep(1)} busy={!!busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} ctx={{ client: chosenClient(meta.publisher), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
           </div>
           {gate && gate.fixes.length + gate.checks.length > 0 && (
             <details className="flow-fold">

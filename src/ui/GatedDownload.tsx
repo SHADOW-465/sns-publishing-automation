@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { download } from './shared.tsx'
 import { Icon } from './icons.tsx'
 import { actorName, hasSignedInName } from './SpecStep.tsx'
-import { highlightNeeds } from './NeedsDialog.ts'
+import { highlightNeeds, NeedsDialog } from './NeedsDialog.ts'
+import { textProblemLine, type TextLockResult, type TextProblem } from '../engine/editor/lock.ts'
+import { EDITOR_TARGET } from './EditablePreview.tsx'
 import { reviewNotesName } from '../engine/review/decisions.ts'
 import { continueAnyway, draftFileName, gateReport, MIN_REASON, type ExportGate, type GateIssue, type GateOverride } from '../engine/check/exportgate.ts'
 import { settings } from '../engine/settings.ts'
@@ -27,7 +29,9 @@ function forVerdict(gate: ExportGate, clientWritesAlt?: boolean): ExportGate {
   return { ...gate, fixes, checks, blocked: fixes.length > 0 }
 }
 
-export function GatedDownload({ gate, data, name, type, ctx, notes, onFix, onBackToFix, busy, clientWritesAlt }: {
+export function GatedDownload({ textLock, gate, data, name, type, ctx, notes, onFix, onBackToFix, busy, clientWritesAlt }: {
+  /** the word lock: the letters of the pages against the book as loaded. A difference refuses the download (no override: the words are the book's). */
+  textLock?: () => TextLockResult
   /** undefined while the checks are still running */
   gate: ExportGate | undefined
   data: Uint8Array
@@ -50,6 +54,14 @@ export function GatedDownload({ gate, data, name, type, ctx, notes, onFix, onBac
   const [err, setErr] = useState('')
   const [override, setOverride] = useState<GateOverride>()
   const [afterFix, setAfterFix] = useState(false)
+  const [textProblems, setTextProblems] = useState<TextProblem[]>()
+  /** true (and the Needs dialog opens) when a page's letters differ from the book as loaded */
+  const refusedByTextLock = () => {
+    const r = textLock?.()
+    if (!r || r.ok) return false
+    setTextProblems(r.problems)
+    return true
+  }
   const actorRef = useRef<HTMLInputElement>(null)
   const reasonRef = useRef<HTMLInputElement>(null)
   const fixPending = useRef(false) // one Fix with AI gives one download, even when the gate changes twice while it settles
@@ -60,6 +72,7 @@ export function GatedDownload({ gate, data, name, type, ctx, notes, onFix, onBac
     if (!afterFix || busy || !gate || !fixPending.current) return
     fixPending.current = false
     setAfterFix(false)
+    if (refusedByTextLock()) return
     void (async () => {
       const viewNow = forVerdict(gate, clientWritesAlt)
       const typed = reason.trim().replace(/\s+/g, ' ')
@@ -93,6 +106,7 @@ export function GatedDownload({ gate, data, name, type, ctx, notes, onFix, onBac
     if (notes) setTimeout(() => download(notes(o), notesName, 'text/plain'), 400) // the notes ride along as a second file; the button beside Download gives them again
   }
   const proceed = async () => {
+    if (refusedByTextLock()) return
     if (isRed && !override) {
       if (!actor.trim()) {
         setErr('Type your name first: an override is recorded with who made it.')
@@ -148,6 +162,16 @@ export function GatedDownload({ gate, data, name, type, ctx, notes, onFix, onBac
           <button onClick={myself}>I’ll fix it myself</button>
           <button onClick={() => proceed()}>Continue anyway</button>
         </span>
+      )}
+      {textProblems && (
+        <NeedsDialog
+          headline="The words no longer match the book"
+          intro="The download is stopped: only layout may change in the editor, never a letter. Undo the change, or go to the editor."
+          // ids starting with file: are not decisions, so the dialog offers no Fix with AI / Continue anyway
+          needs={textProblems.map((p, i) => ({ id: `file:text-${i}`, label: textProblemLine(p), group: 'page', kind: 'choice' as const, target: EDITOR_TARGET }))}
+          onClose={() => setTextProblems(undefined)}
+          onGoTo={() => onBackToFix?.()}
+        />
       )}
       {override && <p className="muted small">Draft copy saved. The open problems are in the review notes.</p>}
       {isAmber && <p className="muted small">Look through the list above, then build again for a final book.</p>}

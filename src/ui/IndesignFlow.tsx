@@ -8,7 +8,7 @@ import { CANCEL_MESSAGE, useJob, type JobPatch } from './use-job.ts'
 import { useUndo } from './use-undo.ts'
 import { useHouseSettings } from './use-settings.ts'
 import type { ValidatorResult } from '../engine/check/gate.ts'
-import { unzip, text } from '../engine/zip.ts'
+import { unzip, text, zipEpub } from '../engine/zip.ts'
 import { analyzeSteps, build, usePdfPictures, type Analysis, type BuildResult, type ImageChoice } from '../engine/indesign/build.ts'
 import { ALT_SOURCE_LABEL, decorativeReason, isPlaceholderAlt, matchSpecPicture, needsLongDescription, settleAlt } from '../engine/epub/alt.ts'
 import { draftPictureAlts, mimeOf, visionConfig } from '../engine/epub/alt-ai.ts'
@@ -42,6 +42,7 @@ import { setSettings, houseSettings, settings } from '../engine/settings.ts'
 import { outputViolations } from '../engine/output/standards.ts'
 import { jobChoice, profileFor } from './job-choice.ts'
 import { PublisherSuggestion } from './PublisherSuggestion.tsx'
+import { lockFor, reapplyEdits, resetEditing } from '../engine/editor/state.ts'
 import { launchFile, type FileRole, type FlowLaunch } from './smart-drop.ts'
 import { AUTOSAVE_MS, beginBook, bookGeneration, clearSession, collectInputs, filesForRole, isPlain, saveNote, saveSession, stringList, type SavedSession } from './autosave.ts'
 import { specHash } from '../engine/spec/layers.ts'
@@ -236,6 +237,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
       setMeta(metaNow)
       setImages(a.images)
       setResult(undefined)
+      resetEditing()
       setTypes({})
       setNavs({})
       setIgnoredIds(new Set())
@@ -326,8 +328,12 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
         update({ step: 1, totalSteps: 4, title: 'Building the e-book preview', detail: 'Large books can take a minute or two', done: 1, total: 4 })
         await new Promise((r) => setTimeout(r, 30))
         check()
-        const r = build(analysisNow, { styles: stylesNow, meta: metaNow, images: imagesNow, cover: coverNow ? { name: coverNow.name, data: coverNow.data } : undefined, printPages: pagesNow, sectionTypes: typesNow, sectionNav: navsNow })
+        const built0 = build(analysisNow, { styles: stylesNow, meta: metaNow, images: imagesNow, cover: coverNow ? { name: coverNow.name, data: coverNow.data } : undefined, printPages: pagesNow, sectionTypes: typesNow, sectionNav: navsNow })
         check()
+        // layout edits made in the editor are replayed onto the rebuilt files; the rebuilt words are the new baseline
+        const re = reapplyEdits(built0)
+        const r = re.result
+        if (re.skipped.length) setNotice(`${re.skipped.length} layout edit${re.skipped.length === 1 ? '' : 's'} could not be re-applied because that text changed in the rebuild.`)
         setResult(r)
         update({ step: 2, totalSteps: 4, title: 'Checking the e-book', detail: undefined, done: 2, total: 4 })
         await new Promise((r) => setTimeout(r, 30))
@@ -846,7 +852,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
         <section className="card">
           <h2>2. Check and fix</h2>
           {result && report ? (
-            <ReviewBoard files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow(true)} sections={liveSections} printPdf={pdf?.data} printPages={printPages} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} onFixAction={onFixAction} jumpToId={jumpToId} onOpenDecide={() => setDecideReq((n) => n + 1)} />
+            <ReviewBoard onFilesChange={(files) => setResult((r) => r && { ...r, files, epub: zipEpub(files) })} files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow(true)} sections={liveSections} printPdf={pdf?.data} printPages={printPages} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} onFixAction={onFixAction} jumpToId={jumpToId} onOpenDecide={() => setDecideReq((n) => n + 1)} />
           ) : busy ? (
             <ProgressCard title={jobCtrl.job.title} detail={jobCtrl.job.detail} step={jobCtrl.job.step} totalSteps={jobCtrl.job.totalSteps} done={jobCtrl.job.done} total={jobCtrl.job.total} onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined} />
           ) : (
@@ -1049,7 +1055,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
             </p>
           )}
           <div className="row">
-            <GatedDownload gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} onBackToFix={() => setStep(1)} busy={!!busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} ctx={{ client: chosenClient(meta.publisher), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
+            <GatedDownload textLock={() => lockFor(result.files)} gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} onBackToFix={() => setStep(1)} busy={!!busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} ctx={{ client: chosenClient(meta.publisher), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
             <button onClick={() => rebuild()} disabled={!!busy}>Build and check again</button>
           </div>
           {decision && spec && (
