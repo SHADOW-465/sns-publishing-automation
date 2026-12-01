@@ -1,7 +1,7 @@
 import { type PdfBook, type PLine, type PdfRole, type PdfStyleInfo, columnStarts, columnOf, titleCase } from './analyze.ts'
 import { extractFootnotes } from './notes.ts'
 import { noteRef, noteLabel, figureWrap, longDescHtml } from '../epub/markup.ts'
-import { isBoldFont, joinRaisedLines, markSmallCapRuns, repairOrdinalHtml, type ImgBox, type FillBox } from '../pdf/layout.ts'
+import { isBoldFont, joinRaisedLines, markSmallCapPhrases, markSmallCapRuns, repairOrdinalHtml, type ImgBox, type FillBox } from '../pdf/layout.ts'
 import { detectVectorRegions, maskToTransparentPng } from '../pdf/decor.ts'
 import { smallCapsSpan } from '../indesign/inline.ts'
 import { imageObject, sampleInkRatio, type Raster } from '../pdf/raster.ts'
@@ -319,6 +319,11 @@ export function openerHeadSpanStyle(line: PLine, titleLine: PLine | undefined, i
       decls.push(`letter-spacing:${ls}em;`)
     }
   }
+  // the gap above the title: baseline to baseline in print, less what two stacked lines give by themselves (label descent + title ascent)
+  if (isLabel && titleLine && line.size > 0 && titleLine.page === line.page) {
+    const extraEm = (titleLine.base - line.base - (0.25 * line.size + 0.95 * titleLine.size)) / line.size
+    if (extraEm >= 0.15) decls.push(`margin-bottom:${Math.min(3, Math.round(extraEm * 100) / 100)}em;`)
+  }
   if (titleLine && titleLine.size > 0 && line.size > 0) {
     const digitsOnly = !isLabel && /^\d+$/.test(txt)
     if (digitsOnly) {
@@ -364,6 +369,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   if (!book.footnotes) for (const p of book.pages) {
     p.lines = joinRaisedLines(p.lines)
     if (p.scTokens?.length) markSmallCapRuns(p.lines, p.scTokens)
+    if (p.scPhrases?.length) markSmallCapPhrases(p.lines, p.scPhrases)
   }
   let smallCapsRuns = 0
   for (const p of book.pages) for (const l of p.lines) for (const r of l.runs) if (r.sc && r.text.trim()) smallCapsRuns += 1
@@ -1675,6 +1681,8 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       // PREFACE, FOREWORD, PART I) keeps its own block line and relative print size above the title through any rename.
       let labelHtml: string | undefined
       let labelStyleStr = ''
+      // a labelled heading that is not a chapter ("INTRODUCTION" above "Immune Nation") sits in the contents-heading rule: size and face come from the print title line
+      let labelHeadStyle = ''
       let restTitleHtml: string | undefined
       if (s.number === undefined && s.title.length >= 2 && s.headLines?.length === s.title.length) {
         const h0 = s.headLines[0]
@@ -1686,6 +1694,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
           h0.font !== h1.font ||
           (h0.text === h0.text.toLocaleUpperCase() && /\p{Ll}/u.test(h1.text))
         if (separated && shortLabel && diffStyle) {
+          if (own === 'ch-head' && book.bodySize > 0) labelHeadStyle = ` style="font-size:${Math.round((h1.size / book.bodySize) * 100)}%;font-family:${fontStack(h1.font).replace(/"/g, "'")};"`
           const spanLook = openerHeadSpanStyle(h0, h1, true)
           labelStyleStr = `${spanLook}${ornStyleDecl}`
           const styleAttr = labelStyleStr ? ` style="${labelStyleStr}"` : ''
@@ -1709,7 +1718,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         : s.number !== undefined
           ? `<${h} class="${cls}" id="${headId}"${extra}><span class="${numCls}${ornCls}"${numStyleAttr}>${esc(s.number)}</span> <span class="${titCls}">${t}</span></${h}>`
           : labelHtml && restTitleHtml
-            ? `<${h} class="${cls}" id="${headId}"${extra}>${labelHtml} ${restTitleHtml}</${h}>`
+            ? `<${h} class="${cls}" id="${headId}"${extra}${labelHeadStyle}>${labelHtml} ${restTitleHtml}</${h}>`
             : `<${h} class="${cls}" id="${headId}"${extra}>${s.openerOrnament ? `<span class="opener-orn-bar ${s.openerOrnament}"${bareOrnStyle} aria-hidden="true"></span>` : ''}${t}</${h}>`
       if (s.subtitle?.length) heading += `\n<p class="ch-subtitle" role="doc-subtitle">${s.subtitle.map(segHtml).join(' ')}</p>`
     }

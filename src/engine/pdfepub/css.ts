@@ -121,6 +121,8 @@ div.poem { margin: 1em 0 1em 1.5em; }
 div.poem.al-center { margin-left: 0; }
 p.verse { margin: 0 0 0.25em 0; text-indent: 0; text-align: left;${t.extractSizePct < 100 ? ` font-size: ${t.extractSizePct}%;` : ''} }
 p.verse-end { margin: 0 0 1em 0; text-indent: 0; text-align: left;${t.extractSizePct < 100 ? ` font-size: ${t.extractSizePct}%;` : ''} }
+p.verse.al-center, p.verse-end.al-center { text-align: center; }
+p.verse.al-right, p.verse-end.al-right { text-align: right; }
 
 /* pictures */
 figure.img_cont { margin: 1em 0; text-align: center; page-break-inside: avoid; }

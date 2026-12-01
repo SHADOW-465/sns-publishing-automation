@@ -1,4 +1,4 @@
-import { pageLayout, splitSpread, isTwoUpSpread, isBoldFont, type Line, type PageLayout } from '../pdf/layout.ts'
+import { addLetterWidths, smallCapPhrases, type LetterWidths, pageLayout, splitSpread, isTwoUpSpread, isBoldFont, type Line, type PageLayout } from '../pdf/layout.ts'
 import { clusterDrawings } from '../pdf/drawings.ts'
 import { maskToTransparentPng } from '../pdf/decor.ts'
 import { isPrintStamp } from '../pdf/slug.ts'
@@ -209,11 +209,11 @@ export async function analyzePdf(
   const evPages: EvidencePage[] = []
   for (let i = 1; i <= doc.numPages; i++) {
     const page = await doc.getPage(i)
-    const layout = await pageLayout(pdfjs, page, i - 1, { unrotate: opts.structure !== false })
+    const layout = await pageLayout(pdfjs, page, i - 1, { unrotate: opts.structure !== false, glyphs: true })
     // the evidence reads the page before this pipeline changes it, upright as PDF/UA reads it, so both pipelines see the same blocks.
     // ponytail: a square page drawn sideways is not told apart; read pageLayout's own `turned` if one ever turns up
     const turned = layout.width !== page.view[2] - page.view[0]
-    evPages.push(turned ? await pageLayout(pdfjs, page, i - 1) : { ...layout, images: [...layout.images] })
+    evPages.push(turned ? await pageLayout(pdfjs, page, i - 1) : { ...layout, scChunks: undefined, images: [...layout.images] })
     // pictures are decoded while the page is read: encode them before any raster.page() call so page.objs stays intact
     for (const im of layout.images) {
       if (im.jpeg) continue
@@ -250,6 +250,11 @@ export async function analyzePdf(
     page.cleanup()
     onProgress?.(i, doc.numPages)
   }
+
+  // mixed-case small caps ("Andrew Lange, ND,"): judged against each font's letter widths over the whole book
+  const letterWidths: LetterWidths = new Map()
+  for (const p of raw) if (p.scChunks) addLetterWidths(letterWidths, p.scChunks)
+  for (const p of raw) if (p.scChunks) (p.scPhrases = smallCapPhrases(p.scChunks, letterWidths)), delete p.scChunks
 
   // body text size first: folios are body-sized, chapter numbers (also plain numbers) are huge
   const sizeChars = new Map<number, number>()

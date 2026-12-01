@@ -131,6 +131,10 @@ export interface PageLayout {
   sideways?: { x0: number; y0: number; x1: number; y1: number }[]
   /** lowercase words drawn as small caps on this page (glyph widths). The runs are marked later, on the EPUB path only. */
   scTokens?: string[]
+  /** mixed-case strings whose lowercase is drawn as small caps in the page's own font ("Andrew Lange, ND,"): marked on the EPUB path as font-variant small-caps */
+  scPhrases?: string[]
+  /** the page's shown strings with their letter widths, kept only until the whole book is read (analyzePdf turns them into scPhrases) */
+  scChunks?: GlyphChunk[]
 }
 
 /** PDF y of the page's top edge: what a top-down y is measured from (y_pdf = pageTop(p) - y). */
@@ -208,7 +212,7 @@ function collapseRepeat(s: string): string {
   return m ? s.replace(t, m[1]) : s
 }
 
-export async function pageLayout(pdfjs: Any, page: Any, index: number, opts: { /** a landscape page drawn sideways: read it upright. Off for PDF/UA, whose tags use the PDF's own coordinates. */ unrotate?: boolean } = {}): Promise<PageLayout> {
+export async function pageLayout(pdfjs: Any, page: Any, index: number, opts: { /** a landscape page drawn sideways: read it upright. Off for PDF/UA, whose tags use the PDF's own coordinates. */ unrotate?: boolean; /** keep the page's glyph widths for small-caps detection across the book */ glyphs?: boolean } = {}): Promise<PageLayout> {
   const OPS = pdfjs.OPS
   const opName: Record<number, string> = Object.fromEntries(Object.entries(OPS).map(([k, v]) => [v as number, k]))
   const [vx0, vy0, vx1, vy1] = page.view as number[]
@@ -460,7 +464,7 @@ export async function pageLayout(pdfjs: Any, page: Any, index: number, opts: { /
     emit()
   }
 
-  return { index, width: pageW, height: pageH, xOrigin: turned ? undefined : vx0, yOrigin: turned ? undefined : H, lines: liftScripts(lines.filter((l) => l.text.trim() || l.marker)), images, fills, ...(masks.length ? { masks } : {}), rules, shades, drawings, sideways: turned ? [] : sideways, scTokens: smallCapTokens(glyphChunks(ops, OPS)) }
+  return { index, width: pageW, height: pageH, xOrigin: turned ? undefined : vx0, yOrigin: turned ? undefined : H, lines: liftScripts(lines.filter((l) => l.text.trim() || l.marker)), images, fills, ...(masks.length ? { masks } : {}), rules, shades, drawings, sideways: turned ? [] : sideways, scTokens: smallCapTokens(glyphChunks(ops, OPS)), scChunks: opts.glyphs ? glyphChunks(ops, OPS).map((c) => ({ ...c, font: c.font ? fontOf(c.font) : undefined })) : undefined }
 
   function makeLine(its: Item[]): Line {
     const runs: Run[] = []
@@ -617,27 +621,31 @@ export function joinRaisedLines<L extends Line>(lines: L[]): L[] {
   return lines.filter((l) => !drop.has(l))
 }
 
-/** One shown string and the average width of its letters, in font units (1000 = 1 em). */
-export interface GlyphChunk { text: string; avg: number }
+/** One shown string and the average width of its letters, in font units (1000 = 1 em), with the font it is shown in. */
+export interface GlyphChunk { text: string; avg: number; font?: string; /** the lowercase letters shown and their widths */ lowers?: [string, number][] }
 
 /** showText / showSpacedText arguments → chunks. pdf.js merges these into one item, which hides a small-caps word. */
-export function glyphChunks(ops: { fnArray: number[]; argsArray: Any[] }, OPS: { showText: number; showSpacedText: number }): GlyphChunk[] {
+export function glyphChunks(ops: { fnArray: number[]; argsArray: Any[] }, OPS: { showText: number; showSpacedText: number; setFont?: number }): GlyphChunk[] {
   const out: GlyphChunk[] = []
+  let font: string | undefined
   for (let i = 0; i < ops.fnArray.length; i++) {
     const fn = ops.fnArray[i]
+    if (fn === OPS.setFont) font = String(ops.argsArray[i]?.[0])
     if (fn !== OPS.showText && fn !== OPS.showSpacedText) continue
     const arr = ops.argsArray[i]?.[0]
     if (!Array.isArray(arr)) continue
     let text = ''
     let sum = 0
     let n = 0
+    const lowers: [string, number][] = []
     for (const g of arr) {
       if (typeof g === 'number' || !g) continue
       const u = String(g.unicode ?? '')
       text += u
       if (/\p{L}/u.test(u) && typeof g.width === 'number') (sum += g.width), (n += 1)
+      if (/^\p{Ll}$/u.test(u) && typeof g.width === 'number') lowers.push([u, g.width])
     }
-    if (n && text) out.push({ text, avg: sum / n })
+    if (n && text) out.push({ text, avg: sum / n, font, lowers })
   }
   return out
 }
@@ -698,7 +706,69 @@ export function smallCapTokens(chunks: GlyphChunk[]): string[] {
   return [...new Set(out)]
 }
 
+/**
+ * Mixed-case strings drawn in small caps ("Andrew Lange, ND,"): capitals are real capitals and the lowercase letters are
+ * small-capital glyphs, so the string's letters are far wider than the same font's running text. The comparison is made inside
+ * one font (a bold or sans heading is wide too), against that font's own body chunks on the page.
+ */
+export type LetterWidths = Map<string, number[]>
+/** learn each font's width for each lowercase letter from its running text (long chunks with spaces): "m" is wider than "i" in any font */
+export function addLetterWidths(table: LetterWidths, chunks: GlyphChunk[]): LetterWidths {
+  for (const c of chunks) {
+    if (!c.font || !c.lowers || c.lowers.length < 12 || !/\s/u.test(c.text.trim())) continue
+    for (const [u, w] of c.lowers) {
+      const k = `${c.font}|${u}`
+      const a = table.get(k)
+      if (!a) table.set(k, [w])
+      else if (a.length < 400) a.push(w)
+    }
+  }
+  return table
+}
+
+export function smallCapPhrases(chunks: GlyphChunk[], table: LetterWidths): string[] {
+  const typical = (f: string, u: string) => {
+    const a = [...(table.get(`${f}|${u}`) ?? [])].sort((x, y) => x - y)
+    return a.length >= 3 ? a[Math.floor(a.length / 2)] : 0
+  }
+  const out = new Set<string>()
+  for (const c of chunks) {
+    const t = c.text.trim()
+    if (!c.font || !c.lowers || c.lowers.length < 3 || t.length > 60 || !/\p{Lu}/u.test(t)) continue
+    let got = 0
+    let norm = 0
+    for (const [u, w] of c.lowers) {
+      const n = typical(c.font, u)
+      if (n) (got += w), (norm += n)
+    }
+    // at least 3 known letters, drawn far wider than that font draws them in running text: capital-sized lowercase
+    if (norm >= 3 * 250 && got >= norm * 1.25) out.add(t)
+  }
+  return [...out]
+}
+
 const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** Mark mixed-case small-cap strings (smallCapPhrases) on the runs: the run is split around the string and the string gets scFont, which the e-book sets with font-variant small-caps. */
+export function markSmallCapPhrases<L extends Line>(lines: L[], phrases: string[]): L[] {
+  const list = [...new Set(phrases)].sort((a, b) => b.length - a.length)
+  if (!list.length) return lines
+  for (const l of lines) {
+    const next: Run[] = []
+    let changed = false
+    for (const r of l.runs) {
+      const hit = r.sup || r.sub || r.sc || r.noteId || r.scFont ? undefined : list.find((p) => r.text.includes(p))
+      if (!hit) { next.push(r); continue }
+      const at = r.text.indexOf(hit)
+      changed = true
+      if (at > 0) next.push({ ...r, text: r.text.slice(0, at) })
+      next.push({ ...r, text: hit, scFont: true })
+      if (at + hit.length < r.text.length) next.push({ ...r, text: r.text.slice(at + hit.length) })
+    }
+    if (changed) l.runs = next
+  }
+  return lines
+}
 
 /** Mark small-cap words on the runs of an EPUB build. Does not drop a line, so a PDF/UA tagger that kept the original lines is unchanged. */
 export function markSmallCapRuns<L extends Line>(lines: L[], tokens: string[]): L[] {
@@ -778,6 +848,7 @@ export function splitSpread(l: PageLayout, src: number): PageLayout[] {
       },
       shades: (l.shades ?? []).filter((f) => mine(f.x0, f.x1)).map((f) => ({ ...f, x0: f.x0 - ox, x1: f.x1 - ox })),
       scTokens: l.scTokens,
+      scChunks: l.scChunks,
     }
   })
 }
