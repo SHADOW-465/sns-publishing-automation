@@ -62,7 +62,7 @@ export interface PdfBuildResult {
   fontsReport?: string
 }
 
-type Seg = { t: string; b?: boolean; i?: boolean; raw?: boolean }
+export type Seg = { t: string; b?: boolean; i?: boolean; raw?: boolean }
 type Block = { kind: 'p' | 'extract' | 'raw' | 'li' | 'verse'; cls?: string; align?: 'center' | 'right' | 'justify'; html: string }
 interface PSec {
   type: SectionType
@@ -115,7 +115,7 @@ const SUSPENDED_WORD = /^(?:and|or|to|nor|und|oder|bzw|sowie|bis|y|o|u|ni|et|ou|
 const cleanHyphens = (s: string) =>
   s.replace(/\u00AD/g, '').replace(/(\p{L}{2,})[-\u2010\u2011]\s+(\p{Ll}{2,})/gu, (m, a: string, b: string) => (SUSPENDED_WORD.test(b) ? m : a + b))
 
-const segHtml = (segs: Seg[]) => {
+export const segHtml = (segs: Seg[]) => {
   // merge neighbours with the same face, then escape and wrap
   const out: Seg[] = []
   for (const s of segs) {
@@ -124,19 +124,30 @@ const segHtml = (segs: Seg[]) => {
     else if (l && !l.raw && !s.raw && !l.t.trim()) out[out.length - 1] = { ...s, t: l.t + s.t }
     else out.push({ ...s })
   }
-  return out
-    .map((s) => {
-      if (s.raw) return s.t
-      let h = autolink(esc(cleanHyphens(s.t)))
-      if (s.i && s.t.trim()) h = `<em>${h}</em>`
-      if (s.b && s.t.trim()) h = `<strong>${h}</strong>`
-      return h
-    })
-    .join('')
-    .replace(/ <\/(em|strong)>/g, '</$1> ')
-    .replace(/<(em|strong)> /g, ' <$1>')
-    .replace(/\s{2,}/g, ' ')
-    .trim()
+  // one <strong> per run of bold segments, with the italic ones nested inside it: "(" bold, a bold-italic term and ")" bold
+  // are <strong>(<em>term</em>)</strong>, not three <strong>s. Only tags move; every character is written as before.
+  const bold = (s: Seg) => !s.raw && !!s.b && !!s.t.trim()
+  const piece = (s: Seg) => {
+    if (s.raw) return s.t
+    const h = autolink(esc(cleanHyphens(s.t)))
+    return s.i && s.t.trim() ? `<em>${h}</em>` : h
+  }
+  let html = ''
+  for (let k = 0; k < out.length; k++) {
+    if (!bold(out[k])) {
+      html += piece(out[k])
+      continue
+    }
+    let run = ''
+    for (; k < out.length && bold(out[k]); k++) run += piece(out[k])
+    k--
+    html += `<strong>${run}</strong>`
+  }
+  const moveSpace = (h: string): string => {
+    const n = h.replace(/ <\/(em|strong)>/g, '</$1> ').replace(/<(em|strong)> /g, ' <$1>')
+    return n === h ? h : moveSpace(n)
+  }
+  return moveSpace(html).replace(/\s{2,}/g, ' ').trim()
 }
 
 const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>"“”]*[^\s<>"“”.,;:)\]]|[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}/gi
