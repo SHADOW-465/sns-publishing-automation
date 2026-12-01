@@ -51,7 +51,8 @@ test('an accessible EPUB refuses a chapter opening that is not a heading', () =>
 test('post-build guards name a leaked running head, a bare index number, a broken contents link, and a picture title', () => {
   const files: Files = new Map()
   const page = (name: string, body: string) => files.set(`OEBPS/${name}`, bytes(`<html><body>${body}</body></html>`))
-  page('c1.xhtml', '<p>Cambia tu mente</p><p>Real text.</p>')
+  // 55, 60, 70, 80, 90 are locators only once those pages are marked; an unmarked number cannot be a link
+  page('c1.xhtml', '<span id="page-55"/><span id="page-60"/><span id="page-70"/><span id="page-80"/><span id="page-90"/><p>Cambia tu mente</p><p>Real text.</p>')
   page('c2.xhtml', '<p>Cambia tu mente</p><p>More.</p>')
   page('c3.xhtml', '<p>Cambia tu mente</p><p>More.</p>')
   page('index.xhtml', '<p>Abdera, 55, 60, 70, 80, 90</p>')
