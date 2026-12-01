@@ -5,6 +5,8 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { askPage } from '../src/engine/pdf/page-model.ts'
 import { askHeadingTie, type TieQuery } from '../src/engine/pdf/headings.ts'
+import { matchRequirements } from '../src/engine/spec/ai.ts'
+import { readRequirements } from '../src/engine/spec/requirements.ts'
 import { compileInstruction } from '../src/engine/spec/instruction.ts'
 import { draftPictureAlts } from '../src/engine/epub/alt-ai.ts'
 import { aiDetails, callAiFix, frontMatterText } from '../src/engine/review/ai-fix.ts'
@@ -72,16 +74,15 @@ test('PDF and picture entry points do not fetch a cloud host or /api/ai-fix', as
   }
 })
 
-test('source under src has no cloud chat endpoint except the denylist and spec/ai.ts', () => {
+test('source under src has no cloud chat endpoint, with no exceptions', () => {
   const root = join(import.meta.dirname, '..', 'src')
-  const allow = new Set([join(root, 'engine', 'no-cloud.ts'), join(root, 'engine', 'spec', 'ai.ts')])
   const walk = (d: string): string[] => readdirSync(d).flatMap((n) => {
     const p = join(d, n)
     return statSync(p).isDirectory() ? walk(p) : [p]
   })
   const hits: string[] = []
   for (const f of walk(root)) {
-    if (allow.has(f) || !/\.(ts|tsx)$/.test(f)) continue
+    if (!/\.(ts|tsx)$/.test(f)) continue
     const text = readFileSync(f, 'utf8')
     if (/api\.groq\.com|openrouter/i.test(text)) hits.push(f)
     if (/https?:\/\/(?!127\.0\.0\.1|localhost)\S*chat\/completions/.test(text)) hits.push(f + ' (remote chat/completions)')
@@ -112,5 +113,19 @@ test('cloudFix stays false even if stored true', () => {
   } finally {
     setSettings(DEFAULT_SETTINGS)
     setHouseSettings(DEFAULT_SETTINGS)
+  }
+})
+
+test('requirements matching makes no fetch at all', async () => {
+  let calls = 0
+  const prev = globalThis.fetch
+  globalThis.fetch = (async () => { calls++; return new Response('{}') }) as typeof fetch
+  try {
+    const { items } = readRequirements('r.txt', new TextEncoder().encode('Tables must not have header cells\nUse Garamond'))
+    assert.ok(items.length > 0)
+    await matchRequirements(items)
+    assert.equal(calls, 0)
+  } finally {
+    globalThis.fetch = prev
   }
 })

@@ -1,5 +1,5 @@
 // The spec: rule registry, layers and waivers, the decision record, the Excel/Word round trip,
-// requirement matching (keywords, and AI through a stubbed Groq), and the corrections of
+// requirement matching (keywords, and a local matcher hook), and the corrections of
 // "EPUB Automation Update V3" rows 16–20 as rules the client controls.
 import { test, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
@@ -12,7 +12,7 @@ import { openSpec, setRule, giveWaiver, decide, applySpec, applyLabels } from '.
 import { readXlsx, writeXlsx, readDocx } from '../src/engine/spec/office.ts'
 import { specWorkbook, readRequirements, matchByKeywords, labelsFromWorkbook } from '../src/engine/spec/requirements.ts'
 import { labelsFor } from '../src/engine/epub/locale.ts'
-import { matchWithAi } from '../src/engine/spec/ai.ts'
+import { matchRequirements } from '../src/engine/spec/ai.ts'
 import { DEFAULT_SETTINGS, setSettings, settings, type HouseSettings } from '../src/engine/settings.ts'
 import { analyze, build } from '../src/engine/indesign/build.ts'
 import { indesignExport, PNG, EISBN } from './fixtures/indesign-export.ts'
@@ -28,7 +28,7 @@ test('registry: every rule is complete, IDs are unique, and every setting has a 
     if (r.choices && r.key) assert.ok(coerce(r, DEFAULT_SETTINGS[r.key] as string) !== undefined || r.type === 'multi', `${r.id} default is a valid choice`)
   }
   const covered = new Set(RULES.map((r) => r.key))
-  for (const k of Object.keys(DEFAULT_SETTINGS) as (keyof HouseSettings)[]) if (!['labels', 'markup', 'styleMap', 'fontSubstitution', 'fontMap', 'fontFiles', 'cloudFix'].includes(k)) assert.ok(covered.has(k), `setting ${k} has a rule`)
+  for (const k of Object.keys(DEFAULT_SETTINGS) as (keyof HouseSettings)[]) if (!['labels', 'markup', 'styleMap', 'fontSubstitution', 'fontMap', 'fontFiles', 'cloudFix', 'pageReader'].includes(k)) assert.ok(covered.has(k), `setting ${k} has a rule`)
 })
 
 test('layers: book wins over client wins over house; an accessibility change needs a waiver', () => {
@@ -201,26 +201,22 @@ test('client requirement file (Word): requirements matched to rules by their wor
   assert.equal(m.get('Usar la fuente Garamond en todo el libro.')!.ruleId, undefined, 'no rule: an open question')
 })
 
-test('AI matching (Groq): request shape, parsing, and a clear message on a refused key', async () => {
+test('requirement matching: keywords by default, no network, a local matcher only by hook, a failing matcher falls back', async () => {
   const items = [{ text: 'Tables must not have header cells', where: 'row 2' }, { text: 'Use Garamond', where: 'row 3' }]
-  let sent: { url: string; body: Record<string, unknown>; auth: string } | undefined
-  const ok = (async (url: string, init: RequestInit) => {
-    sent = { url, body: JSON.parse(String(init.body)), auth: (init.headers as Record<string, string>).Authorization }
-    return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ matches: [
-      { index: 0, ruleId: 'TBL-01', value: 'reference', confidence: 0.9, reason: 'Asks for plain cells.' },
-      { index: 1, ruleId: null, value: null, confidence: 0, reason: 'No rule sets fonts.' },
-    ] }) } }] }), { status: 200 })
-  }) as unknown as typeof fetch
-  const s = await matchWithAi(items, { apiKey: 'gsk_test', model: 'openai/gpt-oss-120b' }, ok)
-  assert.equal(sent!.url, 'https://api.groq.com/openai/v1/chat/completions')
-  assert.equal(sent!.auth, 'Bearer gsk_test')
-  assert.equal((sent!.body.response_format as { type: string }).type, 'json_schema')
-  assert.equal(s[0].ruleId, 'TBL-01')
-  assert.equal(s[0].value, 'reference')
-  assert.equal(s[1].ruleId, undefined)
-  const refused = (async () => new Response('{}', { status: 401 })) as unknown as typeof fetch
-  await assert.rejects(matchWithAi(items, { apiKey: 'bad', model: 'x' }, refused), /API key was refused/)
-  await assert.rejects(matchWithAi(items, { apiKey: '', model: 'x' }), /Groq API key/)
+  let calls = 0
+  const prev = globalThis.fetch
+  globalThis.fetch = (async () => { calls++; return new Response('{}') }) as typeof fetch
+  try {
+    const s = await matchRequirements(items)
+    assert.deepEqual(s, matchByKeywords(items))
+    const hooked = await matchRequirements(items, async (xs) => xs.map((req) => ({ req, by: 'ai' as const, confidence: 0, reason: 'local' })))
+    assert.equal(hooked[0].by, 'ai')
+    const failed = await matchRequirements(items, async () => { throw new Error('model missing') })
+    assert.deepEqual(failed, matchByKeywords(items))
+    assert.equal(calls, 0, 'no network call')
+  } finally {
+    globalThis.fetch = prev
+  }
 })
 
 // ---- V3 rows 16–20, as rules ----------------------------------------------------------------

@@ -4,14 +4,13 @@ import { readRequirements, matchByKeywords, waiverNeeded, type Requirement, type
 import { sampleOf, selectLayerData, type LayerData } from '../engine/spec/markup.ts'
 import type { MarkupRole } from '../engine/settings.ts'
 import type { SpecPicture } from '../engine/epub/alt.ts'
-import { matchWithAi, aiConfig } from '../engine/spec/ai.ts'
 import { writeXlsx } from '../engine/spec/office.ts'
 import type { Level } from '../engine/spec/layers.ts'
 import { download } from './shared.tsx'
 import { Help } from './wizard.tsx'
 
 // A client's requirement file → rule changes, confirmed row by row. Our own spec workbook imports
-// exactly; Word, Excel, CSV or text files are matched by keywords, or by AI (Groq) on request.
+// exactly; Word, Excel, CSV or text files are matched by keywords, or picked by hand.
 // Requirements that match nothing are "open questions", downloadable to send back to the client.
 
 type Row = Suggestion & { apply: boolean }
@@ -35,7 +34,6 @@ export function RequirementsImport({ levels, onApply, onPictures, onLabels, onLa
   const [busy, setBusy] = useState('')
   const [msg, setMsg] = useState('')
   const [level, setLevel] = useState<Level>(levels[levels.length - 1]?.level ?? 'book')
-  const ai = aiConfig()
 
   const load = async (f?: File) => {
     if (!f) return
@@ -65,18 +63,6 @@ export function RequirementsImport({ levels, onApply, onPictures, onLabels, onLa
       setMsg((e as Error).message)
     }
   }
-  const askAi = async () => {
-    setBusy('Asking the AI to match the requirements…')
-    try {
-      const s = await matchWithAi(items, ai)
-      setRows(s.map((x) => ({ ...x, apply: !!x.ruleId && x.value !== undefined && x.confidence >= 0.6 && !waiverNeeded(x) })))
-      setMsg(`AI matched ${s.filter((x) => x.ruleId).length} of ${s.length}. Check each one before applying.`)
-    } catch (e) {
-      setMsg((e as Error).message)
-    } finally {
-      setBusy('')
-    }
-  }
   const set = (i: number, patch: Partial<Row>) => setRows(rows.map((r, k) => (k === i ? { ...r, ...patch } : r)))
   const questions = rows.filter((r) => !r.ruleId)
   const chosen = rows.filter((r) => r.apply && r.ruleId && r.value !== undefined)
@@ -93,14 +79,9 @@ export function RequirementsImport({ levels, onApply, onPictures, onLabels, onLa
           Load a requirements file
           <input type="file" accept=".docx,.xlsx,.csv,.tsv,.txt,.md" hidden onChange={(e) => load(e.target.files?.[0])} />
         </label>
-        {items.length > 0 && rows.every((r) => r.by !== 'template') && (
-          <button onClick={askAi} disabled={!!busy || !ai.apiKey} title={ai.apiKey ? `Sends the requirement text to Groq (${ai.model})` : 'Add a Groq API key in Settings → AI'}>
-            {busy ? busy : 'Match with AI'}
-          </button>
-        )}
         {msg && <span className="note small">{msg}</span>}
       </div>
-      {!ai.apiKey && items.length > 0 && <p className="muted small">AI matching is off: add a free Groq API key in Settings → AI to use it.</p>}
+      {items.length > 0 && <p className="muted small">Requirements are matched by their words on this computer. Nothing is sent anywhere.</p>}
       {labels && (
         <div className="row">
           <span className="note small">

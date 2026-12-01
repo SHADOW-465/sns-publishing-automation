@@ -8,7 +8,6 @@ import { resolve, layerFromSettings, LEVEL_LABEL, type Layer } from '../engine/s
 import { store, BrowserStore, type Decision } from '../engine/spec/store.ts'
 import { specWorkbook } from '../engine/spec/requirements.ts'
 import { resolveSpec } from '../engine/spec/session.ts'
-import { GROQ_MODELS, aiConfig, saveAiConfig } from '../engine/spec/ai.ts'
 import { visionConfig, saveVisionConfig, type VisionConfig } from '../engine/epub/alt-ai.ts'
 import { isLocalInferenceUrl } from '../engine/no-cloud.ts'
 import { RuleList } from './SpecEditor.tsx'
@@ -20,7 +19,7 @@ import { parseWithBytes, stringifyWithBytes } from '../engine/spec/bytes-json.ts
 
 // House settings: the defaults under every client's spec. The rules come from the registry
 // (src/engine/spec/rules.ts), so this screen, the Spec step and the Excel workbook always agree.
-// Also here: reader-facing words, the AI key, and the record of every client decision.
+// Also here: reader-facing words, and the record of every client decision.
 
 const KEY = 'automation:settings'
 
@@ -47,7 +46,6 @@ export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
   const [lang, setLang] = useState('es')
   const [saved, setSaved] = useState('')
   const [filter, setFilter] = useState('')
-  const [ai, setAi] = useState(aiConfig())
   const [vision, setVision] = useState<VisionConfig>(visionConfig())
   const [clients, setClients] = useState<Layer[]>([])
   const [log, setLog] = useState<Decision[]>([])
@@ -241,28 +239,6 @@ export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
 
       <details className="flow-fold">
         <summary>Optional online helper settings</summary>
-        <div className="admin-subpanel">
-          <h3>AI (Groq)</h3>
-          <p className="muted">
-            Optional. Matches a client’s free-form requirement file (Word, Excel) to the rules when keyword matching is not enough. Only the requirement text is sent to
-            Groq, never the book. Get a free key at <code>console.groq.com/keys</code>. The key stays in this browser and is not saved in settings or spec files.
-          </p>
-          <div className="form">
-            <label>
-              <span>Groq API key</span>
-              <input type="password" autoComplete="off" value={ai.apiKey} placeholder="gsk_…" onChange={(e) => (setAi({ ...ai, apiKey: e.target.value }), saveAiConfig({ ...ai, apiKey: e.target.value }))} />
-            </label>
-            <label>
-              <span>Model</span>
-              <select value={ai.model} onChange={(e) => (setAi({ ...ai, model: e.target.value }), saveAiConfig({ ...ai, model: e.target.value }))}>
-                {GROQ_MODELS.map(([v, l]) => (
-                  <option key={v} value={v}>{l}</option>
-                ))}
-              </select>
-            </label>
-          </div>
-        </div>
-
         <div className="admin-subpanel">
           <h3>Online fix</h3>
           <p className="muted">

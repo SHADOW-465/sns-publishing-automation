@@ -5,7 +5,7 @@ import { visionConfig } from '../engine/epub/alt-ai.ts'
 import { isLocalInferenceUrl } from '../engine/no-cloud.ts'
 
 // The book's typed instruction (OPUS_DESIGN2 a.4, T21): a text box, then one "What I understood" card the operator ticks once.
-// The text is compiled by the text model (the same key as AI matching in Settings → AI); the same text is compiled once and kept in this browser.
+// The text is compiled by the text model (a local model, when one is set up); the same text is compiled once and kept in this browser.
 
 const KEY = 'automation:instruction'
 const cache: InstructionCache = {
