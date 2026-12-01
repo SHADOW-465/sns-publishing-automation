@@ -146,6 +146,11 @@ export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
               <small>Hide missing picture-word alerts when the client supplies descriptions separately</small>
             </label>
             <label className="check">
+              <input type="checkbox" checked={s.pageReader} onChange={(e) => update({ pageReader: e.target.checked })} />
+              <span>Page reader on this computer</span>
+              <small>Off = pages are read by the rules only. On = a small model on this computer looks at each page and closes the checks it agrees with the rules on. Nothing leaves this computer except a one-time model download.</small>
+            </label>
+            <label className="check">
               <input type="checkbox" checked={false} onChange={(e) => toggleCloudFix(e.target.checked)} />
               <span>Allow optional online helper</span>
               <small>Off = everything stays on this computer. On = sends page text or pictures online only when you ask for an online suggestion.</small>

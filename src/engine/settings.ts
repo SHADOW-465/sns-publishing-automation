@@ -277,6 +277,8 @@ const SCHEMA = {
   clientWritesAlt: { def: false, bool: true },
   /** Forced off. A stored true is ignored. Book text and pictures are not sent to an online service. */
   cloudFix: { def: false, bool: true },
+  /** Page reader on this computer (layout detector in a worker). Off until the eval passes. */
+  pageReader: { def: false, bool: true },
 } as const satisfies Record<string, Field>
 
 /** A schema row's value type: yes/no, one of its choices, or a number. */
