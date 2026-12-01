@@ -26,6 +26,7 @@ import type { WordBook } from '../engine/wordepub/read.ts'
 import { chosenClient, jobChoice, profileFor } from './job-choice.ts'
 import { PublisherSuggestion } from './PublisherSuggestion.tsx'
 import { lockFor, reapplyEdits, resetEditing } from '../engine/editor/state.ts'
+import { recheckBook } from './recheck.ts'
 import { zipEpub } from '../engine/zip.ts'
 import { launchFile, type FileRole, type FlowLaunch } from './smart-drop.ts'
 import { AUTOSAVE_MS, beginBook, bookGeneration, clearSession, collectInputs, filesForRole, isPlain, saveNote, saveSession, stringList, type SavedSession } from './autosave.ts'
@@ -276,6 +277,26 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
     }, { step: 1, totalSteps: 4 })
   }
 
+  /** a layout edit made the book on screen a new file: show it at once, then run every download check on it again */
+  const onLayoutEdit = (files: Map<string, Uint8Array>) => {
+    const built = result
+    if (!built) return
+    const epub = zipEpub(files)
+    setResult({ ...built, files, epub })
+    setGate(undefined) // the checks of the old file no longer describe this one
+    void run('Checking the edited e-book…', async (ctx) => {
+      if (spec) applySpec(spec)
+      try {
+        const r = await recheckBook({ files, epub, source: { ...built.source, printLayout: layout }, review: built.review }, { epubcheck: runEpubcheck, accessibility: runAccessibility }, (title, done, total) => ctx.update({ title, step: done, totalSteps: total, done, total }), ctx.check)
+        setReport(r.report)
+        setEc(r.ec)
+        setA11y(r.a11y as A11yResult | null)
+        setGate(r.gate)
+      } finally {
+        setSettings(houseSettings())
+      }
+    }, { step: 1, totalSteps: 3, done: 0, total: 3 })
+  }
   const outputKind = (meta?.profile ?? settings().defaultProfile) === 'standard' ? 'standard-epub' as const : 'accessible-epub' as const
   /** the publisher picked on Step 1, then this book's Book_Details file, are the rules this build follows */
   const rebuild = async (then?: number, over?: Over, ctx?: RunCtx) => {
@@ -908,7 +929,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
         <section className="card">
           <h2>2. Check and fix</h2>
           {result && report ? (
-            <ReviewBoard onFilesChange={(files) => setResult((r) => r && { ...r, files, epub: zipEpub(files) })} files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={sectionsNow} printPdf={pdf?.data} printPages={layout} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} onFixAction={onFixAction} jumpToId={jumpToId} onOpenDecide={() => setDecideReq((n) => n + 1)} />
+            <ReviewBoard onFilesChange={onLayoutEdit} files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={sectionsNow} printPdf={pdf?.data} printPages={layout} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} onFixAction={onFixAction} jumpToId={jumpToId} onOpenDecide={() => setDecideReq((n) => n + 1)} />
           ) : busy ? (
             <ProgressCard title={jobCtrl.job.title} detail={jobCtrl.job.detail} step={jobCtrl.job.step} totalSteps={jobCtrl.job.totalSteps} done={jobCtrl.job.done} total={jobCtrl.job.total} onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined} />
           ) : (

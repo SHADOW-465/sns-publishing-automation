@@ -35,7 +35,7 @@ test('the review board offers the editor only when a caller takes the edited fil
   assert.match(rb, /<EditablePreview/)
   for (const f of ['IndesignFlow', 'PdfFlow']) {
     const s = read(`ui/${f}.tsx`)
-    assert.match(s, /<ReviewBoard onFilesChange=\{\(files\) => setResult\(\(r\) => r && \{ \.\.\.r, files, epub: zipEpub\(files\) \}\)\}/, f)
+    assert.match(s, /<ReviewBoard onFilesChange={onLayoutEdit}/, f)
     assert.match(s, /<GatedDownload textLock=\{\(\) => lockFor\(result\.files\)\}/, f)
     assert.match(s, /reapplyEdits\(/, f)
     assert.match(s, /resetEditing\(\)/, f)
