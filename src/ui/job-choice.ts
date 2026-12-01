@@ -48,3 +48,9 @@ export function profileFor(output: JobOutput | SmartOutput | undefined): 'standa
 export function confirmPublisher(name: string) {
   setJobChoice({ output: 'accessible-epub', ...current, client: name })
 }
+
+/**
+ * The publisher whose house style applies: what the person typed on Step 1 or confirmed from a suggestion, and nothing else.
+ * Never read from the book (meta.publisher): a house style is not applied until someone says so.
+ */
+export const chosenClient = () => current?.client?.trim() ?? ''

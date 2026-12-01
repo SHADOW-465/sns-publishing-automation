@@ -18,6 +18,7 @@ export function download(data: Uint8Array | string, name: string, type: string) 
 
 /** per-publisher settings remembered in this browser (style profiles, copyright wording) */
 export function remember<T>(key: string, publisher: string, value?: T): T | undefined {
+  if (!publisher.trim()) return undefined // no publisher chosen: nothing is saved or applied under a blank name
   const k = `automation:${key}:${publisher.trim().toLowerCase()}`
   try {
     if (value !== undefined) localStorage.setItem(k, JSON.stringify(value))

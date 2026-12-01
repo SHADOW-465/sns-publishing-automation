@@ -26,7 +26,8 @@ import { specForFigures, type UaAnalysis } from '../engine/pdfua/index.ts'
 import { settings } from '../engine/settings.ts'
 import { draftUaPictures } from './ua-draft.ts'
 import { readRequirements } from '../engine/spec/requirements.ts'
-import { jobChoice } from './job-choice.ts'
+import { chosenClient, jobChoice } from './job-choice.ts'
+import { PublisherSuggestion } from './PublisherSuggestion.tsx'
 import { launchFile, launchFiles, type FileRole, type FlowLaunch } from './smart-drop.ts'
 import { AUTOSAVE_MS, beginBook, bookGeneration, clearSession, collectInputs, filesForRole, isPlain, saveNote, saveSession, stringList, type SavedSession } from './autosave.ts'
 import type { Spec } from '../engine/spec/session.ts'
@@ -104,7 +105,6 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
   const [stale, setStale] = useState(false)
   const rn = useReviewNotes()
   const [instruction, setInstruction] = useState<AppliedInstruction>()
-  const chosenClient = (fallback: string) => jobChoice()?.client?.trim() || fallback
   const undo = useUndo<UaEdit>()
   const burst = useRef<{ label: string; at: number } | undefined>(undefined)
   // One burst of typing is a single undo step, so a word does not fill the stack.
@@ -198,7 +198,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
         })
       })
       check()
-      const clientName = chosenClient(r.book.meta.publisher)
+      const clientName = chosenClient()
       const saved = remember<Record<string, UaRole>>('uaprofile', clientName)
       const stylesNow = r.styles.map((s) => (saved?.[s.key] ? { ...s, role: saved[s.key], reason: 'from saved publisher profile' } : s))
       setStyles(stylesNow)
@@ -249,7 +249,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
       // the client's layers, then the Accessible PDF defaults, give the options (heading level, bookmarks, logos, links)
       const book = metaNow.isbn || metaNow.title
       const instructionNow = instruction ?? loadApplied(book)
-      const clientName = chosenClient(a!.book.meta.publisher)
+      const clientName = chosenClient()
       const uaSpec = await openSpec({ client: clientName, series: '', book, kind: 'accessible-pdf', ...(instructionNow ? { instruction: instructionNow } : {}) })
       check()
       // the instruction's directives that have a setting here (caption_style); the rest are in REVIEW_NOTES as hints
@@ -713,6 +713,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
     <div className="flow" data-ui-state={flowUiState({ busy: !!busy, error: !!error, ready: !!result })} data-step={step}>
       <SimpleSteps at={step} canCheck={!!ready} canDownload={!!ready} onGo={onGo} undoCount={undo.count} undoLabel={undo.lastLabel} onUndo={onUndo} savedAt={savedAt} onSaveClose={pdf ? onSaveClose : undefined} />
       <Status busy={showInlineProgress ? undefined : busy} error={error} notice={notice} progress={jobProgress} step={jobStep} detail={jobCtrl.job.detail} onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined} />
+      {a && <PublisherSuggestion texts={[a.book.meta.publisher, ...(a.book.imprintPage === undefined ? [] : a.book.pages[a.book.imprintPage]?.lines.filter((l) => l.imprint).map((l) => l.text) ?? [])]} onConfirm={() => setStale(true)} />}
 
       {step === 1 && (
         <section className="card">
@@ -779,7 +780,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
             <button type="button" className="ghost" onClick={() => setRulesOpen((v) => !v)}>Change publisher rules</button>
             {rulesOpen && (
               <SpecStep
-                ctx={{ client: chosenClient(a.book.meta.publisher), series: '', book: meta.isbn || meta.title, kind: 'accessible-pdf' }}
+                ctx={{ client: chosenClient(), series: '', book: meta.isbn || meta.title, kind: 'accessible-pdf' }}
                 spec={houseSpec}
                 onSpec={setHouseSpec}
                 onDecided={() => (setRulesOpen(false), onBuild())}

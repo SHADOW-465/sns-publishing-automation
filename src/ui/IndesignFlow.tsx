@@ -40,7 +40,7 @@ import { defaultFor } from '../engine/output/standards.ts'
 import { actorName } from './SpecStep.tsx'
 import { setSettings, houseSettings, settings } from '../engine/settings.ts'
 import { outputViolations } from '../engine/output/standards.ts'
-import { jobChoice, profileFor } from './job-choice.ts'
+import { chosenClient, jobChoice, profileFor } from './job-choice.ts'
 import { PublisherSuggestion } from './PublisherSuggestion.tsx'
 import { lockFor, reapplyEdits, resetEditing } from '../engine/editor/state.ts'
 import { launchFile, type FileRole, type FlowLaunch } from './smart-drop.ts'
@@ -117,7 +117,6 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
   const [spec, setSpec] = useState<Spec>()
   const [decision, setDecision] = useState<Decision>()
   const rn = useReviewNotes()
-  const chosenClient = (fallback: string) => jobChoice()?.client?.trim() || fallback
   const undo = useUndo<InEdit>()
   const burst = useRef<{ label: string; at: number } | undefined>(undefined)
   // One burst of typing is a single undo step, so a word does not fill the stack.
@@ -198,7 +197,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
       })
       check()
       // the publisher picked on Step 1 drives the client rules; the name in the book is the fallback
-      const clientName = chosenClient(a.meta.publisher)
+      const clientName = chosenClient()
       const sp0 = await openSpec({ client: clientName, series: '', book: a.meta.title })
       check()
       applySpec(sp0)
@@ -312,7 +311,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
     return run('Building the e-book preview', async ({ update, check }) => {
       if (!analysisNow || !metaNow) return
       // the publisher picked on Step 1 is applied quietly; Change publisher rules can revise it
-      let sp = over?.spec ?? (snap ? undefined : spec) ?? (await openSpec({ client: chosenClient(metaNow.publisher), series: '', book: metaNow.eisbn || metaNow.title }))
+      let sp = over?.spec ?? (snap ? undefined : spec) ?? (await openSpec({ client: chosenClient(), series: '', book: metaNow.eisbn || metaNow.title }))
       check()
       // the client's Book_Details file is a book-layer setting, read by the spec loader and recorded in the log
       if (detailsNow && sp.layers.find((l) => l.level === 'book')?.bookDetails?.source !== detailsNow.name) {
@@ -365,7 +364,8 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
   const rememberFor = async (key: string, scope: 'book' | 'client') => {
     const st = styles.find((x) => x.key === key)
     if (!st) return
-    const clientName = chosenClient(meta!.publisher)
+    const clientName = chosenClient()
+    if (scope === 'client' && !clientName) return setNotice('Choose a publisher first (Step 1, or confirm the suggestion), then this can be remembered for every book of that publisher.')
     const sp = spec ?? (await openSpec({ client: clientName, series: '', book: meta!.eisbn || meta!.title }))
     setSpec(await saveStyleRule(sp, scope, key, st.role, st.outClass, actorName()))
     setNotice(`“${key}” is remembered for ${scope === 'client' ? `every ${clientName} book` : 'this book'}.`)
@@ -385,7 +385,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
   // a rule changed from the "Check these first" list: this book only, or every book of the publisher
   const onRule = (id: string, level: 'book' | 'client', v: string | number | boolean | string[]) =>
     run('Applying the rule…', async () => {
-      const sp = spec ?? (await openSpec({ client: chosenClient(meta!.publisher), series: '', book: meta!.eisbn || meta!.title }))
+      const sp = spec ?? (await openSpec({ client: chosenClient(), series: '', book: meta!.eisbn || meta!.title }))
       const next = await setRule(sp, level, id, v, actorName() || 'reviewer')
       setSpec(next)
       setStale(true)
@@ -506,7 +506,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
           notes.push({ step: 'Pictures', item: need.label, chosen: im.decorative ? 'The picture AI marked it decorative; accepted without a person reading it.' : `The picture AI wrote “${im.alt}”; accepted without a person reading it.`, how: 'ai', where: need.where })
         } else notes.push({ ...leftNote('Pictures', need), chosen: 'The picture AI gave no description. Left without one.' })
       }
-      let sp = spec ?? (await openSpec({ client: chosenClient(meta!.publisher), series: '', book: meta!.eisbn || meta!.title }))
+      let sp = spec ?? (await openSpec({ client: chosenClient(), series: '', book: meta!.eisbn || meta!.title }))
       for (const p of outputErrors.filter((x) => x.ruleId)) {
         const v = defaultFor(outputKind, p.ruleId!).value
         if (v === undefined) continue
@@ -893,7 +893,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
             <button type="button" className="ghost" onClick={() => setRulesOpen((v) => !v)}>Change publisher rules</button>
             {rulesOpen && (
               <SpecStep
-                ctx={{ client: chosenClient(meta.publisher), series: spec?.ctx.series ?? '', book: meta.eisbn || meta.title }}
+                ctx={{ client: chosenClient(), series: spec?.ctx.series ?? '', book: meta.eisbn || meta.title }}
                 spec={spec}
                 pictures={images.map((im) => ({ file: im.src.split('/').pop()!, alt: im.decorative ? '' : im.alt, decorative: im.decorative, longDesc: im.longDesc }))}
                 onPictures={applyPictures}
@@ -1055,7 +1055,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
             </p>
           )}
           <div className="row">
-            <GatedDownload textLock={() => lockFor(result.files)} gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} onBackToFix={() => setStep(1)} busy={!!busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} ctx={{ client: chosenClient(meta.publisher), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
+            <GatedDownload textLock={() => lockFor(result.files)} gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} onBackToFix={() => setStep(1)} busy={!!busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} ctx={{ client: chosenClient(), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
             <button onClick={() => rebuild()} disabled={!!busy}>Build and check again</button>
           </div>
           {decision && spec && (

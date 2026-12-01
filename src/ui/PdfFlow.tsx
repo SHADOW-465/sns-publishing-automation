@@ -23,7 +23,7 @@ import { ALT_SOURCE_LABEL, isPlaceholderAlt, type SpecPicture } from '../engine/
 import { draftPictureAlts, mimeOf, visionConfig } from '../engine/epub/alt-ai.ts'
 import { readRequirements } from '../engine/spec/requirements.ts'
 import type { WordBook } from '../engine/wordepub/read.ts'
-import { jobChoice, profileFor } from './job-choice.ts'
+import { chosenClient, jobChoice, profileFor } from './job-choice.ts'
 import { PublisherSuggestion } from './PublisherSuggestion.tsx'
 import { lockFor, reapplyEdits, resetEditing } from '../engine/editor/state.ts'
 import { zipEpub } from '../engine/zip.ts'
@@ -142,7 +142,6 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
   const [fixedSettings, setFixedSettings] = useState<Record<string, unknown>>({})
   const [spec, setSpec] = useState<Spec>()
   const rn = useReviewNotes()
-  const chosenClient = (fallback: string) => jobChoice()?.client?.trim() || fallback
   const undo = useUndo<PdfEdit>()
   const burst = useRef<{ label: string; at: number } | undefined>(undefined)
   // One burst of typing is a single undo step, so a word does not fill the stack.
@@ -232,14 +231,14 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
         const { readWordBook } = await import('../engine/wordepub/read.ts')
         check()
         const wb = readWordBook(docxNow.data)
-        const savedRules = remember<CopyrightRules>('copyright', chosenClient(wb.publisher))
+        const savedRules = remember<CopyrightRules>('copyright', chosenClient())
         const rulesNow = savedRules ?? rulesFor(wb.language)
         setWordBook(wb)
         setBook(undefined)
         setStyles([])
         setRules(rulesNow)
         const base = emptyMeta(wb)
-        if (jobChoice()?.client?.trim() && !wb.publisher.trim()) base.publisher = chosenClient(wb.publisher)
+        if (jobChoice()?.client?.trim() && !wb.publisher.trim()) base.publisher = chosenClient()
         const chosen = profileFor(jobChoice()?.output)
         const metaNow = chosen ? { ...base, profile: chosen } : base
         setMeta(metaNow)
@@ -257,7 +256,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
         update({ step: 1, totalSteps: 4, title: 'Reading the print pages', detail: `Page ${done} of ${total} (text, fonts and pictures)`, done, total })
       }, { splitSpreads: true })
       check()
-      const clientName = chosenClient(b.meta.publisher)
+      const clientName = chosenClient()
       const saved = remember<PdfProfile>('pdfprofile', clientName)
       const savedRules = remember<CopyrightRules>('copyright', clientName)
       const stylesNow = b.styles.map((s) => (saved?.[s.key] ? { ...s, role: saved[s.key], unsure: false, reason: 'from saved publisher settings' } : s))
@@ -284,7 +283,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
     pending.current = undefined
     const metaNow = over?.meta ?? snap?.meta ?? meta!
     const outputKind = (metaNow.profile ?? settings().defaultProfile) === 'standard' ? 'standard-epub' as const : 'accessible-epub' as const
-    let sp = await openSpec({ client: chosenClient(metaNow.publisher), series: '', book: metaNow.eisbn || metaNow.title, kind: outputKind })
+    let sp = await openSpec({ client: chosenClient(), series: '', book: metaNow.eisbn || metaNow.title, kind: outputKind })
     ctx?.check()
     const detailsNow = snap ? snap.bookDetails : bookDetails
     if (detailsNow && sp.layers.find((l) => l.level === 'book')?.bookDetails?.source !== detailsNow.name) {
@@ -408,8 +407,8 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
     // VAL-001: every guard and EPUBCheck, before any download
     setGate(collectGate({ report: rep, review: built.review, stages: uiStages(built.files, settings(), ecNow, a11yNow) }))
     setStale(false)
-    if (bookNow) remember('pdfprofile', chosenClient(metaNow.publisher), Object.fromEntries(stylesNow.map((s) => [s.key, s.role])))
-    remember('copyright', chosenClient(metaNow.publisher), rulesNow)
+    if (bookNow) remember('pdfprofile', chosenClient(), Object.fromEntries(stylesNow.map((s) => [s.key, s.role])))
+    remember('copyright', chosenClient(), rulesNow)
     if (then === 1 || then === 2) setStep(then)
   }
   const buildAnd = (then?: number, over?: Over) => run('Building the e-book', (ctx) => rebuild(then, over, ctx), { step: 1, totalSteps: 4, done: 0, total: 4 })
@@ -985,7 +984,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
             <button type="button" className="ghost" onClick={() => setRulesOpen((v) => !v)}>Change publisher rules</button>
             {rulesOpen && (
               <SpecStep
-                ctx={{ client: chosenClient(meta.publisher), series: spec?.ctx.series ?? '', book: meta.eisbn || meta.title, kind: outputKind }}
+                ctx={{ client: chosenClient(), series: spec?.ctx.series ?? '', book: meta.eisbn || meta.title, kind: outputKind }}
                 spec={spec}
                 onSpec={(s) => (setSpec(s), setStale(true))}
                 onDecided={() => (setRulesOpen(false), buildAnd())}
@@ -1120,7 +1119,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
             </p>
           )}
           <div className="row">
-            <GatedDownload textLock={() => lockFor(result.files)} gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} onBackToFix={() => setStep(1)} busy={!!busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} ctx={{ client: chosenClient(meta.publisher), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
+            <GatedDownload textLock={() => lockFor(result.files)} gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} onBackToFix={() => setStep(1)} busy={!!busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} ctx={{ client: chosenClient(), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
           </div>
           {gate && gate.fixes.length + gate.checks.length > 0 && (
             <details className="flow-fold">
