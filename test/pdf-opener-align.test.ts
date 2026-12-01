@@ -171,7 +171,7 @@ test('opener label line keeps print bold, sans-serif, letter-spacing, and cap-he
     const labelMatch = intro.match(/<span class="ch-label" style="([^"]+)">/)
     assert.ok(labelMatch, `expected styled span.ch-label in intro:\n${intro}`)
     const labelStyle = labelMatch[1]
-    assert.match(labelStyle, /font-family:sans-serif;/)
+    assert.match(labelStyle, /font-family:(?:'[^']+',\s*)*sans-serif;/)
     assert.match(labelStyle, /font-weight:bold;/)
     assert.match(labelStyle, /letter-spacing:0\.\d+em;/)
     const pctMatch = labelStyle.match(/font-size:(\d+)%;/)
@@ -183,7 +183,7 @@ test('opener label line keeps print bold, sans-serif, letter-spacing, and cap-he
     // Chapter number in distinct bold sans font also keeps its font look
     const numMatch = ch1.match(/<span class="ch-num" style="([^"]+)">CHAPTER 1<\/span>/)
     assert.ok(numMatch, `expected styled span.ch-num in ch1:\n${ch1}`)
-    assert.match(numMatch[1], /font-family:sans-serif;/)
+    assert.match(numMatch[1], /font-family:(?:'[^']+',\s*)*sans-serif;/)
     assert.match(numMatch[1], /font-weight:bold;/)
     assert.match(numMatch[1], /letter-spacing:0\.\d+em;/)
   } finally {

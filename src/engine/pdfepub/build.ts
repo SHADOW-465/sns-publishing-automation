@@ -12,6 +12,8 @@ import { transformImprint, PRINT_RIGHTS, type CopyrightRules, type ImprintPara }
 import { wordsOf, type CheckSource } from '../check/epub.ts'
 import { withRealExt } from '../epub/image.ts'
 import { pdfBookCss, type PdfTypography } from './css.ts'
+import { fontStack, resetFontUse } from '../fonts/substitutes.ts'
+import { fontPackage, fontsSection, type FontRow } from '../fonts/embed.ts'
 import { bodyAlignment, columnAlignment, fontFamilyOf, lineAlignment } from './align.ts'
 import { entriesOf, rowsOf, norm as cnorm, matchContentsSection, type ContentsEntry } from './contents.ts'
 import { detectTables, type PdfTable } from '../pdf/tables.ts'
@@ -54,6 +56,10 @@ export interface PdfBuildResult {
   pictures: { path: string; alt: string; caption: string; decorative: boolean; longDesc: string; source: AltSource; approved: boolean }[]
   /** what the quality check compares the EPUB against */
   source: CheckSource
+  /** PDF font → what the e-book uses for it (the "Fonts" section of the report) */
+  fonts?: FontRow[]
+  /** the report section as Markdown ("" when no font was used) */
+  fontsReport?: string
 }
 
 type Seg = { t: string; b?: boolean; i?: boolean; raw?: boolean }
@@ -292,7 +298,7 @@ export function openerHeadSpanStyle(line: PLine, titleLine: PLine | undefined, i
   const fam = fontFamilyOf([line.font])
   const titleFam = titleLine ? fontFamilyOf([titleLine.font]) : undefined
   if ((isLabel && fam === 'sans-serif') || (titleFam && fam !== titleFam)) {
-    decls.push(`font-family:${fam};`)
+    decls.push(`font-family:${fontStack(line.font).replace(/"/g, "'")};`) // single quotes: it sits inside a style="…" attribute
   }
   const bold = isBoldFont(line.font) || (line.runs.length > 0 && line.runs.every((r) => r.bold))
   const titleBold = titleLine ? isBoldFont(titleLine.font) || (titleLine.runs.length > 0 && titleLine.runs.every((r) => r.bold)) : false
@@ -350,6 +356,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   // the Book_Details sheet's language first, then the language the PDF gives (lang.ts bookLanguage)
   const meta = { ...input.meta, language: languageTag(settings().bookDetails?.language) ?? input.meta.language }
   bookLang = meta.language || 'en'
+  resetFontUse()
   const L = labelsFor(meta.language)
   const review: ReviewItem[] = []
   // matched footnotes become real notes; the foot lines leave the page text (once, however often the book is rebuilt).
@@ -385,24 +392,33 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         if (tit.y - num.y > Math.min(num.size, tit.size) * 0.6) stacked++
       }
     }
+    // the print's own font names first, then the free fallback and the generic family (fonts/substitutes.ts)
+    const stackOf = (ls: PLine[], only?: string) => {
+      const n = new Map<string, number>()
+      for (const l of ls) if (l.font) n.set(l.font, (n.get(l.font) ?? 0) + l.text.length)
+      const f = [...n].sort((a, b) => b[1] - a[1])[0]?.[0]
+      if (!f) return only
+      const st = fontStack(f)
+      return only && !st.endsWith(only) ? only : st
+    }
     const chapterStacked = openerPairs > 0 && stacked >= openerPairs * 0.5
     const titleBold = titleLines.length ? titleLines.filter((l) => l.runs.some((r) => r.bold)).length >= titleLines.length * 0.5 : true
     const avgTitleSize = titleLines.length ? titleLines.reduce((n, l) => n + l.size, 0) / titleLines.length : 0
     const chapterTitleSizePct = avgTitleSize && book.bodySize ? Math.max(140, Math.min(300, Math.round((avgTitleSize / book.bodySize) * 100))) : undefined
     return {
       body: st.bodyAlign === 'print' ? bodyAlignment(book.pages, (l) => roleOf(l) === 'body') : st.bodyAlign,
-      bodyFont: book.bodyKey ? fontFamilyOf([book.bodyKey]) : 'serif',
+      bodyFont: (book.bodyKey && stackOf(book.pages.flatMap((p) => p.lines.filter((l) => l.key === book.bodyKey)))) || 'serif',
       chapterTitle: st.chapterTitleAlign === 'print' ? lineAlignment(book.pages, (l) => roleOf(l) === 'title' || roleOf(l) === 'chapter-number') : st.chapterTitleAlign,
-      chapterTitleFont: st.chapterTitleFont,
+      chapterTitleFont: stackOf(titleLines, st.chapterTitleFont) ?? st.chapterTitleFont,
       chapterTitleWeight: titleBold ? 'bold' : 'normal',
       chapterTitleSizePct,
       chapterStacked,
       contentsHeading: st.contentsHeadingAlign === 'print' ? lineAlignment(book.pages.filter((p) => p.index === tocPage), (l) => l.size === tocTop) : st.contentsHeadingAlign,
-      contentsHeadingFont: st.contentsHeadingFont === 'print' ? fontFamilyOf(tocPage === undefined ? [] : book.pages[tocPage].lines.filter((l) => l.size === tocTop).map((l) => l.key)) : st.contentsHeadingFont,
+      contentsHeadingFont: st.contentsHeadingFont === 'print' ? stackOf(tocPage === undefined ? [] : book.pages[tocPage].lines.filter((l) => l.size === tocTop)) ?? 'serif' : st.contentsHeadingFont,
       subhead: lineAlignment(book.pages, (l) => roleOf(l) === 'subhead'),
       subhead2: lineAlignment(book.pages, (l) => roleOf(l) === 'subhead2'),
-      subheadFont: sub1Lines.length ? fontFamilyOf(sub1Lines.map((l) => l.key)) : undefined,
-      subhead2Font: sub2Lines.length ? fontFamilyOf(sub2Lines.map((l) => l.key)) : undefined,
+      subheadFont: stackOf(sub1Lines),
+      subhead2Font: stackOf(sub2Lines),
       copyright: st.copyrightAlign === 'print' ? lineAlignment(book.pages.filter((p) => p.index === book.imprintPage), (l) => !!l.imprint) : st.copyrightAlign,
       extractSizePct: st.extractSizePct,
       chapterClass: st.pdfChapterClass,
@@ -1766,9 +1782,11 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     ...(openerOrnaments.assets.length ? [`.opener-orn-bar { display: block; height: 0; margin: 0; }`] : []),
     ...(tocFramePath ? [`.toc-frame { background-image: url('../${tocFramePath}'); background-repeat: no-repeat; background-position: center top; background-size: 100% 100%; padding: 6% 8%; }`] : []),
   ].join('\n')
+  const fontPkg = await fontPackage()
   const { epub, files, sections: planned, renames } = packageEpub({
+    fonts: fontPkg.files,
     meta: ship, sections: navSections, cover, images, review,
-    usedClasses: new Map(), bodyDecls: {}, css: pdfBookCss(book.brand, boxColours(book), typo) + (ornCss ? `\n/* repeating opener ornaments */\n${ornCss}\n` : ''),
+    usedClasses: new Map(), bodyDecls: {}, css: pdfBookCss(book.brand, boxColours(book), typo) + (ornCss ? `\n/* repeating opener ornaments */\n${ornCss}\n` : '') + (fontPkg.css ? `\n/* fonts */\n${fontPkg.css}\n` : ''),
     printPictures,
     printTables: tableCount,
     smallCapsRuns: smallCapsRuns || undefined,
@@ -1789,7 +1807,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   const source: CheckSource = { words: wordsOf(srcText), dropped, printIsbn: book.meta.printIsbn, printPages: book.numbers.map((_, i) => printNo(i)).filter((n, i) => (book.pages[i].lines.length || book.pages[i].images.length) && !omittedPages.has(n)), pendingAi }
   const moved = new Map(renames)
   for (const p of pictures) p.path = moved.get(p.path) ?? p.path
-  return { epub, files, sections: planned, review, pictures: pictures.filter((p) => files.has(`OEBPS/${p.path}`)), source }
+  return { epub, files, sections: planned, review, pictures: pictures.filter((p) => files.has(`OEBPS/${p.path}`)), source, fonts: fontPkg.rows, fontsReport: fontsSection(fontPkg.rows) }
 
   // ================================================================ helpers (need closure state)
   /** A table as the InDesign workflow writes it: colgroup widths that add up to 100%, header row as <thead><th> (Settings can keep plain cells). */

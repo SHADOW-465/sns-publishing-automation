@@ -6,7 +6,8 @@ import type { Align } from './align.ts'
 /** The look the settings decide (TYP-01…TYP-07, HD-11…HD-13): alignment, typeface, size, and the class names of a chapter opener. */
 export interface PdfTypography {
   body: Align
-  bodyFont?: 'serif' | 'sans-serif'
+  /** a font-family value: the print's own names, a free fallback, the generic family */
+  bodyFont?: string
   chapterTitle: Align
   chapterTitleFont: string
   chapterTitleWeight?: 'normal' | 'bold'
@@ -18,8 +19,8 @@ export interface PdfTypography {
   /** subheads set as the print sets them (a centred subhead stays centred) */
   subhead?: Align
   subhead2?: Align
-  subheadFont?: 'serif' | 'sans-serif'
-  subhead2Font?: 'serif' | 'sans-serif'
+  subheadFont?: string
+  subhead2Font?: string
   extractSizePct: number
   chapterClass: string
   /** tag/class actually emitted for chapter openers when a client markup profile renames them */

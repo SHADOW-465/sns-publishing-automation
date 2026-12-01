@@ -26,7 +26,7 @@ export async function gatedWrite(
   data: Uint8Array,
   file: string,
   review: ReviewItem[],
-  o: { source?: CheckSource; client?: string; book?: string; validator?: EpubValidator } = {},
+  o: { source?: CheckSource; client?: string; book?: string; validator?: EpubValidator; /** extra report sections (Markdown), e.g. the build's Fonts section */ extra?: string } = {},
 ): Promise<GatedResult> {
   const gate = kind === 'epub'
     ? await runEpubGate(data, review, settings(), { source: o.source, validator: o.validator ?? localValidator })
@@ -41,7 +41,8 @@ export async function gatedWrite(
     }
   }
   const allowed = mayExport(gate, override)
-  const report = gateReport(gate, override, basename(file))
+  const report = gateReport(gate, override, basename(file)) + (o.extra ? `
+${o.extra}` : '')
   writeFileSync(file.replace(/\.[^.\\/]+$/, '') + '.report.md', report)
   console.log(`\nGATE ${gate.blocked ? (override ? `OVERRIDDEN by ${override.actor}: ${override.reason}` : `BLOCKED: ${gate.fixes.length} to fix`) : 'PASS'} · ${gate.checks.length} to check · ran: ${gate.ran.join(', ')}${gate.skipped.length ? ` · NOT RUN: ${gate.skipped.join(' ')}` : ''}`)
   for (const f of gate.fixes.slice(0, 40)) console.log(`  FIX  [${f.source}] ${f.msg.replace(/\s+/g, ' ').slice(0, 220)}${f.where ? `  [${f.where}]` : ''}`)

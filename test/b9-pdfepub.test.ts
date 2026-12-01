@@ -198,7 +198,7 @@ test('7: the contents heading is centred and serif, as in the print', async () =
   const css = file(r.files, /style\.css$/)
   const rule = css.match(/h1\.TOC-1,\s*h1\.ch-head\s*\{[^}]*\}/)![0]
   assert.match(rule, /text-align:\s*center/)
-  assert.match(rule, /font-family:\s*serif/)
+  assert.match(rule, /font-family:\s*(?:"[^"]+",\s*)*serif/) // the print's own names first, the generic family last
   assert.equal(fontFamilyOf(['SabonLTStd 24']), 'serif')
   assert.equal(fontFamilyOf(['Helvetica Bold 18']), 'sans-serif')
 })

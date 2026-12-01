@@ -65,6 +65,10 @@ export interface StyleRule {
   class?: string
 }
 
+/** a font file: a path or URL (read by the runner) or the bytes themselves */
+export type FontFileRef = string | Uint8Array
+export interface FontFileSet { regular?: FontFileRef; italic?: FontFileRef; bold?: FontFileRef; boldItalic?: FontFileRef }
+
 /** The settings that are data, not one plain value: templates, style meanings, lists, CSS. */
 interface StructuredSettings {
   /** role → output template, from the client layers (resolved) */
@@ -81,6 +85,10 @@ interface StructuredSettings {
   houseCss: string
   /** which kinds of override are worth a class of their own (others are typesetting noise) */
   variantOn: VariantGroup[]
+  /** PDF font base name (exact, or a regex between slashes: "/^Garamond/") → bundled fallback family ("EB Garamond"), before the built-in table */
+  fontMap: Record<string, string>
+  /** real font files the client supplies, by the PDF's family name; embedded under that name so the first family in each stack is the real font */
+  fontFiles: Record<string, FontFileSet>
   /** the client's Book_Details workbook for this book (book layer): file names, epub:type, roles, menu titles. Absent = the engine's own names. */
   bookDetails?: BookDetails
 }
@@ -190,6 +198,8 @@ const SCHEMA = {
   bodyAlign: { def: 'print', choices: ['print', 'left', 'justify'] },
   /** alignment of chapter titles */
   chapterTitleAlign: { def: 'print', choices: ['print', 'left', 'center'] },
+  /** PDF fonts keep their own names first in the stylesheet; auto adds a free fallback family (bundled, OFL) after them, off leaves only the generic serif / sans-serif */
+  fontSubstitution: { def: 'auto', choices: ['auto', 'off'] },
   /** typeface family of chapter titles */
   chapterTitleFont: { def: 'serif', choices: ['serif', 'sans-serif'] },
   /** alignment of the heading of the contents page */
@@ -283,6 +293,8 @@ export const DEFAULT_SETTINGS: HouseSettings = {
   extraCss: '',
   houseCss: '',
   variantOn: ['align', 'indent', 'face'],
+  fontMap: {},
+  fontFiles: {},
   ...STD_DEFAULTS,
   ...(Object.fromEntries(Object.entries(SCHEMA).map(([k, f]) => [k, f.def])) as unknown as PlainSettings),
 }
@@ -334,6 +346,8 @@ function sanitize(s: HouseSettings): HouseSettings {
     houseCss: typeof s.houseCss === 'string' ? s.houseCss : d.houseCss,
     ...(Object.fromEntries(Object.entries(STD_CHOICES).map(([k, v]) => [k, (v as readonly unknown[]).includes(raw[k]) ? raw[k] : (d as unknown as Record<string, unknown>)[k]])) as StdOptions),
     bookDetails: s.bookDetails && typeof s.bookDetails === 'object' && Array.isArray(s.bookDetails.files) ? s.bookDetails : undefined,
+    fontMap: s.fontMap && typeof s.fontMap === 'object' ? s.fontMap : d.fontMap,
+    fontFiles: s.fontFiles && typeof s.fontFiles === 'object' ? s.fontFiles : d.fontFiles,
     variantOn: Array.isArray(s.variantOn) ? s.variantOn.filter((g) => g in VARIANT_GROUPS) : d.variantOn,
   }
 }

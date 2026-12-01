@@ -303,6 +303,8 @@ export function packageEpub(p: {
   printPageCount?: number
   /** small-caps runs in the source (TXT-007) */
   smallCapsRuns?: number
+  /** font files for OEBPS/fonts/ (fonts/embed.ts): listed in the manifest with their media type */
+  fonts?: { path: string; data: Uint8Array; mime: string }[]
 }): { epub: Uint8Array; files: Files; sections: Section[]; renames: [string, string][] } {
   const { review } = p
   // FIL-001 / SEM-001: the client's Book_Details file (a book-layer setting) names the files and gives each its epub:type and role
@@ -385,6 +387,7 @@ export function packageEpub(p: {
   put('OEBPS/css/style.css', (standard ? (c: string) => standardCss(c, settings()) : (c: string) => c)(formatCss(p.css ?? buildCss(p.usedClasses, p.bodyDecls))) + (extra ? `\n/* house additions (Settings) */\n${extra}\n` : ''))
   files.set(`OEBPS/${prepared.cover.path}`, prepared.cover.data)
   for (const im of prepared.images) files.set(`OEBPS/${im.path}`, im.data)
+  for (const f of p.fonts ?? []) files.set(`OEBPS/${f.path}`, f.data)
 
   // ---- navigation: nav.xhtml (EPUB 3) and toc.ncx (EPUB 2 readers) ----
   type Entry = { label: string; href: string; kids: Entry[] }
@@ -530,6 +533,7 @@ ${pageList.length ? `<pageList>\n<navLabel><text>${esc(L.pageList)}</text></navL
       im === prepared.cover
         ? `<item id="cover-image" href="${im.path}" media-type="${mediaType(im.path)}" properties="cover-image"/>`
         : `<item id="img${i}" href="${im.path}" media-type="${mediaType(im.path)}"/>`),
+    ...(p.fonts ?? []).map((f, i) => `<item id="font${i}" href="${f.path}" media-type="${f.mime}"/>`),
   ]
   put('OEBPS/content.opf', `<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id" xml:lang="${lang}"${tdm ? ' prefix="tdm: http://www.w3.org/ns/tdmrep#"' : ''}>
