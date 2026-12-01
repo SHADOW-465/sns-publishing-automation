@@ -23,7 +23,7 @@ console.log('FRONT', book.front, 'imprint', book.imprintPage)
 const meta = { ...book.meta, ...(eisbn ? { eisbn } : {}) }
 const r = await buildPdfEpub(book, { styles: book.styles, meta, rules: rulesFor(book.meta.language), cover: { name: 'cover.jpg', data: read(resolve(cover)) } }, nodeRaster)
 mkdirSync(out, { recursive: true })
-await gatedWrite('epub', r.epub, resolve(out, 'book.epub'), r.review, { source: r.source, client: book.meta.publisher, book: meta.eisbn })
+await gatedWrite('epub', r.epub, resolve(out, 'book.epub'), r.review, { source: r.source, extra: r.fontsReport, client: book.meta.publisher, book: meta.eisbn })
 for (const [p, d] of r.files) {
   mkdirSync(resolve(out, 'unzipped', p, '..'), { recursive: true })
   writeFileSync(resolve(out, 'unzipped', p), d)
