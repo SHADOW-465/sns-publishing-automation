@@ -70,3 +70,12 @@ test('IDX-002 qc-detect and guards accept valid elided ranges even when start is
   assert.equal(qcBad.length, 1)
   assert.match(qcBad[0].msg, /should link to page 364 but links to page 365/)
 })
+
+test('a locator or a range end followed by a full stop, semicolon or bracket is linked; a decimal is not a page', () => {
+  assert.equal(
+    linkIndexLocators('hyperactivity, 302–3. <em>See also</em> ADHD'),
+    'hyperactivity, <a href="#pg:302">302</a>–<a href="#pg:303">3</a>. <em>See also</em> ADHD',
+  )
+  assert.equal(linkIndexLocators('heat, 95–97; cold, 12.'), 'heat, <a href="#pg:95">95</a>–<a href="#pg:97">97</a>; cold, <a href="#pg:12">12</a>.')
+  assert.equal(linkIndexLocators('ratio 1.5, 40'), 'ratio 1.5, <a href="#pg:40">40</a>')
+})

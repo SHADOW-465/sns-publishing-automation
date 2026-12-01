@@ -7,6 +7,7 @@ import { nameCase, titleCaseFor, FILEISH } from '../src/engine/indesign/front.ts
 import { textOf } from '../src/engine/xml.ts'
 import { checkEpub, wordsOf } from '../src/engine/check/epub.ts'
 import { bytes, type Files } from '../src/engine/zip.ts'
+import { postBuildGuards } from '../src/engine/check/guards.ts'
 
 test('page numbers: a stray number on a contents page does not shift the whole front matter', () => {
   // PDF pages 0–9 have no folio except a "16" at the top of the contents (index 9); the text starts at page 11
@@ -116,4 +117,15 @@ test('house settings: own print-only phrases and reader labels', async () => {
   assert.equal(labelsFor('es-ES').cover, 'Cubierta') // untouched labels keep the default
   setSettings(DEFAULT_SETTINGS)
   assert.equal(labelsFor('es-ES').copyright, 'Créditos')
+})
+
+test('the index guard counts page numbers that could be links, not attributes, years or pages with no marker', () => {
+  const page = (body: string) => `<?xml version="1.0" encoding="UTF-8"?>\n<html xmlns="http://www.w3.org/1999/xhtml"><body>${body}</body></html>`
+  const marks = [1, 2, 3, 4, 5, 6].map((n) => `<span epub:type="pagebreak" id="page-${n}" aria-label="page ${n}"/>`).join('')
+  const entries = (nums: string) => `<p class="Index1">a, ${nums}</p>`
+  const run = (idx: string) => postBuildGuards(new Map([['OEBPS/ch.xhtml', bytes(page(marks))], ['OEBPS/index.xhtml', bytes(page(idx))]])).filter((m) => /not links/.test(m))
+  assert.equal(run(entries('1, 2, 3, 4, 5, 6')).length, 1, 'six bare numbers whose pages have markers')
+  assert.match(run(entries('1, 2, 3, 4, 5, 6'))[0], /has 6 page numbers/)
+  assert.equal(run(entries('22, 346, 37, 118, 1999, 2007')).length, 0, 'pages with no marker cannot be linked')
+  assert.equal(run(entries('<a href="ch.xhtml#page-1">1</a>, <a href="ch.xhtml#page-2">2</a>')).length, 0)
 })

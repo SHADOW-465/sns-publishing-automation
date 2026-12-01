@@ -33,8 +33,10 @@ export function postBuildGuards(files: Files): string[] {
 
   const index = pages.find(([n]) => n === 'index.xhtml')
   if (index) {
-    const bare = index[1].replace(/<a\b[^>]*>[\s\S]*?<\/a>/g, ' ')
-    const nums = bare.match(/\b\d{1,4}\b/g) ?? []
+    // a page number is a locator after a comma or a dash; the ones whose page has a marker in the book could be links
+    const marked = new Set(pages.flatMap(([, html]) => [...html.matchAll(/\bid="page-([^"]+)"/g)].map((m) => m[1])))
+    const bare = index[1].replace(/<a\b[^>]*>[\s\S]*?<\/a>/g, ' ').replace(/<[^>]+>/g, ' ')
+    const nums = [...bare.matchAll(/(?:[,;]\s+|\d\s*[–—-]\s*)(\d{1,4})\b(?!\.\d)/g)].map((m) => m[1]).filter((n) => marked.has(n))
     if (nums.length >= 5) msgs.push(`The index still has ${nums.length} page numbers that are not links, for example ${nums.slice(0, 3).join(', ')}. Each page number in an index should jump to that page.`)
   }
 
