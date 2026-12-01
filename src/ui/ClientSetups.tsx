@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FontFileSet } from '../engine/settings.ts'
 import { BUNDLED, fontsUsed } from '../engine/fonts/substitutes.ts'
+import { detectedOf, loadDetectedFonts } from '../engine/fonts/detected.ts'
 import { createClient, deleteClient, duplicateClient, listClientSetups, saveClientFonts, type ClientSetup } from '../engine/spec/client-setups.ts'
 import { giveWaiver, openSpec, setRule, type Spec } from '../engine/spec/session.ts'
 import { BrowserStore, store } from '../engine/spec/store.ts'
@@ -186,8 +187,9 @@ function ClientFonts({ name }: { name: string }) {
     })
   }, [name])
   if (!layer) return <p className="muted">Loading…</p>
-  // the PDF fonts of the last book read in this visit, plus any the setup already has a choice for
-  const seen = fontsUsed().map((c) => ({ key: c.facts.psFamily, label: c.facts.base, fallback: c.fallback?.family }))
+  // the PDF fonts of the last book read (this visit, else the list kept in this browser), plus any the setup already has a choice for
+  const now = detectedOf(fontsUsed())
+  const seen = now.length ? now : loadDetectedFonts()
   const keys = new Set(seen.map((s) => s.key))
   const rows = [...seen, ...[...Object.keys(layer.fontMap), ...Object.keys(layer.fontFiles)].filter((k, i, a) => !keys.has(k) && a.indexOf(k) === i).map((k) => ({ key: k, label: k, fallback: undefined as string | undefined }))]
 

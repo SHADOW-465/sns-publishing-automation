@@ -2,6 +2,7 @@
 // as @font-face rules plus files for OEBPS/fonts/. Loads from disk in node (CLI) and by URL in the browser (Vite).
 import { settings, type FontFileRef } from '../settings.ts'
 import { BUNDLED, fontsUsed, type FontChoice } from './substitutes.ts'
+import { detectedOf, saveDetectedFonts } from './detected.ts'
 
 type Style = 'regular' | 'italic' | 'bold' | 'boldItalic'
 const STYLES: [Style, string, number, boolean][] = [['regular', 'regular', 400, false], ['italic', 'italic', 400, true], ['bold', 'bold', 700, false], ['boldItalic', 'bolditalic', 700, true]]
@@ -89,6 +90,7 @@ export async function fontPackage(): Promise<FontPackage> {
   const css: string[] = []
   const files = new Map<string, FontFile>()
   const rows: FontRow[] = []
+  saveDetectedFonts(detectedOf(fontsUsed())) // Settings → Fonts lists these after a reload
   const fallbacks = new Set<string>()
   for (const c of fontsUsed()) {
     const label = c.facts.base

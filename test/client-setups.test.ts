@@ -132,3 +132,47 @@ test('Settings has Clients and Rules tabs, add/view/duplicate/delete, a Fonts se
   for (const s of ['Add a client', 'View / edit', 'Duplicate', 'Remove my changes', 'Built in', 'ConfirmDialog', 'Fonts appear here after a book is added', 'Saved — applies to the next build.', 'RuleList', 'BUNDLED']) assert.ok(ui.includes(s), s)
   assert.doesNotMatch(ui, /disabled=/, 'nothing is silently greyed')
 })
+
+test('the detected PDF fonts and an uploaded font file survive a reload; a later book replaces the list', async () => {
+  const { detectedOf, loadDetectedFonts, saveDetectedFonts } = await import('../src/engine/fonts/detected.ts')
+  const { fontPackage } = await import('../src/engine/fonts/embed.ts')
+  const { resetFontUse, fontsUsed } = await import('../src/engine/fonts/substitutes.ts')
+  const mem = new Map<string, string>()
+  Object.assign(globalThis, { localStorage: { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v) } })
+  try {
+    setStore(new BrowserStore())
+    // a build asks for its font stacks and packages the fonts: that is when the list is saved
+    resetFontUse()
+    fontStack('ABCDEF+GillSans')
+    fontStack('ABCDEF+Garamond-Italic')
+    await fontPackage()
+    await createClient('Fonty', '', 'Sam')
+    const bytes = new Uint8Array([9, 8, 7, 255, 0])
+    await saveClientFonts('Fonty', { fontMap: { GillSans: 'Alegreya Sans' }, fontFiles: { GillSans: { bold: bytes } } }, 'Sam')
+
+    // "reload": nothing in memory but what the browser kept
+    resetFontUse()
+    assert.equal(fontsUsed().length, 0)
+    const listed = loadDetectedFonts()
+    const gill = listed.find((f) => f.key === 'GillSans')!
+    assert.equal(gill.fallback, 'Cabin')
+    assert.ok(listed.length === 2)
+    const l = (await new BrowserStore().getLayer('client', 'Fonty'))!
+    assert.equal(l.fontMap?.GillSans, 'Alegreya Sans')
+    assert.deepEqual([...(l.fontFiles!.GillSans.bold as Uint8Array)], [...bytes])
+
+    // a later book refreshes the list; one with no PDF fonts keeps the last
+    resetFontUse()
+    fontStack('XYZABC+Cabin-Regular')
+    await fontPackage()
+    assert.deepEqual(loadDetectedFonts().map((f) => f.key), ['Cabin'])
+    saveDetectedFonts([])
+    assert.deepEqual(loadDetectedFonts().map((f) => f.key), ['Cabin'])
+    assert.deepEqual(detectedOf([]), [])
+    const ui = read('ui/ClientSetups.tsx')
+    assert.match(ui, /loadDetectedFonts\(\)/)
+  } finally {
+    delete (globalThis as { localStorage?: unknown }).localStorage
+    fresh()
+  }
+})
