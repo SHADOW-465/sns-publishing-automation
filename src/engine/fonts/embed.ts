@@ -6,21 +6,58 @@ import { BUNDLED, fontsUsed, type FontChoice } from './substitutes.ts'
 type Style = 'regular' | 'italic' | 'bold' | 'boldItalic'
 const STYLES: [Style, string, number, boolean][] = [['regular', 'regular', 400, false], ['italic', 'italic', 400, true], ['bold', 'bold', 700, false], ['boldItalic', 'bolditalic', 700, true]]
 
-// literal new URL(…, import.meta.url) so Vite bundles each file; node reads the file: URL itself
-const U = (rel: string) => new URL(`../../assets/fonts/${rel}`, import.meta.url)
+// one literal new URL('…', import.meta.url) per file: Vite only bundles (and rewrites) URLs written out in full;
+// a helper that builds the path at run time leaves the browser build with undefined URLs. Node reads the file: URL itself.
 const FILES: Record<string, Record<string, URL>> = {
-  EBGaramond: { regular: U('EBGaramond/EBGaramond-regular.woff2'), italic: U('EBGaramond/EBGaramond-italic.woff2'), bold: U('EBGaramond/EBGaramond-bold.woff2'), bolditalic: U('EBGaramond/EBGaramond-bolditalic.woff2'), licence: U('EBGaramond/OFL.txt') },
-  AlegreyaSans: { regular: U('AlegreyaSans/AlegreyaSans-regular.woff2'), italic: U('AlegreyaSans/AlegreyaSans-italic.woff2'), bold: U('AlegreyaSans/AlegreyaSans-bold.woff2'), bolditalic: U('AlegreyaSans/AlegreyaSans-bolditalic.woff2'), licence: U('AlegreyaSans/OFL.txt') },
-  Cabin: { regular: U('Cabin/Cabin-regular.woff2'), italic: U('Cabin/Cabin-italic.woff2'), bold: U('Cabin/Cabin-bold.woff2'), bolditalic: U('Cabin/Cabin-bolditalic.woff2'), licence: U('Cabin/OFL.txt') },
+  EBGaramond: {
+    regular: new URL('../../assets/fonts/EBGaramond/EBGaramond-regular.woff2', import.meta.url),
+    italic: new URL('../../assets/fonts/EBGaramond/EBGaramond-italic.woff2', import.meta.url),
+    bold: new URL('../../assets/fonts/EBGaramond/EBGaramond-bold.woff2', import.meta.url),
+    bolditalic: new URL('../../assets/fonts/EBGaramond/EBGaramond-bolditalic.woff2', import.meta.url),
+    licence: new URL('../../assets/fonts/EBGaramond/OFL.txt', import.meta.url),
+  },
+  AlegreyaSans: {
+    regular: new URL('../../assets/fonts/AlegreyaSans/AlegreyaSans-regular.woff2', import.meta.url),
+    italic: new URL('../../assets/fonts/AlegreyaSans/AlegreyaSans-italic.woff2', import.meta.url),
+    bold: new URL('../../assets/fonts/AlegreyaSans/AlegreyaSans-bold.woff2', import.meta.url),
+    bolditalic: new URL('../../assets/fonts/AlegreyaSans/AlegreyaSans-bolditalic.woff2', import.meta.url),
+    licence: new URL('../../assets/fonts/AlegreyaSans/OFL.txt', import.meta.url),
+  },
+  Cabin: {
+    regular: new URL('../../assets/fonts/Cabin/Cabin-regular.woff2', import.meta.url),
+    italic: new URL('../../assets/fonts/Cabin/Cabin-italic.woff2', import.meta.url),
+    bold: new URL('../../assets/fonts/Cabin/Cabin-bold.woff2', import.meta.url),
+    bolditalic: new URL('../../assets/fonts/Cabin/Cabin-bolditalic.woff2', import.meta.url),
+    licence: new URL('../../assets/fonts/Cabin/OFL.txt', import.meta.url),
+  },
 }
 
 export interface FontFile { path: string; data: Uint8Array; mime: string }
 export interface FontRow { pdfFont: string; text: string }
 export interface FontPackage { css: string; files: FontFile[]; rows: FontRow[] }
 
+/** the offline desktop build serves its files from file:, which only XMLHttpRequest can read */
+function readXhr(url: string): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest()
+    x.open('GET', url)
+    x.responseType = 'arraybuffer'
+    x.onload = () => (x.response ? resolve(new Uint8Array(x.response as ArrayBuffer)) : reject(new Error(`font file ${url}: empty`)))
+    x.onerror = () => reject(new Error(`font file ${url}: not readable`))
+    x.send()
+  })
+}
+
 async function readUrl(u: URL | string): Promise<Uint8Array> {
   const s = String(u)
-  if (/^(https?|blob|data):/.test(s)) return new Uint8Array(await (await fetch(s)).arrayBuffer())
+  const isNode = typeof process !== 'undefined' && !!process.versions?.node
+  // the browser (and the offline desktop build on file:) always fetches; only node reads from disk
+  if (/^(https?|blob|data):/.test(s) || !isNode) {
+    if (s.startsWith('file:') && typeof XMLHttpRequest !== 'undefined') return readXhr(s) // fetch() refuses file: URLs
+    const r = await fetch(s)
+    if (!r.ok) throw new Error(`font file ${s}: HTTP ${r.status}`)
+    return new Uint8Array(await r.arrayBuffer())
+  }
   // node (the CLI): a file: URL or a path. The module names are variables so the browser build leaves them alone.
   const [fsName, urlName] = ['node:fs/promises', 'node:url']
   const { readFile } = (await import(/* @vite-ignore */ fsName)) as typeof import('node:fs/promises')
