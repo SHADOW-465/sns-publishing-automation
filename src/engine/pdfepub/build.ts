@@ -2,7 +2,7 @@ import { type PdfBook, type PLine, type PdfRole, type PdfStyleInfo, columnStarts
 import { extractFootnotes } from './notes.ts'
 import { noteRef, noteLabel, figureWrap, longDescHtml } from '../epub/markup.ts'
 import { isBoldFont, joinRaisedLines, markSmallCapPhrases, markSmallCapRuns, repairOrdinalHtml, type ImgBox, type FillBox } from '../pdf/layout.ts'
-import { detectVectorRegions, maskToTransparentPng } from '../pdf/decor.ts'
+import { decodeFrameMask, detectVectorRegions, type FrameSlices } from '../pdf/decor.ts'
 import { smallCapsSpan } from '../indesign/inline.ts'
 import { imageObject, sampleInkRatio, type Raster } from '../pdf/raster.ts'
 import { esc } from '../xml.ts'
@@ -624,31 +624,35 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   for (const a of openerOrnaments.assets) images.push({ path: a.path, data: a.data })
   // Contents page decorative border (full-page ImageMask, e.g. leafy corner frame): rasterise to a transparent PNG background
   let tocFramePath: string | undefined
+  let tocFrame: FrameSlices | null = null
   if (book.contents?.pages.length) {
     for (const tocIdx of book.contents.pages) {
       const tocP = book.pages[tocIdx]
       const mask = tocP?.masks?.[0]
       if (!mask) continue
-      if (mask.png) {
-        tocFramePath = 'images/toc-border.png'
-        images.push({ path: tocFramePath, data: mask.png })
-        break
-      }
-      if (!mask.id || !book.doc) continue
-      try {
-        const pdfPage = await book.doc.getPage((tocP.src ?? tocIdx) + 1)
-        await pdfPage.getOperatorList()
-        const obj = (await imageObject(pdfPage, mask.id)) as { width?: number; height?: number; data?: Uint8Array } | null
-        pdfPage.cleanup()
-        if (obj?.data && obj.width && obj.height) {
-          const png = maskToTransparentPng(obj.data, obj.width, obj.height, 900, mask.color, mask.alpha)
-          tocFramePath = 'images/toc-border.png'
-          images.push({ path: tocFramePath, data: png })
-          break
+      let png = mask.png
+      let slices = mask.slices ?? null
+      if (!png && mask.id && book.doc) {
+        try {
+          const pdfPage = await book.doc.getPage((tocP.src ?? tocIdx) + 1)
+          await pdfPage.getOperatorList()
+          const dec = await decodeFrameMask((await imageObject(pdfPage, mask.id)) as Parameters<typeof decodeFrameMask>[0], mask, raster)
+          pdfPage.cleanup()
+          if (dec) (png = dec.png), (slices = dec.slices)
+        } catch {
+          // leave contents plain if the mask cannot be decoded
         }
-      } catch {
-        // leave contents plain if the mask cannot be decoded
       }
+      if (!png) continue
+      tocFramePath = 'images/toc-border.png'
+      if (slices) {
+        // three bands (top art, repeatable side lines, bottom art) so the frame fits any reading-screen height undistorted
+        tocFrame = slices
+        images.push({ path: 'images/toc-border-top.png', data: slices.top.png })
+        images.push({ path: 'images/toc-border-mid.png', data: slices.mid.png })
+        images.push({ path: 'images/toc-border-bottom.png', data: slices.bottom.png })
+      } else images.push({ path: tocFramePath, data: png })
+      break
     }
   }
   const markerDone = new Set<string>()
@@ -1789,7 +1793,14 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         `span.${ornNumCls}.${a.cls}, span.ch-label.${a.cls}, span.opener-orn-bar.${a.cls}, p.${ornNumCls}.${a.cls}, p.ch-label.${a.cls}, p.opener-orn-bar.${a.cls} { display: block; background-image: url('../${a.path}'); background-repeat: no-repeat; background-position: center top; background-size: auto ${a.heightEm}em; padding-top: ${a.padTopEm}em; }`
     ),
     ...(openerOrnaments.assets.length ? [`.opener-orn-bar { display: block; height: 0; margin: 0; }`] : []),
-    ...(tocFramePath ? [`.toc-frame { background-image: url('../${tocFramePath}'); background-repeat: no-repeat; background-position: center top; background-size: 100% 100%; padding: 6% 8%; }`] : []),
+    ...(tocFrame
+      ? [
+          // padding in % of the width = the band's height at full width, so text starts below the top art as in print
+          `.toc-frame { background-image: url('../images/toc-border-top.png'), url('../images/toc-border-bottom.png'), url('../images/toc-border-mid.png'); background-repeat: no-repeat, no-repeat, repeat-y; background-position: center top, center bottom, center top; background-size: 100% auto, 100% auto, 100% auto; padding: ${((tocFrame.top.height / tocFrame.width) * 75).toFixed(1)}% 9% ${((tocFrame.bottom.height / tocFrame.width) * 75).toFixed(1)}%; }`,
+        ]
+      : tocFramePath
+        ? [`.toc-frame { background-image: url('../${tocFramePath}'); background-repeat: no-repeat; background-position: center top; background-size: 100% 100%; padding: 6% 8%; }`]
+        : []),
   ].join('\n')
   const fontPkg = await fontPackage()
   const { epub, files, sections: planned, renames } = packageEpub({

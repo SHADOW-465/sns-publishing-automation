@@ -1,4 +1,5 @@
 import { zlibSync } from 'fflate'
+import type { Raster } from './raster.ts'
 
 /** A full-page or corner decorative image mask (e.g. a 1-bit leafy border frame painted via paintImageMaskXObject). */
 export interface MaskBox {
@@ -13,6 +14,16 @@ export interface MaskBox {
   height?: number
   /** Pre-rendered transparent PNG decoded while the PDF page was open in analyzePdf */
   png?: Uint8Array
+  /** The same frame cut into top / repeatable middle / bottom bands, so it fits any page height without stretching */
+  slices?: FrameSlices
+}
+
+/** A page frame cut into three bands (PNG each) at the frame's own width; heights in pixels. */
+export interface FrameSlices {
+  width: number
+  top: { png: Uint8Array; height: number }
+  mid: { png: Uint8Array; height: number }
+  bottom: { png: Uint8Array; height: number }
 }
 
 /** A clustered vector-art region detected from PDF path drawings. */
@@ -103,6 +114,19 @@ export function maskToTransparentPng(
   hexColor: string,
   alpha: number,
 ): Uint8Array {
+  const { rgba, width, height } = maskToTransparentRgba(maskData, srcW, srcH, maxSide, hexColor, alpha)
+  return encodeRgbaPng(rgba, width, height)
+}
+
+/** maskToTransparentPng without the PNG step: the tinted RGBA pixels. */
+export function maskToTransparentRgba(
+  maskData: Uint8Array,
+  srcW: number,
+  srcH: number,
+  maxSide: number,
+  hexColor: string,
+  alpha: number,
+): { rgba: Uint8Array; width: number; height: number } {
   const scale = Math.min(1, maxSide / Math.max(srcW, srcH))
   const dstW = Math.max(1, Math.round(srcW * scale))
   const dstH = Math.max(1, Math.round(srcH * scale))
@@ -145,7 +169,84 @@ export function maskToTransparentPng(
       }
     }
   }
-  return encodeRgbaPng(rgba, dstW, dstH)
+  return { rgba, width: dstW, height: dstH }
+}
+
+/**
+ * Tint mask pixels that a browser pdf.js build hands over as an ImageBitmap (painted = opaque, unpainted = transparent),
+ * already scaled down: the source alpha is the coverage, boosted like the 1-bit path so thin strokes stay visible.
+ */
+export function tintMaskRgba(src: Uint8ClampedArray | Uint8Array, width: number, height: number, hexColor: string, alpha: number): Uint8Array {
+  const [r, g, b] = parseHexRgb(hexColor)
+  const k = Math.max(0, Math.min(1, Number.isFinite(alpha) ? alpha : 1))
+  const out = new Uint8Array(width * height * 4)
+  for (let i = 0; i < width * height; i++) {
+    const cov = Math.min(1, (src[i * 4 + 3] / 255) * 1.35)
+    const a = Math.round(cov * k * 255)
+    if (a > 0) {
+      out[i * 4] = r
+      out[i * 4 + 1] = g
+      out[i * 4 + 2] = b
+      out[i * 4 + 3] = a
+    }
+  }
+  return out
+}
+
+/**
+ * Cut a page frame (corner art joined by thin edge lines) into a top band, a plain middle band that holds only the
+ * side lines (repeatable down the page), and a bottom band. A plain row has ink only within the outer 4% on each side.
+ * Returns null when the art has no such plain run (not a frame), so the caller keeps the single image.
+ */
+export function frameSlices(rgba: Uint8Array, width: number, height: number): FrameSlices | null {
+  const edge = Math.max(1, Math.round(width * 0.04))
+  const plain: boolean[] = []
+  for (let y = 0; y < height; y++) {
+    let inner = 0
+    let side = 0
+    for (let x = 0; x < width; x++) {
+      if (rgba[(y * width + x) * 4 + 3] <= 20) continue
+      if (x < edge || x >= width - edge) side++
+      else inner++
+    }
+    plain.push(inner === 0 && side > 0)
+  }
+  // the longest run of plain rows is the space between the top and bottom art
+  let best = [0, 0]
+  for (let y = 0, start = -1; y <= height; y++) {
+    if (y < height && plain[y]) {
+      if (start < 0) start = y
+    } else if (start >= 0) {
+      if (y - start > best[1] - best[0]) best = [start, y]
+      start = -1
+    }
+  }
+  const [y0, y1] = best
+  if (y1 - y0 < height * 0.25 || y0 < height * 0.03 || height - y1 < height * 0.03) return null
+  const midH = Math.min(8, y1 - y0)
+  const band = (a: number, b: number) => ({ png: encodeRgbaPng(rgba.subarray(a * width * 4, b * width * 4), width, b - a), height: b - a })
+  return { width, top: band(0, y0), mid: band(y0, y0 + midH), bottom: band(y1, height) }
+}
+
+/**
+ * Decode a frame mask while its page is open: the 1-bit data (node pdf.js) or the ImageBitmap (browser pdf.js, which
+ * holds no raw data) becomes a tinted transparent PNG plus its three-band cut. Null when nothing can be decoded.
+ */
+export async function decodeFrameMask(
+  obj: { width?: number; height?: number; data?: Uint8Array | null; bitmap?: unknown } | null,
+  m: { color: string; alpha: number },
+  raster: Raster,
+  maxSide = 900,
+): Promise<{ png: Uint8Array; slices: FrameSlices | null } | null> {
+  if (!obj?.width || !obj.height) return null
+  let px: { rgba: Uint8Array; width: number; height: number } | null = null
+  if (obj.data) px = maskToTransparentRgba(obj.data, obj.width, obj.height, maxSide, m.color, m.alpha)
+  else if (obj.bitmap && raster.pixels) {
+    const p = await raster.pixels(obj, maxSide).catch(() => null)
+    if (p) px = { rgba: tintMaskRgba(p.data, p.width, p.height, m.color, m.alpha), width: p.width, height: p.height }
+  }
+  if (!px) return null
+  return { png: encodeRgbaPng(px.rgba, px.width, px.height), slices: frameSlices(px.rgba, px.width, px.height) }
 }
 
 function overlaps(a: Box, b: Box, pad = 2): boolean {

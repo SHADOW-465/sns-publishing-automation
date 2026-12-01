@@ -1,6 +1,6 @@
 import { addLetterWidths, smallCapPhrases, type LetterWidths, pageLayout, splitSpread, isTwoUpSpread, isBoldFont, type Line, type PageLayout } from '../pdf/layout.ts'
 import { clusterDrawings } from '../pdf/drawings.ts'
-import { maskToTransparentPng } from '../pdf/decor.ts'
+import { decodeFrameMask } from '../pdf/decor.ts'
 import { isPrintStamp } from '../pdf/slug.ts'
 import { readContents, readLists, matchHeadings, type Contents } from './contents.ts'
 import { fillNumbers, pageLabels } from '../pdf/numbers.ts'
@@ -224,9 +224,11 @@ export async function analyzePdf(
     if (layout.masks?.length) {
       for (const m of layout.masks) {
         if (!m.id || m.png) continue
-        const obj = (await imageObject(page, m.id)) as { width?: number; height?: number; data?: Uint8Array } | null
-        if (obj?.data && obj.width && obj.height) {
-          m.png = maskToTransparentPng(obj.data, obj.width, obj.height, 900, m.color, m.alpha)
+        const obj = (await imageObject(page, m.id)) as Parameters<typeof decodeFrameMask>[0]
+        const dec = await decodeFrameMask(obj, m, raster)
+        if (dec) {
+          m.png = dec.png
+          if (dec.slices) m.slices = dec.slices
         }
       }
     }

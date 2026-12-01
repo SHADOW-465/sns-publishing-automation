@@ -30,6 +30,8 @@ export interface Raster {
   page(page: unknown, height: number, rect?: { x0: number; y0: number; x1: number; y1: number }, format?: 'png'): Promise<Uint8Array>
   /** Decode an encoded JPEG/PNG into RGBA pixels (for sampling rendered page opacity against extracted assets) */
   decode?(bytes: Uint8Array): Promise<{ width: number; height: number; data: Uint8ClampedArray } | null>
+  /** RGBA pixels of a pdf.js image object held as an ImageBitmap (browser builds), scaled so the long side ≤ maxSide */
+  pixels?(obj: unknown, maxSide: number): Promise<{ width: number; height: number; data: Uint8ClampedArray } | null>
 }
 
 /** Normalise a pdf.js image object (raw pixel data) to RGBA. ImageBitmap objects are handled by the caller. */
