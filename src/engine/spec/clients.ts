@@ -13,6 +13,8 @@ export interface ClientFile {
   /** matches the publisher name with spaces, case and punctuation ignored, from the start ("BeBra Verlag GmbH") */
   match: string
   name: string
+  /** other names this publisher prints under (imprints). A book that names one of them, and no other client, gets this profile suggested (never applied unasked). */
+  imprints?: string[]
   /** where the requirement was written down */
   file: string
   /** rule ID → value */

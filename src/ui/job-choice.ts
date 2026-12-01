@@ -43,3 +43,8 @@ export function profileFor(output: JobOutput | SmartOutput | undefined): 'standa
   if (output === 'accessible-epub') return 'accessible'
   return undefined
 }
+
+/** The person confirmed a suggested publisher: the only way a suggestion ever becomes the choice. */
+export function confirmPublisher(name: string) {
+  setJobChoice({ output: 'accessible-epub', ...current, client: name })
+}

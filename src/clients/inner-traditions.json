@@ -1,6 +1,7 @@
 {
   "match": "innertraditions",
   "name": "Inner Traditions en Español (SacGeo)",
+  "imprints": ["Healing Arts Press", "Destiny Books", "Park Street Press", "Bear & Company"],
   "file": "SacGeo, Alquimia de las nueve dimensiones: the client's 24 October notes circle every ornament and the publisher mark as “Figure not tagged”, and ask for a Caption tag and links in the index",
   "values": {
     "UA-06": true,

@@ -41,6 +41,7 @@ import { actorName } from './SpecStep.tsx'
 import { setSettings, houseSettings, settings } from '../engine/settings.ts'
 import { outputViolations } from '../engine/output/standards.ts'
 import { jobChoice, profileFor } from './job-choice.ts'
+import { PublisherSuggestion } from './PublisherSuggestion.tsx'
 import { launchFile, type FileRole, type FlowLaunch } from './smart-drop.ts'
 import { AUTOSAVE_MS, beginBook, bookGeneration, clearSession, collectInputs, filesForRole, isPlain, saveNote, saveSession, stringList, type SavedSession } from './autosave.ts'
 import { specHash } from '../engine/spec/layers.ts'
@@ -839,6 +840,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
     <div className="flow" data-ui-state={flowUiState({ busy: !!busy, error: !!error, ready: !!result })} data-step={step}>
       <SimpleSteps at={step} canCheck={!!ready} canDownload={!!ready} onGo={onGo} undoCount={undo.count} undoLabel={undo.lastLabel} onUndo={onUndo} savedAt={savedAt} onSaveClose={exp ? onSaveClose : undefined} />
       <Status busy={showInlineProgress ? undefined : busy} error={error} notice={notice} progress={jobProgress} step={jobStep} detail={jobCtrl.job.detail} onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined} />
+      {meta && <PublisherSuggestion texts={[meta.publisher]} onConfirm={() => (setSpec(undefined), setStale(true))} />}
 
       {step === 1 && (
         <section className="card">

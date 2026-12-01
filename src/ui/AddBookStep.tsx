@@ -42,7 +42,7 @@ export function AddBookStep({ busy, initialItems, initialClient, initialOutput, 
   const [over, setOver] = useState(false)
   const [rejected, setRejected] = useState<string[]>([])
   const [publishers, setPublishers] = useState(shippedPublishers)
-  const [client, setClient] = useState(initialClient ?? '') // empty = auto-detect from the book; never pre-pick a shipped client's house rules
+  const [client, setClient] = useState(initialClient ?? '') // empty = no house style; a clear match is only suggested, never pre-picked: a shipped client's house rules
   const [output, setOutput] = useState<SmartOutput>(initialOutput ?? 'accessible-epub')
   const [clientWritesAlt, setClientWritesAlt] = useState(() => initialClientWritesAlt ?? settings().clientWritesAlt)
   const [guide, setGuide] = useState<{ message: string; suggestOutput?: SmartOutput }>()
@@ -185,7 +185,7 @@ export function AddBookStep({ busy, initialItems, initialClient, initialOutput, 
 
       <details className="flow-fold book-options">
         <summary>
-          Book options · Publisher: {client.trim() || 'Auto-detect'} · Picture alerts: {clientWritesAlt ? 'Hidden (client writes them)' : 'Shown'}
+          Book options · Publisher: {client.trim() || 'None'} · Picture alerts: {clientWritesAlt ? 'Hidden (client writes them)' : 'Shown'}
         </summary>
         <div className="book-options-body">
           <label className="alt">
@@ -194,7 +194,7 @@ export function AddBookStep({ busy, initialItems, initialClient, initialOutput, 
             <datalist id="publishers">
               {publishers.map((name) => <option key={name} value={name} />)}
             </datalist>
-            <small>Their saved house style is applied automatically.</small>
+            <small>Empty means no house style is applied. If the book clearly matches a saved or shipped publisher, a suggestion appears for you to confirm.</small>
           </label>
           <label className="alt-switch">
             <input type="checkbox" checked={clientWritesAlt} onChange={(e) => setClientWritesAlt(e.target.checked)} />

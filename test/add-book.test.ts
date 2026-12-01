@@ -49,7 +49,7 @@ test('AddBookStep never disables Start for a missing file, and names every outpu
     'packFolder',
     'zipFiles',
     'Publisher',
-    'Their saved house style is applied automatically.',
+    'Empty means no house style is applied.',
     'Accessible e-book',
     'Ready for stores, libraries, and screen readers.',
     'Standard e-book',
@@ -130,7 +130,7 @@ test('AddBookStep explains a missing or mismatched file and can switch output', 
     assert.ok(publishers.length >= 5)
     // no shipped client's house rules are pre-picked: an empty publisher auto-detects from the book (a BeBra default put h2.chapter-b and tdm on every book)
     assert.equal(publisher.value, '')
-    assert.match(optionsFold.querySelector('summary')?.textContent ?? '', /Book options.*Publisher: Auto-detect.*Picture alerts: Shown/)
+    assert.match(optionsFold.querySelector('summary')?.textContent ?? '', /Book options.*Publisher: None.*Picture alerts: Shown/)
     for (const title of ['Accessible e-book', 'Standard e-book', 'Accessible PDF', 'Just check an e-book']) {
       assert.equal((named(empty.host, title) as HTMLButtonElement).disabled, false, title)
     }

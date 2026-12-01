@@ -24,6 +24,7 @@ import { draftPictureAlts, mimeOf, visionConfig } from '../engine/epub/alt-ai.ts
 import { readRequirements } from '../engine/spec/requirements.ts'
 import type { WordBook } from '../engine/wordepub/read.ts'
 import { jobChoice, profileFor } from './job-choice.ts'
+import { PublisherSuggestion } from './PublisherSuggestion.tsx'
 import { launchFile, type FileRole, type FlowLaunch } from './smart-drop.ts'
 import { AUTOSAVE_MS, beginBook, bookGeneration, clearSession, collectInputs, filesForRole, isPlain, saveNote, saveSession, stringList, type SavedSession } from './autosave.ts'
 import { settings, setSettings, houseSettings } from '../engine/settings.ts'
@@ -895,6 +896,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
     <div className="flow" data-ui-state={flowUiState({ busy: !!busy, error: !!error, ready: !!result })} data-step={step}>
       <SimpleSteps at={step} canCheck={!!ready} canDownload={!!ready} onGo={onGo} undoCount={undo.count} undoLabel={undo.lastLabel} onUndo={onUndo} savedAt={savedAt} onSaveClose={docx || pdf ? onSaveClose : undefined} />
       <Status busy={showInlineProgress ? undefined : busy} error={error} notice={notice} progress={jobProgress} step={jobStep} detail={jobCtrl.job.detail} onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined} />
+      {meta && <PublisherSuggestion texts={[meta.publisher, ...(book?.imprintPage === undefined ? [] : book.pages[book.imprintPage]?.lines.filter((l) => l.imprint).map((l) => l.text) ?? [])]} onConfirm={() => setStale(true)} />}
 
       {step === 1 && (
         <section className="card">
