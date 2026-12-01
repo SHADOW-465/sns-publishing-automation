@@ -51,7 +51,7 @@ export function pdfBookCss(brand: string, box: { panel: string }, t: PdfTypograp
     ? `span.${t.titleClass} { font-family: ${t.chapterTitleFont}; font-weight: ${chWeight}; }`
     : `span.${t.titleClass} { font-family: sans-serif; font-size: 60%; vertical-align: middle; border-bottom: 5px solid ${brand}; }`
   return `@page { margin: 14pt 0pt 16pt 0pt; }
-body { margin: 0 auto; padding: 0.75em 5%; }
+body { margin: 0 auto; padding: 0.75em 5%; font-family: ${bodyFont}; }
 img { max-width: 100%; max-height: 100%; }
 a { text-decoration: underline; }
 sup { font-size: 70%; vertical-align: super; line-height: 0; }

@@ -101,3 +101,9 @@ test('a built EPUB lists the fonts in the manifest and has the @font-face rules'
   assert.match(r.fontsReport ?? '', /## Fonts/)
   assert.ok(DEFAULT_SETTINGS.fontSubstitution === 'auto')
 })
+
+test('pdf CSS: body carries the print body font stack so unstyled blocks (extracts, epigraphs) inherit it', async () => {
+  const { pdfBookCss, DEFAULT_TYPOGRAPHY } = await import('../src/engine/pdfepub/css.ts')
+  const css = pdfBookCss('#333', { panel: '#eee' }, { ...DEFAULT_TYPOGRAPHY, bodyFont: "'Garamond Premier Pro', 'EB Garamond', serif" })
+  assert.match(css, /body \{[^}]*font-family: 'Garamond Premier Pro', 'EB Garamond', serif;/)
+})
