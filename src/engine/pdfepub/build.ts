@@ -109,6 +109,8 @@ interface Float {
   pic?: { box: ImgBox; parts: ImgBox[] }
 }
 
+/** marks where the first printed contents page ends inside a rendered contents body (removed before the file is written) */
+const TOC_PAGE_BREAK = '<!--toc-page-break-->'
 const SUSPENDED_WORD = /^(?:and|or|to|nor|und|oder|bzw|sowie|bis|y|o|u|ni|et|ou|e|en|of|mit|ohne|wie|als|de|con|sin|para|por)$/i
 const cleanHyphens = (s: string) =>
   s.replace(/\u00AD/g, '').replace(/(\p{L}{2,})[-\u2010\u2011]\s+(\p{Ll}{2,})/gu, (m, a: string, b: string) => (SUSPENDED_WORD.test(b) ? m : a + b))
@@ -379,6 +381,17 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   const role = new Map<string, PdfRole>(input.styles.map((s) => [s.key, s.role]))
   const roleOf = (l: PLine): PdfRole => (dec.role.has(l) ? pdfRoleOf(dec.role.get(l)!) : l.forced ?? role.get(l.key) ?? 'text')
   const printNo = (pdfIdx: number) => book.labels?.[pdfIdx] ?? String(book.numbers[pdfIdx])
+  // the print's own font names first, then the free fallback and the generic family (fonts/substitutes.ts)
+  const stackOf = (ls: PLine[], only?: string) => {
+    const n = new Map<string, number>()
+    for (const l of ls) if (l.font) n.set(l.font, (n.get(l.font) ?? 0) + l.text.length)
+    const f = [...n].sort((a, b) => b[1] - a[1])[0]?.[0]
+    if (!f) return only
+    const st = fontStack(f)
+    return only && !st.endsWith(only) ? only : st
+  }
+  /** bold only when most of the print lines are bold */
+  const weightOf = (ls: PLine[]): 'normal' | 'bold' => (ls.length && ls.filter((l) => l.runs.some((r) => r.bold)).length >= ls.length * 0.5 ? 'bold' : 'normal')
   // the look: settings first (TYP-01…07, HD-11…13); "as the printed page" is read from where the printed lines sit
   const typography = (): PdfTypography => {
     const st = settings()
@@ -397,15 +410,6 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         openerPairs++
         if (tit.y - num.y > Math.min(num.size, tit.size) * 0.6) stacked++
       }
-    }
-    // the print's own font names first, then the free fallback and the generic family (fonts/substitutes.ts)
-    const stackOf = (ls: PLine[], only?: string) => {
-      const n = new Map<string, number>()
-      for (const l of ls) if (l.font) n.set(l.font, (n.get(l.font) ?? 0) + l.text.length)
-      const f = [...n].sort((a, b) => b[1] - a[1])[0]?.[0]
-      if (!f) return only
-      const st = fontStack(f)
-      return only && !st.endsWith(only) ? only : st
     }
     const chapterStacked = openerPairs > 0 && stacked >= openerPairs * 0.5
     const titleBold = titleLines.length ? titleLines.filter((l) => l.runs.some((r) => r.bold)).length >= titleLines.length * 0.5 : true
@@ -1651,6 +1655,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   const sections: Section[] = []
   const pageFile = new Map<string, string>()
   const bodyOf = new Map<PSec, string>()
+  let tocFrameUsed = false
   const omittedPages = new Set<string>()
   const skipLeadHeading = (type: SectionType) => !['halftitle', 'title', 'copyright', 'toc', 'list'].includes(type)
   let pdfNoteNo = 0
@@ -1733,7 +1738,13 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     if (s.type === 'toc' || s.type === 'list') body += renderToc(s)
     else if (s.type === 'index') body += renderIndex(s)
     else body += renderBlocks(s.blocks)
-    if (s.type === 'toc' && tocFramePath) body = `<div class="toc-frame">\n${body}\n</div>`
+    // print has the leafy frame on the first contents page only
+    if (s.type === 'toc' && tocFramePath && !tocFrameUsed) {
+      tocFrameUsed = true
+      const at = body.indexOf(TOC_PAGE_BREAK)
+      body = at < 0 ? `<div class="toc-frame">\n${body}\n</div>` : `<div class="toc-frame">\n${body.slice(0, at)}\n</div>\n${body.slice(at)}`
+    }
+    body = body.replace(`${TOC_PAGE_BREAK}\n`, '').replace(TOC_PAGE_BREAK, '')
     // the notes whose numbers are in this section, at its end
     const here = [...body.matchAll(/id="fnr-(\d+)"/g)].map((m) => footnotes.find((n) => n.id === Number(m[1]))).filter((n) => !!n)
     // NOTE-05: the number shown in the text and in front of the note
@@ -1802,11 +1813,21 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         ? [`.toc-frame { background-image: url('../${tocFramePath}'); background-repeat: no-repeat; background-position: center top; background-size: 100% 100%; padding: 6% 8%; }`]
         : []),
   ].join('\n')
+  // the leftover roles take the print's own font too: contents entries (not the heading or page numbers), copyright, captions, index
+  const entryLines = (book.contents?.entries ?? []).filter((e) => e.kind === 'entry').flatMap((e) => e.lines).filter((l) => l.text.trim() && !/^(\d{1,4}|[ivxlc]{1,6})$/i.test(l.text.trim()))
+  const printFonts: PdfTypography = {
+    ...typo,
+    contentsEntryFont: stackOf(entryLines),
+    contentsEntryWeight: entryLines.length ? weightOf(entryLines) : undefined,
+    copyrightFont: stackOf(book.imprintPage === undefined ? [] : book.pages[book.imprintPage].lines.filter((l) => l.imprint)),
+    captionFont: stackOf(book.pages.flatMap((p) => p.lines.filter((l) => roleOf(l) === 'caption'))),
+    indexFont: stackOf(all.filter((x) => x.type === 'index').flatMap((x) => x.raw)),
+  }
   const fontPkg = await fontPackage()
   const { epub, files, sections: planned, renames } = packageEpub({
     fonts: fontPkg.files,
     meta: ship, sections: navSections, cover, images, review,
-    usedClasses: new Map(), bodyDecls: {}, css: pdfBookCss(book.brand, boxColours(book), typo) + (ornCss ? `\n/* repeating opener ornaments */\n${ornCss}\n` : '') + (fontPkg.css ? `\n/* fonts */\n${fontPkg.css}\n` : ''),
+    usedClasses: new Map(), bodyDecls: {}, css: pdfBookCss(book.brand, boxColours(book), printFonts) + (ornCss ? `\n/* repeating opener ornaments */\n${ornCss}\n` : '') + (fontPkg.css ? `\n/* fonts */\n${fontPkg.css}\n` : ''),
     printPictures,
     printTables: tableCount,
     smallCapsRuns: smallCapsRuns || undefined,
@@ -2017,6 +2038,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     const centred = s.type === 'toc' && !!book.contents?.centred
     const out: string[] = []
     let prevCls = ''
+    let broke = false
     let prevEntry: { label: string; kind: ContentsEntry['kind'] } | undefined
     const first = new Map<number, ContentsEntry>()
     for (const e of entries) if (!first.has(e.on)) first.set(e.on, e)
@@ -2069,7 +2091,10 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       }
       prevCls = cls
       prevEntry = { label, kind: e.kind }
-      out.push(`${mk ? mk + '\n' : ''}<p class="${cls}">${html}</p>`)
+      // the first printed contents page ends here: the frame (if any) covers only what came before
+      const pageBreak = s.type === 'toc' && !broke && e.on !== entries[0].on
+      if (pageBreak) broke = true
+      out.push(`${pageBreak ? TOC_PAGE_BREAK + '\n' : ''}${mk ? mk + '\n' : ''}<p class="${cls}">${html}</p>`)
     }
     return out.join('\n')
   }

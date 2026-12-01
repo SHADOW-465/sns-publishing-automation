@@ -15,6 +15,13 @@ export interface PdfTypography {
   chapterStacked?: boolean
   contentsHeading: Align
   contentsHeadingFont: string
+  /** the print's font stack and weight for contents entries (not the heading); links and page numbers inherit */
+  contentsEntryFont?: string
+  contentsEntryWeight?: 'normal' | 'bold'
+  /** the print's font stacks for the copyright page, captions and the index */
+  copyrightFont?: string
+  captionFont?: string
+  indexFont?: string
   copyright: Align
   /** subheads set as the print sets them (a centred subhead stays centred) */
   subhead?: Align
@@ -41,6 +48,11 @@ export function pdfBookCss(brand: string, box: { panel: string }, t: PdfTypograp
   const chSize = t.chapterTitleSizePct ?? (t.chapterStacked ? 200 : 300)
   const subFont = t.subheadFont ?? 'sans-serif'
   const sub2Font = t.subhead2Font ?? subFont
+  const entryFont = t.contentsEntryFont ?? 'serif'
+  const entryWeight = t.contentsEntryWeight ?? 'normal'
+  const copyFont = t.copyrightFont ?? 'sans-serif'
+  const capFont = t.captionFont ?? 'sans-serif'
+  const indexFont = t.indexFont ?? 'serif'
   const chSel = t.chapterTag && t.chapterActualClass && (t.chapterTag !== 'h1' || t.chapterActualClass !== t.chapterClass)
     ? `h1.${t.chapterClass}, ${t.chapterTag}.${t.chapterActualClass}`
     : `h1.${t.chapterClass}`
@@ -64,15 +76,15 @@ strong { font-weight: bold; }
 /* front matter */
 .cover { margin: 0; padding: 0; text-align: center; }
 img.cv { max-height: 96vh; max-width: 100%; height: auto; }
-p.copyr-top { font-family: sans-serif; font-size: 90%; margin: 2em 0 0 0; text-indent: 0; text-align: ${t.copyright}; }
-p.copyr1 { font-family: sans-serif; font-size: 90%; margin: 0; text-indent: 0; text-align: ${t.copyright}; }
-p.copyr2 { font-family: sans-serif; font-size: 90%; margin: 1em 0 0 0; text-indent: 0; text-align: ${t.copyright}; }
+p.copyr-top { font-family: ${copyFont}; font-size: 90%; margin: 2em 0 0 0; text-indent: 0; text-align: ${t.copyright}; }
+p.copyr1 { font-family: ${copyFont}; font-size: 90%; margin: 0; text-indent: 0; text-align: ${t.copyright}; }
+p.copyr2 { font-family: ${copyFont}; font-size: 90%; margin: 1em 0 0 0; text-indent: 0; text-align: ${t.copyright}; }
 p.copyr-top.al-left, p.copyr1.al-left, p.copyr2.al-left { text-align: left; }
 p.copyr-top.al-center, p.copyr1.al-center, p.copyr2.al-center { text-align: center; }
 p.copyr-top.al-right, p.copyr1.al-right, p.copyr2.al-right { text-align: right; }
 p.copyr-top.al-justify, p.copyr1.al-justify, p.copyr2.al-justify { text-align: justify; }
 h1.TOC-1, h1.ch-head { font-family: ${t.contentsHeadingFont}; font-size: 200%; font-weight: normal; margin: 1em 0 1.5em 0; text-align: ${t.contentsHeading}; color: ${brand}; }
-p.TOC-2 { font-family: sans-serif; font-size: 110%; margin: 0.5em 0 0 1.5em; text-align: left; }
+p.TOC-2 { font-family: ${t.contentsEntryFont ?? 'sans-serif'}; font-weight: ${entryWeight}; font-size: 110%; margin: 0.5em 0 0 1.5em; text-align: left; }
 p.TOC-2 a { text-decoration: none; }
 span.space-toc-10 { margin-left: -1.5em; float: left; }
 span.space-toc-11 { margin-left: -2em; float: left; }
@@ -127,7 +139,7 @@ p.verse.al-right, p.verse-end.al-right { text-align: right; }
 /* pictures */
 figure.img_cont { margin: 1em 0; text-align: center; page-break-inside: avoid; }
 p.image_Container { text-align: center; margin: 0.5em 0; text-indent: 0; }
-figcaption.caption1, p.caption1 { font-family: sans-serif; font-size: 80%; margin: 0.5em 0 0 0; text-indent: 0; text-align: left; }
+figcaption.caption1, p.caption1 { font-family: ${capFont}; font-size: 80%; margin: 0.5em 0 0 0; text-indent: 0; text-align: left; }
 
 /* tip boxes */
 aside.box { margin: 2em 0 1em 0; page-break-inside: avoid; }
@@ -139,15 +151,15 @@ h3.box-subhead1 { font-family: sans-serif; font-size: 85%; font-weight: bold; ma
 p.box-noindent { font-family: sans-serif; font-size: 85%; margin: 1em 0 0 0; text-indent: 0; text-align: left; }
 
 /* contents of a book with parts and chapters, lists */
-p.toc_1, p.toc_1t, p.toc_1a, p.toc_2, p.toc_3 { font-family: serif; text-align: left; text-indent: 0; }
+p.toc_1, p.toc_1t, p.toc_1a, p.toc_2, p.toc_3 { font-family: ${entryFont}; font-weight: ${entryWeight}; text-align: left; text-indent: 0; }
 p.toc_1 { margin: 0.8em 0 0 0; }
 p.toc_1t { margin: 1.5em 0 0 0; }
 p.toc_1a { margin: 0.4em 0 0 1.5em; text-indent: -1.5em; }
-p.toc_2 { font-family: sans-serif; font-size: 85%; text-align: center; margin: 1.5em 0 0.5em 0; }
+p.toc_2 { font-family: ${t.contentsEntryFont ?? 'sans-serif'}; font-size: 85%; text-align: center; margin: 1.5em 0 0.5em 0; }
 p.toc_3 { margin: 1em 0 0.5em 0; }
 span.toc_2a { display: block; font-size: 110%; margin: 0.5em 0 1.5em 0; }
 p.toc_1 a, p.toc_1t a, p.toc_1a a, p.toc_2 a, p.toc_3 a, p.toc_c a { text-decoration: none; color: inherit; }
-p.toc_c { font-family: serif; text-align: center; text-indent: 0; margin: 1em 0 0 0; }
+p.toc_c { font-family: ${entryFont}; font-weight: ${entryWeight}; text-align: center; text-indent: 0; margin: 1em 0 0 0; }
 span.toc_pg { font-weight: inherit; }
 ul.bull { font-family: serif; text-align: left; margin: 1em 0; }
 
@@ -163,9 +175,9 @@ div.footnotes { margin-top: 2em; border-top: 1px solid #000000; }
 p.Nota-al-pie { font-family: serif; font-size: 85%; margin: 0.3em 0 0 0; text-indent: 0; text-align: left; }
 
 /* index */
-p.Index1 { font-family: serif; margin: 0 0 0 1.5em; text-indent: -1.5em; text-align: left; }
-p.Index1-t { font-family: serif; margin: 1em 0 0 1.5em; text-indent: -1.5em; text-align: left; }
-p.Index2 { font-family: serif; margin: 0 0 0 2.5em; text-indent: -1.5em; text-align: left; }
+p.Index1 { font-family: ${indexFont}; margin: 0 0 0 1.5em; text-indent: -1.5em; text-align: left; }
+p.Index1-t { font-family: ${indexFont}; margin: 1em 0 0 1.5em; text-indent: -1.5em; text-align: left; }
+p.Index2 { font-family: ${indexFont}; margin: 0 0 0 2.5em; text-indent: -1.5em; text-align: left; }
 /* per-block alignment overrides measured from the PDF */
 h1.al-left, h2.al-left, h3.al-left, h4.al-left, p.al-left { text-align: left; }
 h1.al-center, h2.al-center, h3.al-center, h4.al-center, p.al-center { text-align: center; text-indent: 0; }
