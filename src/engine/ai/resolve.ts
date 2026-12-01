@@ -37,6 +37,13 @@ function ebookClass(role: BookRole, look?: 'hang', lines?: number): string {
   return role
 }
 
+/** The blocks a page-level check is about: the page's text blocks the rules gave a role, running heads and folios left out. */
+export const pageBlocks = (ev: PageEvidence, rules: Record<string, BookRole>): string[] =>
+  ev.blocks.filter((b) => b.kind === 'text' && rules[b.id] && rules[b.id] !== 'Artifact').map((b) => b.id)
+
+/** An agreed role is the role the rules already gave: laying it on the build changes nothing, so only a different one is kept. */
+export const changingOps = (ops: Op[], rules: Record<string, BookRole>): Op[] => ops.filter((o) => o.op !== 'role' || asDecision(rules[o.id]) !== o.role)
+
 /**
  * Match `boxes`, keep a role only where the rules and the detector agree, and close the open items whose blocks all agreed.
  * A wide box labels each column's block. It never emits a merge.

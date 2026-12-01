@@ -5,6 +5,8 @@
 //   node --max-old-space-size=3000 --import ./test/setup.ts test/ai-checks.ts <print.pdf> <cover.jpg|png> <outDir>
 //   LOCK_ALL=1 also marks every paragraph with data-b and verifies the block lock against the PDF (counts and ids only are printed)
 //   node --import ./test/setup.ts test/ai-checks.ts --epub <outDir>   (re-count an earlier build from its checks-input.json)
+//   SNS_AI_DUMP=1 also writes evidence.json (page evidence + the rules' role per block) and open.json (the open items, for test/ai-eval.ts)
+//   SNS_AI_DECISIONS=<file> lays page-reader decisions on the build; SNS_AI_RESOLVED=<file> closes the items it names (as PdfFlow does)
 import { resolve } from 'node:path'
 import { writeFileSync, readFileSync, mkdirSync } from 'node:fs'
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs'
@@ -82,7 +84,16 @@ else {
   const t = Date.now()
   const data = read(resolve(pdf))
   const book = await analyzePdf(pdfjs, data, nodeRaster, {}, (d, n) => d % 80 === 0 && console.log(`read ${d}/${n}`), { splitSpreads: true })
-  const r = await buildPdfEpub(book, { styles: book.styles, meta: book.meta, rules: rulesFor(book.meta.language), cover: { name: 'cover.jpg', data: read(resolve(cover)) }, alt: {}, ai: {}, sectionNav: {}, lockAll: !!process.env.LOCK_ALL }, nodeRaster)
+  if (process.env.SNS_AI_DUMP) {
+    const roleOfStyle = new Map(book.styles.map((s) => [s.key, s.role]))
+    const rules: Record<string, string> = {}
+    for (const e of book.evidence ?? []) for (const b of e.blocks) if (b.kind === 'text' && b.style && roleOfStyle.has(b.style)) rules[b.id] = roleOfStyle.get(b.style)!
+    mkdirSync(out, { recursive: true })
+    writeFileSync(resolve(out, 'evidence.json'), JSON.stringify({ evidence: book.evidence, rules }))
+  }
+  const decisions = process.env.SNS_AI_DECISIONS ? JSON.parse(readFileSync(process.env.SNS_AI_DECISIONS, 'utf8')) : undefined
+  const r = await buildPdfEpub(book, { styles: book.styles, meta: book.meta, rules: rulesFor(book.meta.language), cover: { name: 'cover.jpg', data: read(resolve(cover)) }, alt: {}, ai: {}, sectionNav: {}, lockAll: !!process.env.LOCK_ALL, decisions }, nodeRaster)
+  if (decisions && r.lockStats) console.log(`ai lock: mismatches ${r.lockStats.mismatches.length}, missing ${r.lockStats.missing.length}`)
   if (r.lockStats) {
     const left = r.lockStats.leftOut.map((g) => `${g.ids.length} ${g.reason}`).join(', ') || '0'
     console.log(`block lock: checked ${r.lockStats.checked}, matched ${r.lockStats.matched}, left out on purpose (${left}), mismatches ${r.lockStats.mismatches.length}${r.lockStats.mismatches.length ? ` (${r.lockStats.mismatches.slice(0, 30).join(' ')})` : ''}, missing ${r.lockStats.missing.length}${r.lockStats.missing.length ? ` (${r.lockStats.missing.slice(0, 30).join(' ')})` : ''} of ${Object.keys(book.lock ?? {}).length}`)
@@ -127,7 +138,13 @@ const runs = [
 const dump: Record<string, unknown> = {}
 for (const v of runs) {
   const sections = buildQc({ files, base: 'OEBPS/', report, review: input.review, ec: v.ec, a11y, left })
-  const res = buildFixItems({ sections, bookSections: input.sections, clientWritesAlt: settings().clientWritesAlt })
+  const resolved = process.env.SNS_AI_RESOLVED ? new Map(Object.entries(JSON.parse(readFileSync(process.env.SNS_AI_RESOLVED, 'utf8')) as Record<string, never>)) : undefined
+  const res = buildFixItems({ sections, bookSections: input.sections, clientWritesAlt: settings().clientWritesAlt, resolved })
+  if (process.env.SNS_AI_DUMP && v.ec) {
+    const open = new Set(res.items.map((i) => i.id))
+    writeFileSync(resolve(out, 'open.json'), JSON.stringify(sections.flatMap((s) => s.items).filter((i) => open.has(i.id)).map((i) => ({ rule: i.rule, kind: i.kind, file: i.file, page: i.page, msg: i.msg }))))
+  }
+  if (resolved) console.log(`decided by the page reader: ${res.decided.length}`)
   const kind = new Map(sections.flatMap((s) => s.items.map((i) => [i.id, `${i.kind} [${i.source}]`] as const)))
   printCounts(res.items, v.label, (i) => kind.get(i.id) ?? (i.id.startsWith('not-run:') ? 'Check did not run' : '?'))
   console.log(`   hidden picture items (client writes alt): ${res.hiddenAltCount}; left-unsure notes fed in: ${left.length}; EPUBCheck ${v.ec ? `${v.ec.errors.length} errors / ${v.ec.warnings.length} warnings` : 'not run'}; a11y ${a11y ? `${a11y.errors.length} errors` : 'not run'}`)

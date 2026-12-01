@@ -10,12 +10,11 @@ export type ClassRole =
   | { kind: 'figure'; figure: 'figure' | 'table' }
   | { kind: 'abstain' }
 
-/** PP-DocLayoutV3, 25 classes, in index order. */
+/** PP-DocLayoutV3, 25 classes, in the model's index order (alphabetical, checked on real pages: 22 is text, 17 is paragraph_title). */
 export const PP_CLASSES = [
-  'doc_title', 'paragraph_title', 'text', 'abstract', 'content', 'reference', 'reference_content',
-  'footnote', 'vision_footnote', 'header', 'footer', 'number', 'header_image', 'footer_image',
-  'figure_title', 'aside_text', 'image', 'chart', 'seal', 'table',
-  'display_formula', 'inline_formula', 'formula_number', 'algorithm', 'vertical_text',
+  'abstract', 'algorithm', 'aside_text', 'chart', 'content', 'display_formula', 'doc_title', 'figure_title', 'footer', 'footer_image',
+  'footnote', 'formula_number', 'header', 'header_image', 'image', 'inline_formula', 'number', 'paragraph_title', 'reference',
+  'reference_content', 'seal', 'table', 'text', 'vertical_text', 'vision_footnote',
 ] as const
 
 /** Egret-m, 17 classes, in index order. */

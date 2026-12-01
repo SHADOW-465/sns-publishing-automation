@@ -2,13 +2,14 @@
 // and answers with ids and numbers only. Nothing here sends the book anywhere.
 import { RUNTIME, detectorFile, ORT_WASM_PATH, needBytes, type PinnedFile } from '../../engine/ai/models.ts'
 import { pickDetector } from '../../engine/ai/device.ts'
+import { SIDE, tensorOf, ppExtras, decodeEgret, decodePP, type Tier } from '../../engine/ai/detect-io.ts'
 import type { FailStage, FromWorker, ToWorker } from '../../engine/ai/protocol.ts'
 
 const post = (m: FromWorker) => (self as unknown as Worker).postMessage(m)
 let abort: AbortController | undefined
 let session: { run(f: Record<string, unknown>): Promise<Record<string, { data: ArrayLike<number> }>>; inputNames: string[] } | undefined
 let ort: { Tensor: new (t: string, d: ArrayLike<number>, s: number[]) => unknown } | undefined
-let side = 800
+let tier: Tier = 'egret'
 
 class Fail extends Error {
   constructor(readonly stage: FailStage) { super(stage) }
@@ -99,37 +100,28 @@ async function load(tier: 'egret' | 'ppv3') {
     session = await onnx.InferenceSession.create(bytes, { executionProviders: [backend] })
   } catch { throw new Fail('init') }
   ort = onnx
-  side = use === 'ppv3' ? 800 : 640
+  tier = use
   post({ t: 'ready', backend, ms: Math.round(performance.now() - t0) })
 }
 
-/** UNVERIFIED against the real model files: input names and [n,6|7] output rows follow the export notes; the eval run checks them. */
+/** Input names, scaling and output layout are the ones checked against the real files (engine/ai/detect-io.ts). */
 async function detect(page: number, img: ImageBitmap, ptPerPx: number) {
   if (!session || !ort) throw new Fail('init')
   const t0 = performance.now()
+  const side = SIDE[tier]
   const g = new OffscreenCanvas(side, side).getContext('2d')!
   g.drawImage(img, 0, 0, side, side)
-  const px = g.getImageData(0, 0, side, side).data
-  const f = new Float32Array(3 * side * side)
-  for (let i = 0; i < side * side; i++) for (let k = 0; k < 3; k++) f[k * side * side + i] = px[i * 4 + k] / 255
-  const sx = (img.width / side) * ptPerPx
-  const sy = (img.height / side) * ptPerPx
-  const feeds: Record<string, unknown> = {}
-  for (const n of session.inputNames) {
-    if (n === 'im_shape') feeds[n] = new ort.Tensor('float32', Float32Array.of(side, side), [1, 2])
-    else if (n === 'scale_factor') feeds[n] = new ort.Tensor('float32', Float32Array.of(1, 1), [1, 2])
-    else feeds[n] = new ort.Tensor('float32', f, [1, 3, side, side])
-  }
-  const d = Object.values(await session.run(feeds))[0].data
-  const w = d.length % 7 === 0 && d.length % 6 !== 0 ? 7 : 6
-  const boxes = []
-  for (let i = 0; i + w <= d.length; i += w) {
-    if (d[i + 1] < 0.3) continue
-    boxes.push({
-      cls: d[i], score: d[i + 1],
-      bbox: [d[i + 2] * sx, d[i + 3] * sy, d[i + 4] * sx, d[i + 5] * sy] as [number, number, number, number],
-      ...(w === 7 ? { order: d[i + 6] } : {}),
-    })
+  const data = tensorOf(g.getImageData(0, 0, side, side).data, side, tier)
+  const T = ort.Tensor
+  const image = new T('float32', data, [1, 3, side, side])
+  let boxes
+  if (tier === 'egret') {
+    const o = await session.run({ pixel_values: image })
+    boxes = decodeEgret(o.logits.data, o.pred_boxes.data, (o.logits as unknown as { dims: number[] }).dims[1], img.width * ptPerPx, img.height * ptPerPx)
+  } else {
+    const x = ppExtras(img.width, img.height)
+    const o = await session.run({ image, im_shape: new T('float32', Float32Array.from(x.imShape), [1, 2]), scale_factor: new T('float32', Float32Array.from(x.scaleFactor), [1, 2]) })
+    boxes = decodePP(o.fetch_name_0.data, ptPerPx, Number(o.fetch_name_1.data[0]))
   }
   img.close()
   post({ t: 'boxes', page, boxes, ms: Math.round(performance.now() - t0) })
