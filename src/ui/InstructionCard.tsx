@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { compileInstruction, type AppliedInstruction, type Compile, type InstructionCache } from '../engine/spec/instruction.ts'
 import { ruleById, show } from '../engine/spec/rules.ts'
-import { aiConfig } from '../engine/spec/ai.ts'
+import { visionConfig } from '../engine/epub/alt-ai.ts'
+import { isLocalInferenceUrl } from '../engine/no-cloud.ts'
 
 // The book's typed instruction (OPUS_DESIGN2 a.4, T21): a text box, then one "What I understood" card the operator ticks once.
 // The text is compiled by the text model (the same key as AI matching in Settings → AI); the same text is compiled once and kept in this browser.
@@ -54,10 +55,10 @@ export function InstructionCard({ book, pages, actor, applied, onApplied }: {
   const [busy, setBusy] = useState(false)
 
   const read = async () => {
-    const ai = aiConfig()
-    if (!ai.apiKey.trim()) return setRes({ ok: false, why: 'Enter a Groq API key in Settings → AI to read an instruction.' })
+    const cfg = visionConfig()
+    if (!isLocalInferenceUrl(cfg.baseUrl)) return setRes({ ok: false, why: 'A cloud model is not used. Point Settings at a model on this computer (127.0.0.1 or localhost) to read an instruction.' })
     setBusy(true)
-    setRes(await compileInstruction(text, { apiKey: ai.apiKey, baseUrl: 'https://api.groq.com/openai/v1', model: ai.model }, { pages, cache }))
+    setRes(await compileInstruction(text, cfg, { pages, cache }))
     setBusy(false)
   }
   const accept = () => {

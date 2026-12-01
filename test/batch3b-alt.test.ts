@@ -3,12 +3,12 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { bytes } from '../src/engine/zip.ts'
 import { altGuards } from '../src/engine/check/guards.ts'
-import { parseVisionReply, draftPictureAlts, visionPrompt, GROQ_VISION_BASE, GROQ_VISION_MODEL, type VisionConfig } from '../src/engine/epub/alt-ai.ts'
+import { parseVisionReply, draftPictureAlts, visionPrompt, GROQ_VISION_MODEL, type VisionConfig } from '../src/engine/epub/alt-ai.ts'
 import { resolveAlt } from '../src/engine/epub/alt.ts'
 import { figureChoice } from '../src/engine/pdfua/index.ts'
 import { setSettings, DEFAULT_SETTINGS } from '../src/engine/settings.ts'
 
-const cfg: VisionConfig = { apiKey: 'test-key', baseUrl: GROQ_VISION_BASE, model: GROQ_VISION_MODEL }
+const cfg: VisionConfig = { apiKey: 'test-key', baseUrl: 'http://127.0.0.1:9/v1', model: GROQ_VISION_MODEL }
 const item = { id: 'images/a.jpg', bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), mime: 'image/jpeg', caption: 'Die alte Halle am Feldrand', nearby: '' }
 
 test('the prompt classifies first and asks for strict JSON in the book language', () => {

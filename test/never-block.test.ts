@@ -183,39 +183,28 @@ async function render(el: unknown) {
 const buttons = (host: Element) => [...host.querySelectorAll('button')]
 const named = (host: Element, label: string) => buttons(host).find((b) => b.textContent === label)
 
-test('the dialog hides Fix with AI when online fix is off (default), and offers it when enabled', async () => {
+test('the dialog never offers Fix with AI, and the other ways on stay available', async () => {
   const needs = structureNeeds(blockingItems(items, new Set()), acceptable)
   const calls: string[] = []
   const target = document.createElement('li')
   target.id = needs[0].target!
   document.body.append(target)
 
-  // Default: cloudFix is false -> Fix with AI is hidden
-  setSettings(DEFAULT_SETTINGS)
-  const off = await render(h(NeedsDialog, { needs, onClose: () => calls.push('close'), onFix: () => calls.push('fix'), onContinueAnyway: () => calls.push('anyway') }))
-  assert.equal(named(off.host, 'Fix with AI')?.textContent, undefined, 'Fix with AI hidden when online fix is off')
-  assert.ok(named(off.host, 'I’ll fix it myself'))
-  assert.ok(named(off.host, 'Continue anyway'))
-  await act(async () => off.root.unmount())
-  off.host.remove()
-
-  // Enabled: cloudFix is true -> Fix with AI is shown
   setSettings({ cloudFix: true })
   try {
     const { host, root } = await render(h(NeedsDialog, { needs, onClose: () => calls.push('close'), onFix: () => calls.push('fix'), onContinueAnyway: () => calls.push('anyway') }))
-    for (const label of ['Fix with AI', 'I’ll fix it myself', 'Continue anyway']) {
+    assert.equal(named(host, 'Fix with AI'), undefined, 'Fix with AI is not offered')
+    for (const label of ['I’ll fix it myself', 'Continue anyway']) {
       const b = named(host, label)
       assert.ok(b, `${label} is offered`)
       assert.equal((b as HTMLButtonElement).disabled, false, `${label} is never disabled`)
     }
-    assert.equal(document.activeElement?.textContent, 'Fix with AI', 'focus starts on the first way on')
-    await act(async () => void named(host, 'Fix with AI')!.click())
-    await act(async () => void named(host, 'Continue anyway')!.click())
-    assert.deepEqual(calls, ['close', 'fix', 'close', 'anyway'])
-    // I'll fix it myself stays on the step and highlights the unsure items
+    assert.equal(document.activeElement?.textContent, 'I’ll fix it myself', 'focus starts on the first way on')
     await act(async () => void named(host, 'I’ll fix it myself')!.click())
     await act(async () => void (await new Promise((r) => setTimeout(r, 5))))
     assert.ok(target.classList.contains('need-highlight'))
+    await act(async () => void named(host, 'Continue anyway')!.click())
+    assert.deepEqual(calls, ['close', 'close', 'anyway'])
     await act(async () => root.unmount())
     host.remove()
   } finally {
@@ -280,9 +269,11 @@ test('every step that lists unsure items gives the three choices (Fix with AI, a
   }
   // the dialog and the inline gate list the same three labels
   const dialog = src('NeedsDialog.ts')
-  for (const label of ['Fix with AI', 'I’ll fix it myself', 'Continue anyway']) assert.ok(dialog.includes(label), `${label} in the dialog`)
+  for (const label of ['I’ll fix it myself', 'Continue anyway']) assert.ok(dialog.includes(label), `${label} in the dialog`)
+  assert.doesNotMatch(dialog, /Fix with AI/)
   const gated = src('GatedDownload.tsx')
-  for (const label of ['Fix with AI', 'I’ll fix it myself', 'Continue anyway']) assert.ok(gated.includes(label), `${label} beside Download`)
+  for (const label of ['I’ll fix it myself', 'Continue anyway']) assert.ok(gated.includes(label), `${label} beside Download`)
+  assert.doesNotMatch(gated, />Fix with AI</)
   assert.match(gated, /<button className="primary big" onClick=\{[^}]*\} disabled=\{busy\}/, 'Download is off only while a job runs')
   assert.doesNotMatch(gated, /disabled=\{!ok\}|mayExport\(gate, override\)\s*\?/, 'Download no longer waits for an override')
   assert.doesNotMatch(src('SpecStep.tsx'), /disabled=\{!actor/, 'accepting the spec no longer waits for a name')

@@ -7,12 +7,11 @@ import { textProblemLine, type TextLockResult, type TextProblem } from '../engin
 import { EDITOR_TARGET } from './EditablePreview.tsx'
 import { reviewNotesName } from '../engine/review/decisions.ts'
 import { continueAnyway, draftFileName, gateReport, MIN_REASON, type ExportGate, type GateIssue, type GateOverride } from '../engine/check/exportgate.ts'
-import { settings } from '../engine/settings.ts'
 import { plainCard } from './plain-cards.ts'
 
 // Step 3 download. A clean file is the final book. Anything still open downloads a _DRAFT copy.
 // A fix-severity problem asks for a one-line note first. The button is never disabled except while a job runs.
-// Fix with AI, I’ll fix it myself, and Continue anyway stay available: nothing here turns the download off.
+// I’ll fix it myself and Continue anyway stay available: nothing here turns the download off.
 
 export const GATE_TARGET = 'gate-problems'
 
@@ -53,7 +52,6 @@ export function GatedDownload({ textLock, gate, data, name, type, ctx, notes, on
   const [reason, setReason] = useState('')
   const [err, setErr] = useState('')
   const [override, setOverride] = useState<GateOverride>()
-  const [afterFix, setAfterFix] = useState(false)
   const [textProblems, setTextProblems] = useState<TextProblem[]>()
   /** true (and the Needs dialog opens) when a page's letters differ from the book as loaded */
   const refusedByTextLock = () => {
@@ -64,23 +62,7 @@ export function GatedDownload({ textLock, gate, data, name, type, ctx, notes, on
   }
   const actorRef = useRef<HTMLInputElement>(null)
   const reasonRef = useRef<HTMLInputElement>(null)
-  const fixPending = useRef(false) // one Fix with AI gives one download, even when the gate changes twice while it settles
   useEffect(() => { setOverride(undefined); setErr('') }, [gate]) // a new check starts again: an old override does not carry over
-  // Fix with AI ends in a download: once the fixed file is built and checked again, it goes out, and whatever is still open
-  // is written to the review notes as left unsure (Fix with AI never sends the person round in a loop)
-  useEffect(() => {
-    if (!afterFix || busy || !gate || !fixPending.current) return
-    fixPending.current = false
-    setAfterFix(false)
-    if (refusedByTextLock()) return
-    void (async () => {
-      const viewNow = forVerdict(gate, clientWritesAlt)
-      const typed = reason.trim().replace(/\s+/g, ' ')
-      const o = viewNow.blocked ? await continueAnyway(viewNow, { actor: actor.trim() || 'Fix with AI', reason: typed.length >= MIN_REASON ? reason : 'Fix with AI: the tool fixed what it could; the problems still open are listed in the review notes.', client: ctx.client, book: ctx.book, specHash: ctx.specHash }) : undefined
-      if (o) setOverride(o)
-      out(o)
-    })()
-  }, [afterFix, busy, gate])
 
   if (!gate) return <span className="muted small">The checks run on the file before it is downloaded. Build and check it to download.</span>
   const view = forVerdict(gate, clientWritesAlt)
@@ -125,7 +107,7 @@ export function GatedDownload({ textLock, gate, data, name, type, ctx, notes, on
     out(o)
   }
   const report = () => download(gateReport(view, override, fileName), reportName, 'text/markdown')
-  const fix = onFix && settings().cloudFix ? () => { fixPending.current = true; void Promise.resolve(onFix()).finally(() => setAfterFix(true)) } : undefined
+  void onFix
   const myself = () => highlightNeeds([{ id: 'gate', label: '', group: 'problem', kind: 'choice', target: GATE_TARGET }])
   const tone = isGreen ? 'final' : 'draft'
   return (
@@ -158,7 +140,6 @@ export function GatedDownload({ textLock, gate, data, name, type, ctx, notes, on
       </span>
       {isRed && (
         <span className="row">
-          {fix && <button onClick={fix} disabled={busy}>Fix with AI</button>}
           <button onClick={myself}>I’ll fix it myself</button>
           <button onClick={() => proceed()}>Continue anyway</button>
         </span>

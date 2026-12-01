@@ -15,6 +15,7 @@ import type { HeadingMapEntry } from '../pdf/headings.ts'
 import { emptyLayer, LEVEL_LABEL, type Layer, type Resolved } from './layers.ts'
 import { RULES, ruleById, coerce, needsWaiver, show, type RuleValue } from './rules.ts'
 import { ruleCatalogue } from './ai.ts'
+import { assertLocalInference } from '../no-cloud.ts'
 
 /** [from, to] pairs, 1-based and inclusive */
 export type PageRange = [number, number][]
@@ -268,7 +269,9 @@ export async function compileInstruction(input: string, cfg: VisionConfig, o: Co
   const ctl = new AbortController()
   const timer = setTimeout(() => ctl.abort(), o.timeoutMs ?? 60_000)
   try {
-    const res = await (o.fetch ?? fetch)(`${cfg.baseUrl.replace(/\/$/, '')}/chat/completions`, {
+    const url = `${cfg.baseUrl.replace(/\/$/, '')}/chat/completions`
+    assertLocalInference(url)
+    const res = await (o.fetch ?? fetch)(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(cfg.apiKey.trim() ? { Authorization: `Bearer ${cfg.apiKey.trim()}` } : {}) },
       body: JSON.stringify({

@@ -275,7 +275,7 @@ const SCHEMA = {
   lostWordsErrorPct: { def: 1, min: 0, max: 100 },
   /** missing picture-word alerts stay hidden: the client supplies descriptions separately */
   clientWritesAlt: { def: false, bool: true },
-  /** optional online fix (sends page text and pictures to an online service; off by default) */
+  /** Forced off. A stored true is ignored. Book text and pictures are not sent to an online service. */
   cloudFix: { def: false, bool: true },
 } as const satisfies Record<string, Field>
 
@@ -330,6 +330,7 @@ function sanitize(s: HouseSettings): HouseSettings {
   const raw = s as unknown as Record<string, unknown>
   const plain = Object.fromEntries(
     Object.entries(SCHEMA).map(([k, f]) => {
+      if (k === 'cloudFix') return [k, false]
       const v = raw[k]
       const ok = 'bool' in f ? typeof v === 'boolean' : 'choices' in f ? (f.choices as readonly unknown[]).includes(v) : 'text' in f ? typeof v === 'string' && f.text.test(v) : typeof v === 'number' && isFinite(v)
       return [k, !ok ? f.def : 'min' in f ? Math.min(f.max, Math.max(f.min, v as number)) : v]

@@ -1,17 +1,13 @@
-// Optional picture descriptions from a vision model, through any OpenAI-compatible chat API.
-// Off unless the optional online fix is switched on in Settings. A saved API key does not turn it on.
-// The key stays in this browser (localStorage) and is never written into a book, a spec, or the repository.
-// Groq is the default; OpenRouter or any other base URL works the same way.
+// Optional picture descriptions from a vision model on this computer (127.0.0.1 or localhost).
+// A cloud address is ignored. The key stays in this browser and is never written into a book, a spec, or the repository.
 
 import { ALT_AIM, fitAlt, repeatsCaption } from './alt.ts'
 import { extOf, mediaType } from './image.ts'
 import { settings } from '../settings.ts'
-import { callAiFix } from '../review/ai-fix.ts'
+import { assertLocalInference, isLocalInferenceUrl } from '../no-cloud.ts'
 
 export const VISION_KEY = 'automation:vision'
-export const GROQ_VISION_BASE = 'https://api.groq.com/openai/v1'
 export const GROQ_VISION_MODEL = 'qwen/qwen3.8-27b'
-export const OPENROUTER_BASE = 'https://openrouter.ai/api/v1'
 
 export interface VisionConfig {
   apiKey: string
@@ -19,13 +15,14 @@ export interface VisionConfig {
   model: string
 }
 
-const DEFAULTS: VisionConfig = { apiKey: '', baseUrl: GROQ_VISION_BASE, model: GROQ_VISION_MODEL }
+const DEFAULTS: VisionConfig = { apiKey: '', baseUrl: '', model: GROQ_VISION_MODEL }
 
-/** Kept in this browser only. Never exported with settings or the spec. */
+/** Kept in this browser only. A stored cloud address is dropped on read. Never exported with settings or the spec. */
 export function visionConfig(): VisionConfig {
   try {
     const c = JSON.parse(localStorage.getItem(VISION_KEY) ?? '{}') as Partial<VisionConfig>
-    return { apiKey: c.apiKey ?? '', baseUrl: (c.baseUrl || DEFAULTS.baseUrl).replace(/\/$/, ''), model: c.model || DEFAULTS.model }
+    const base = (c.baseUrl || '').replace(/\/$/, '')
+    return { apiKey: c.apiKey ?? '', baseUrl: isLocalInferenceUrl(base) ? base : '', model: c.model || DEFAULTS.model }
   } catch {
     return { ...DEFAULTS }
   }
@@ -186,17 +183,18 @@ export interface AltDraftResult {
   error?: string
 }
 
-const NO_SERVER = 'The picture AI did not answer (the app’s own AI route is not reachable or is not set up).'
-const CLOUD_OFF = 'Online fix is off. Switch it on in Settings.'
+const CLOUD_OFF = 'Online fix is off. Picture descriptions stay on this computer.'
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 type Fetch = typeof fetch
 
 async function once(cfg: VisionConfig, prompt: string, image: string, doFetch: Fetch): Promise<string> {
+  const url = `${cfg.baseUrl.replace(/\/$/, '')}/chat/completions`
+  assertLocalInference(url)
   let wait = 1000
   let last = 'The vision model did not answer.'
   for (let attempt = 0; attempt < 4; attempt++) {
-    const res = await doFetch(`${cfg.baseUrl.replace(/\/$/, '')}/chat/completions`, {
+    const res = await doFetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey.trim()}` },
       body: JSON.stringify({
@@ -243,12 +241,10 @@ export async function draftPictureAlts(
   onProgress?: (done: number, total: number) => void,
   doFetch: Fetch = fetch,
 ): Promise<AltDraftResult[]> {
-  if (!settings().cloudFix) {
+  if (!isLocalInferenceUrl(cfg.baseUrl)) {
     onProgress?.(items.length, items.length)
     return items.map((item) => ({ id: item.id, alt: '', longDesc: '', decorative: false, kind: '', error: CLOUD_OFF }))
   }
-  // no key typed in Settings: the app's own server route, still only because the switch above is on
-  if (!cfg.apiKey.trim()) return draftViaServer(items, lang, onProgress, doFetch)
   const out: AltDraftResult[] = []
   for (let i = 0; i < items.length; i++) {
     onProgress?.(i, items.length)
@@ -276,29 +272,8 @@ export async function draftPictureAlts(
   return out
 }
 
-/** The server route /api/ai-fix (task "vision"): a picture shrunk to about 800 px goes up, a short description (150 characters at most) comes back. Any failure leaves that picture without a draft; nothing throws. */
-export async function draftViaServer(items: AltDraftRequest[], lang: string, onProgress?: (done: number, total: number) => void, doFetch: Fetch = fetch): Promise<AltDraftResult[]> {
-  if (!settings().cloudFix) {
-    onProgress?.(items.length, items.length)
-    return items.map((item) => ({ id: item.id, alt: '', longDesc: '', decorative: false, kind: '', error: CLOUD_OFF }))
-  }
-  const out: AltDraftResult[] = []
-  for (let i = 0; i < items.length; i++) {
-    onProgress?.(i, items.length)
-    const item = items[i]
-    const none = (error: string): AltDraftResult => ({ id: item.id, alt: '', longDesc: '', decorative: false, kind: '', error })
-    try {
-      const shrunk = await shrinkForVision(item.bytes, item.mime)
-      const r = await callAiFix<{ alt?: string }>(
-        { task: 'vision', image: dataUrl(shrunk.bytes, shrunk.mime), caption: item.caption, lang, max: Math.min(150, settings().altMaxChars) },
-        { fetchImpl: doFetch, timeoutMs: 40_000 },
-      )
-      const alt = fitAlt(String(r?.alt ?? ''), 150).replace(LEADING, '').trim()
-      out.push(alt && !repeatsCaption(alt, item.caption) ? { id: item.id, alt, longDesc: '', decorative: false, kind: 'photo' } : none(r ? 'The draft repeated the caption, so it was not kept.' : NO_SERVER))
-    } catch (e) {
-      out.push(none((e as Error).message || NO_SERVER))
-    }
-  }
+/** Pictures are not sent to the app server. Kept so older callers still get a local answer. */
+export async function draftViaServer(items: AltDraftRequest[], _lang?: string, onProgress?: (done: number, total: number) => void, _doFetch?: Fetch): Promise<AltDraftResult[]> {
   onProgress?.(items.length, items.length)
-  return out
+  return items.map((item) => ({ id: item.id, alt: '', longDesc: '', decorative: false, kind: '', error: CLOUD_OFF }))
 }

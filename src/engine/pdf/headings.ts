@@ -9,6 +9,7 @@ import type { VisionConfig } from '../epub/alt-ai.ts'
 import { pageOrder, type EvidenceBlock, type PageEvidence } from './evidence.ts'
 import type { Op, PageDecision } from './decision.ts'
 import { PAGE_MODEL_TIMEOUT_MS } from './page-model.ts'
+import { assertLocalInference } from '../no-cloud.ts'
 
 const STEP = 'Headings'
 const HEAD = /^H([1-6])$/
@@ -248,7 +249,9 @@ export async function askHeadingTie(cfg: VisionConfig, q: TieQuery, o: { timeout
   const ctl = new AbortController()
   const timer = setTimeout(() => ctl.abort(), o.timeoutMs ?? PAGE_MODEL_TIMEOUT_MS)
   try {
-    const res = await (o.fetch ?? fetch)(`${cfg.baseUrl.replace(/\/$/, '')}/chat/completions`, {
+    const url = `${cfg.baseUrl.replace(/\/$/, '')}/chat/completions`
+    assertLocalInference(url)
+    const res = await (o.fetch ?? fetch)(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(cfg.apiKey.trim() ? { Authorization: `Bearer ${cfg.apiKey.trim()}` } : {}) },
       body: JSON.stringify({

@@ -3,6 +3,7 @@
 // schema at decode time. This file only asks and parses. Whether an answer is allowed to change a page is the validator's job (validate.ts).
 // It never throws and never blocks a build: a bad, slow or missing answer leaves the page "left" with the reason in plain words.
 import { dataUrl, type VisionConfig } from '../epub/alt-ai.ts'
+import { assertLocalInference } from '../no-cloud.ts'
 import type { Op } from './decision.ts'
 import type { PageEvidence } from './evidence.ts'
 import type { Raster } from './raster.ts'
@@ -130,7 +131,9 @@ export async function askPage(cfg: VisionConfig, r: PageRequest, o: AskOptions =
   const ctl = new AbortController()
   const timer = setTimeout(() => ctl.abort(), o.timeoutMs ?? PAGE_MODEL_TIMEOUT_MS)
   try {
-    const res = await (o.fetch ?? fetch)(`${cfg.baseUrl.replace(/\/$/, '')}/chat/completions`, {
+    const url = `${cfg.baseUrl.replace(/\/$/, '')}/chat/completions`
+    assertLocalInference(url)
+    const res = await (o.fetch ?? fetch)(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(cfg.apiKey.trim() ? { Authorization: `Bearer ${cfg.apiKey.trim()}` } : {}) },
       body: JSON.stringify(body),

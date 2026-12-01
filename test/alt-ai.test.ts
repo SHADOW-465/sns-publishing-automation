@@ -4,10 +4,11 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { bytes } from '../src/engine/zip.ts'
 import { checkEpub } from '../src/engine/check/epub.ts'
-import { draftPictureAlts, visionPrompt, saveVisionConfig, visionConfig, GROQ_VISION_BASE, GROQ_VISION_MODEL, type VisionConfig } from '../src/engine/epub/alt-ai.ts'
+import { draftPictureAlts, visionPrompt, saveVisionConfig, visionConfig, GROQ_VISION_MODEL, type VisionConfig } from '../src/engine/epub/alt-ai.ts'
 import { DEFAULT_SETTINGS, setSettings } from '../src/engine/settings.ts'
 
-const cfg: VisionConfig = { apiKey: 'test-key', baseUrl: GROQ_VISION_BASE, model: GROQ_VISION_MODEL }
+const remote: VisionConfig = { apiKey: 'test-key', baseUrl: 'https://api.groq.com/openai/v1', model: GROQ_VISION_MODEL }
+const local: VisionConfig = { apiKey: 'test-key', baseUrl: 'http://127.0.0.1:9/v1', model: GROQ_VISION_MODEL }
 const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 8, 0, 0, 0, 8])
 const item = { id: 'images/photo.jpg', bytes: png, mime: 'image/jpeg', caption: 'Die alte Halle', nearby: 'Sie steht am Rand des Feldes.' }
 
@@ -27,33 +28,22 @@ test('without a key and with online fix off (default), nothing is fetched', asyn
   setSettings(DEFAULT_SETTINGS)
   let calls = 0
   const spy = (async () => { calls++; return Response.json({ alt: 'should not happen' }) }) as typeof fetch
-  const out = await draftPictureAlts([item], 'de', { ...cfg, apiKey: '' }, undefined, spy)
+  const out = await draftPictureAlts([item], 'de', { ...remote, apiKey: '' }, undefined, spy)
   assert.equal(calls, 0)
   assert.equal(out.length, 1)
   assert.equal(out[0].alt, '')
   assert.match(out[0].error ?? '', /Online fix is off/i)
 })
 
-test('without a key and with online fix enabled, the picture goes to the app’s own route, and any failure leaves it without a draft', async () => {
+test('a picture is not posted to /api/ai-fix, even when online fix was stored on and no key is set', async () => {
   setSettings({ cloudFix: true })
   try {
-    const urls: string[] = []
-    const bodies: { task?: string; image?: string; caption?: string }[] = []
-    const ok = async (url: string | URL | Request, init?: RequestInit) => {
-      urls.push(String(url))
-      bodies.push(JSON.parse(String(init?.body)))
-      return Response.json({ model: 'm', alt: 'Ein alter Saal mit Holzbänken.' })
-    }
-    const out = await draftPictureAlts([item], 'de', { ...cfg, apiKey: '  ' }, undefined, ok as typeof fetch)
-    assert.deepEqual(urls, ['/api/ai-fix'])
-    assert.equal(bodies[0].task, 'vision')
-    assert.match(bodies[0].image ?? '', /^data:image\/[a-z]+;base64,/)
-    assert.equal(out[0].alt, 'Ein alter Saal mit Holzbänken.')
-    assert.ok(!out[0].error)
-    // the route is down or has no key: no throw, the picture is just left without a draft
-    const down = await draftPictureAlts([item, { ...item, id: 'b' }], 'de', { ...cfg, apiKey: '' }, undefined, (async () => new Response('{"fallback":true}', { status: 503 })) as typeof fetch)
-    assert.equal(down.length, 2)
-    assert.ok(down.every((d) => !d.alt && d.error))
+    let calls = 0
+    const spy = (async () => { calls++; return Response.json({ alt: 'should not happen' }) }) as typeof fetch
+    const out = await draftPictureAlts([item], 'de', { ...remote, apiKey: '  ' }, undefined, spy)
+    assert.equal(calls, 0)
+    assert.equal(out[0].alt, '')
+    assert.match(out[0].error ?? '', /Online fix is off/i)
   } finally {
     setSettings(DEFAULT_SETTINGS)
   }
@@ -63,7 +53,7 @@ test('a saved API key does not send pictures when the online fix is off', async 
   setSettings(DEFAULT_SETTINGS)
   let calls = 0
   const spy = (async () => { calls++; return Response.json({ choices: [{ message: { content: 'should not happen' } }] }) }) as typeof fetch
-  const out = await draftPictureAlts([item], 'en', { ...cfg, apiKey: 'sk-stored' }, undefined, spy)
+  const out = await draftPictureAlts([item], 'en', { ...remote, apiKey: 'sk-stored' }, undefined, spy)
   assert.equal(calls, 0)
   assert.equal(out[0].alt, '')
   assert.match(out[0].error ?? '', /Online fix is off/i)
@@ -74,7 +64,7 @@ test('the request uses the configured model and retries after a rate limit', asy
   const seen: { url: string; auth: string; model: string; prompt: string; image: string }[] = []
   let n = 0
   try {
-  const out = await draftPictureAlts([item], 'de-DE', cfg, undefined, async (url, init) => {
+  const out = await draftPictureAlts([item], 'de-DE', local, undefined, async (url, init) => {
     n++
     const body = JSON.parse(String(init?.body))
     const content = body.messages[1].content
@@ -83,7 +73,7 @@ test('the request uses the configured model and retries after a rate limit', asy
     return Response.json({ choices: [{ message: { content: 'Alternativtext: Eine rote Halle am Rand des Feldes.' } }] })
   })
   assert.equal(n, 2)
-  assert.equal(seen[0].url, 'https://api.groq.com/openai/v1/chat/completions')
+  assert.equal(seen[0].url, 'http://127.0.0.1:9/v1/chat/completions')
   assert.equal(seen[0].auth, 'Bearer test-key')
   assert.equal(seen[0].model, GROQ_VISION_MODEL)
   assert.match(seen[0].prompt, /Classify the picture/)
@@ -99,12 +89,12 @@ test('the request uses the configured model and retries after a rate limit', asy
 test('a draft that repeats the caption is not kept, and a refused key stops the batch', async () => {
   setSettings({ cloudFix: true })
   try {
-  const same = await draftPictureAlts([item], 'de', cfg, undefined, async () => Response.json({ choices: [{ message: { content: 'Die alte Halle' } }] }))
+  const same = await draftPictureAlts([item], 'de', local, undefined, async () => Response.json({ choices: [{ message: { content: 'Die alte Halle' } }] }))
   assert.equal(same[0].alt, '')
   assert.match(same[0].error ?? '', /caption/)
   let n = 0
   await assert.rejects(
-    draftPictureAlts([item, { ...item, id: 'b' }], 'de', cfg, undefined, async () => {
+    draftPictureAlts([item, { ...item, id: 'b' }], 'de', local, undefined, async () => {
       n++
       return new Response('', { status: 401 })
     }),
@@ -128,7 +118,7 @@ test('the key stays in localStorage under its own name', () => {
   saveVisionConfig({ apiKey: 'test-key', baseUrl: 'https://openrouter.ai/api/v1/', model: 'custom/model' })
   const c = visionConfig()
   assert.equal(c.apiKey, 'test-key')
-  assert.equal(c.baseUrl, 'https://openrouter.ai/api/v1')
+  assert.equal(c.baseUrl, '', 'a stored cloud address is dropped on read')
   assert.equal(c.model, 'custom/model')
   assert.equal(mem.has('automation:ai'), false)
   assert.equal(mem.has('automation:vision'), true)

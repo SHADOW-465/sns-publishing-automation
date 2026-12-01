@@ -149,7 +149,7 @@ test('T17: the tie-break call is text only, asks for a JSON schema answer, and a
   const q: TieQuery = { clusters: [{ key: 'k1', look: 'bold 12 pt, left, title case', votes: { 2: 2, 3: 2 }, samples: ['Part 1', 'Part 2'], pages: [1, 2] }] }
   let body: { messages: { content: unknown }[]; response_format: { type: string } } | undefined
   const reply = (content: string) => (async (_u: unknown, init: { body: string }) => ((body = JSON.parse(init.body)), { ok: true, status: 200, json: async () => ({ choices: [{ message: { content } }] }) })) as unknown as typeof fetch
-  const cfg = { baseUrl: 'http://x/v1', apiKey: '', model: 'm' }
+  const cfg = { baseUrl: 'http://127.0.0.1/v1', apiKey: '', model: 'm' }
   assert.deepEqual(await askHeadingTie(cfg, q, { fetch: reply('{"levels":[{"key":"k1","level":3}]}') }), { k1: 3 })
   assert.equal(body!.response_format.type, 'json_schema')
   assert.equal(typeof body!.messages[1].content, 'string') // no image

@@ -9,7 +9,8 @@ import { store, BrowserStore, type Decision } from '../engine/spec/store.ts'
 import { specWorkbook } from '../engine/spec/requirements.ts'
 import { resolveSpec } from '../engine/spec/session.ts'
 import { GROQ_MODELS, aiConfig, saveAiConfig } from '../engine/spec/ai.ts'
-import { GROQ_VISION_BASE, GROQ_VISION_MODEL, OPENROUTER_BASE, visionConfig, saveVisionConfig, type VisionConfig } from '../engine/epub/alt-ai.ts'
+import { visionConfig, saveVisionConfig, type VisionConfig } from '../engine/epub/alt-ai.ts'
+import { isLocalInferenceUrl } from '../engine/no-cloud.ts'
 import { RuleList } from './SpecEditor.tsx'
 import { download } from './shared.tsx'
 import { Help } from './wizard.tsx'
@@ -70,12 +71,8 @@ export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
     }
     onSaved?.()
   }
-  const toggleCloudFix = (want: boolean) => {
-    if (want && !s.cloudFix) {
-      setConfirmCloudFix(true)
-      return
-    }
-    update({ cloudFix: want })
+  const toggleCloudFix = (_want: boolean) => {
+    update({ cloudFix: false })
   }
   const setLabel = (k: string, v: string) => {
     const mine = { ...(s.labels[lang] ?? {}) }
@@ -149,7 +146,7 @@ export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
               <small>Hide missing picture-word alerts when the client supplies descriptions separately</small>
             </label>
             <label className="check">
-              <input type="checkbox" checked={s.cloudFix} onChange={(e) => toggleCloudFix(e.target.checked)} />
+              <input type="checkbox" checked={false} onChange={(e) => toggleCloudFix(e.target.checked)} />
               <span>Allow optional online helper</span>
               <small>Off = everything stays on this computer. On = sends page text or pictures online only when you ask for an online suggestion.</small>
             </label>
@@ -264,10 +261,10 @@ export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
         <div className="admin-subpanel">
           <h3>Online fix</h3>
           <p className="muted">
-            Files stay on this computer. The optional online helper is off unless you switch it on in Settings. When it is on, “Fix with AI” and picture drafting send page text and pictures to an online service. A saved API key does not send anything while this is off.
+            Files stay on this computer. Online fix stays off. Page text and pictures are not sent to an online service.
           </p>
           <label className="row small">
-            <input type="checkbox" checked={s.cloudFix} onChange={(e) => toggleCloudFix(e.target.checked)} />
+            <input type="checkbox" checked={false} onChange={(e) => toggleCloudFix(e.target.checked)} />
             <span>Allow the optional online fix (sends page text and pictures to an online service)</span>
           </label>
         </div>
@@ -275,28 +272,16 @@ export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
         <div className="admin-subpanel">
           <h3>Picture descriptions</h3>
           <p className="muted">
-            Optional. A vision model drafts a short description of each picture that does not have one yet. The picture and its caption are sent to the address below only when the online helper above is switched on.
-            Groq is the default. OpenRouter, or any other OpenAI-compatible address, works too. The key stays in this browser and is never written into the book.
+            Optional, and only on this computer. A vision model at 127.0.0.1 or localhost can draft a short description. Any other address is ignored. The key stays in this browser and is never written into the book.
           </p>
           <div className="form">
             <label>
-              <span>Provider</span>
-              <select
-                value={vision.baseUrl.includes('openrouter.ai') ? 'openrouter' : vision.baseUrl.includes('groq.com') ? 'groq' : 'custom'}
-                onChange={(e) => {
-                  const next = e.target.value === 'openrouter' ? { ...vision, baseUrl: OPENROUTER_BASE } : e.target.value === 'groq' ? { ...vision, baseUrl: GROQ_VISION_BASE, model: GROQ_VISION_MODEL } : vision
-                  setVision(next)
-                  saveVisionConfig(next)
-                }}
-              >
-                <option value="groq">Groq</option>
-                <option value="openrouter">OpenRouter</option>
-                <option value="custom">Other</option>
-              </select>
-            </label>
-            <label>
               <span>API base URL</span>
-              <input value={vision.baseUrl} onChange={(e) => (setVision({ ...vision, baseUrl: e.target.value }), saveVisionConfig({ ...vision, baseUrl: e.target.value }))} />
+              <input value={vision.baseUrl} placeholder="http://127.0.0.1:11434/v1" onChange={(e) => {
+                const baseUrl = e.target.value
+                setVision({ ...vision, baseUrl })
+                if (!baseUrl.trim() || isLocalInferenceUrl(baseUrl)) saveVisionConfig({ ...vision, baseUrl })
+              }} />
             </label>
             <label>
               <span>Model</span>
@@ -308,11 +293,9 @@ export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
             </label>
           </div>
           <p className="muted">
-            {s.cloudFix
-              ? vision.apiKey.trim()
-                ? 'The online helper is on. Picture descriptions are sent to the address above with the key saved in this browser.'
-                : 'The online helper is on. With no key here, picture descriptions use the app’s online service.'
-              : 'The optional online helper is off, so no pictures are sent, even with a key saved here. Switch it on under Online fix.'}
+            {isLocalInferenceUrl(vision.baseUrl)
+              ? 'Picture descriptions can go to the local address above. They are not sent anywhere else.'
+              : 'No pictures are sent. Set a local address (127.0.0.1 or localhost) to use a model on this computer.'}
           </p>
         </div>
       </details>
@@ -396,7 +379,7 @@ export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
           cancelLabel="Cancel"
           tone="warn"
           onCancel={() => setConfirmCloudFix(false)}
-          onConfirm={() => { setConfirmCloudFix(false); update({ cloudFix: true }) }}
+          onConfirm={() => { setConfirmCloudFix(false); update({ cloudFix: false }) }}
         />
       )}
     </div>

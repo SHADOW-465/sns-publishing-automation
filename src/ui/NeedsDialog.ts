@@ -3,8 +3,6 @@
 import { createElement as h, useEffect, useRef, type ReactNode } from 'react'
 import { plainCard } from './plain-cards.ts'
 import { acceptableNeeds, choiceNeeds, isInput, needsHeadline, needsSummary, type Need } from './needs.ts'
-import { settings } from '../engine/settings.ts'
-
 /** Scrolls to an item and flashes it, so "Go to it" lands where the eye can see. */
 export function goToNeed(target?: string) {
   if (!target || typeof document === 'undefined') return
@@ -39,7 +37,7 @@ export interface NeedsDialogProps {
   onClose: () => void
   /** the one-click fix for every acceptable item ("Accept all N as they are") */
   onAcceptAll?: () => void
-  /** "Fix with AI": decide every unsure item with the best guess (or the vision model), then go on */
+  /** Unused. Cloud fix is off. Accept all, I’ll fix it myself, and Continue anyway are the ways on. */
   onFix?: () => void
   /** "Continue anyway": keep the guesses and go on. Always offered. */
   onContinueAnyway?: () => void
@@ -114,8 +112,7 @@ export function NeedsDialog({ needs, onClose, onAcceptAll, onFix, onContinueAnyw
         choose.length > 8 && h('p', { className: 'muted small' }, `…and ${choose.length - 8} more in the list on the page.`),
       ),
       !input && h('div', { className: 'needs-choices', role: 'group', 'aria-label': 'How do you want to go on?' },
-        onFix && settings().cloudFix && choice('Fix with AI', 'The tool decides each of these with its best guess (and the picture AI where a key is set), then goes on. Every choice is written in the review notes.', () => (onClose(), onFix()), { primary: true, first: !onAcceptAll }),
-        choice('I’ll fix it myself', 'Stay on this step. The unsure items are highlighted so you can decide them.', () => (onClose(), onMyself ? onMyself() : setTimeout(() => highlightNeeds(needs), 0)), { first: !onAcceptAll && !(onFix && settings().cloudFix) }),
+        choice('I’ll fix it myself', 'Stay on this step. The unsure items are highlighted so you can decide them.', () => (onClose(), onMyself ? onMyself() : setTimeout(() => highlightNeeds(needs), 0)), { first: !onAcceptAll }),
         choice('Continue anyway', 'Keep the tool’s guesses and go on. They are listed in the review notes.', () => (onClose(), onContinueAnyway?.())),
       ),
       h('div', { className: 'needs-actions' },

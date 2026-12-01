@@ -21,7 +21,7 @@ import { fileCache, readInstruction } from '../src/engine/spec/instruction-fs.ts
 
 afterEach(() => (setSettings(DEFAULT_SETTINGS), setStore(new MemoryStore())))
 
-const cfg = { apiKey: '', baseUrl: 'http://model.test/v1', model: 'text-model' }
+const cfg = { apiKey: '', baseUrl: 'http://127.0.0.1/v1', model: 'text-model' }
 const q = (quote: string) => ({ quote })
 
 /** a fake chat-completions endpoint: the reply for an instruction text comes from the table; every request is kept */

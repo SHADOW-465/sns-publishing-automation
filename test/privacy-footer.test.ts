@@ -26,7 +26,7 @@ test('subscribeSettings notifies on setHouseSettings, unsubscribes cleanly, and 
     assert.equal(calls, 1)
     const snap1 = houseSettings()
     assert.notEqual(snap1, snap0)
-    assert.equal(snap1.cloudFix, true)
+    assert.equal(snap1.cloudFix, false, 'a stored true is ignored')
     assert.equal(houseSettings(), snap1)
 
     setHouseSettings({ cloudFix: false })
@@ -89,23 +89,9 @@ test('useHouseSettings reactively switches privacy footer between offline and on
       setHouseSettings({ cloudFix: true })
     })
 
-    const on = host.querySelector('button.side-foot.online') as HTMLButtonElement | null
-    assert.ok(on, 'switches immediately to online button when cloudFix turns on')
-    assert.ok(on.textContent?.includes(PRIVACY_ON))
-    assert.ok(on.querySelector('[data-icon="alert"]'))
-    assert.equal(on.querySelector('[data-icon="lock"]'), null, 'no lock icon in online mode')
-    assert.equal(host.querySelector('.side-foot.offline'), null)
-
-    await act(async () => {
-      on.click()
-    })
-    assert.equal(openedTab, 'settings', 'clicking online footer jumps to Settings')
-
-    await act(async () => {
-      setHouseSettings({ cloudFix: false })
-    })
-    assert.ok(host.querySelector('p.side-foot.offline'), 'restores offline footer when cloudFix turns off')
-    assert.equal(host.querySelector('.side-foot.online'), null)
+    assert.equal(host.querySelector('.side-foot.online'), null, 'stored true does not turn the online helper on')
+    assert.ok(host.querySelector('p.side-foot.offline'), 'footer stays offline')
+    assert.equal(openedTab, '')
   } finally {
     await act(async () => root.unmount())
     host.remove()
