@@ -9,7 +9,7 @@ import { buildPdfEpub } from '../src/engine/pdfepub/build.ts'
 import type { PageDecision } from '../src/engine/pdf/decision.ts'
 import { rulesFor } from '../src/engine/epub/imprint.ts'
 import { text, unzip, type Files } from '../src/engine/zip.ts'
-import { canon, stripDataB, verifyAiLock, lockOf } from '../src/engine/ai/lock.ts'
+import { canon, stripDataB, verifyAiLock, lockOf, omissionFor, LEAVE_REASONS, retargetLeaders } from '../src/engine/ai/lock.ts'
 import { nodeRaster } from './raster-node.ts'
 
 const PNG = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'))
@@ -73,9 +73,13 @@ test('lockAll: every paragraph is marked, the letters match the PDF, the deliver
   const { b, r } = await build({ lockAll: true })
   assert.ok(r.lockStats && r.lockStats.checked > 5, `checked ${r.lockStats?.checked}`)
   assert.deepEqual(r.lockStats!.mismatches, [])
+  assert.deepEqual(r.lockStats!.missing, [])
+  assert.equal(r.lockStats!.checked, r.lockStats!.matched)
   assert.deepEqual(r.review.filter((x) => /VAL-AI/.test(x.msg)), [])
   assert.ok(marked(r.files).length > 5)
   assert.deepEqual(marked(unzip(r.epub)), [], 'data-b is stripped from the file that is written')
+  const accounted = r.lockStats!.checked + r.lockStats!.leftOut.reduce((n, g) => n + g.ids.length, 0)
+  assert.equal(accounted, Object.keys(b.lock!).length, `checked ${r.lockStats!.checked} + left out ${accounted - r.lockStats!.checked} covers every text block`)
   // the lock itself: hashes only, one per text block, built from the full line texts
   assert.ok(Object.keys(b.lock!).length >= r.lockStats!.checked)
   assert.ok(Object.values(b.lock!).every((e) => /^[0-9a-f]{64}$/.test(e.h) && e.n > 0))
@@ -105,10 +109,38 @@ test('lockOf hashes the full text of a long block (not the shortened evidence te
 test('a merged element is cut back into its blocks, a split block is read across its elements', () => {
   const lock = lockOf({ page: 1, printed: '1', w: 1, h: 1, columns: [], blocks: [{ id: 'p1.b01', kind: 'text', bbox: [0, 0, 1, 1], lineIds: ['a'] }, { id: 'p1.b02', kind: 'text', bbox: [0, 0, 1, 1], lineIds: ['b'] }] } as never, new Map([['a', 'First part'], ['b', 'Second part']]))
   const page = (body: string) => new Map([['OEBPS/a.xhtml', strToU8(`<html xmlns="http://www.w3.org/1999/xhtml"><body>${body}</body></html>`)]])
-  assert.deepEqual(verifyAiLock(page('<p data-b="p1.b01 p1.b02">First  part, <em>Second</em> part</p>'.replace(',', '')), lock), { checked: 2, mismatches: [], missing: [] })
+  assert.deepEqual(verifyAiLock(page('<p data-b="p1.b01 p1.b02">First  part, <em>Second</em> part</p>'.replace(',', '')), lock), { checked: 2, matched: 2, mismatches: [], missing: [], leftOut: [] })
   assert.deepEqual(verifyAiLock(page('<p data-b="p1.b01">First</p><p data-b="p1.b01 p1.b02">part Second part</p>'), lock).mismatches, [])
   assert.deepEqual(verifyAiLock(page('<p data-b="p1.b01 p1.b02">First part Second Part</p>'), lock).mismatches, ['p1.b02'])
   assert.deepEqual(verifyAiLock(page('<p data-b="p1.b09">x</p>'), lock).mismatches, ['p1.b09'], 'an id that is not in the lock')
+})
+
+test('each reason the build can leave a block out is named, and an omitted block is not a mismatch', () => {
+  const reasons = [
+    omissionFor({ furniture: 'folio' }),
+    omissionFor({ furniture: 'running-head' }),
+    omissionFor({ leaderOnly: true }),
+    omissionFor({ contentsPage: true }),
+    omissionFor({ printFurniture: true }),
+    omissionFor({ duplicate: true }),
+    omissionFor({ titlePicture: true }),
+    omissionFor({ publisherAd: true }),
+    omissionFor({ imprintRemoved: true }),
+    omissionFor({ inFigure: true }),
+  ]
+  assert.deepEqual(reasons.filter((r) => !!r).sort(), [...LEAVE_REASONS].sort())
+  assert.equal(omissionFor({ furniture: 'folio', inFigure: true }), 'folio', 'a folio is not also inside a figure')
+  assert.equal(omissionFor({}), undefined)
+  const lock = lockOf({ page: 1, printed: '1', w: 1, h: 1, columns: [], blocks: [{ id: 'p1.b01', kind: 'text', bbox: [0, 0, 1, 1], lineIds: ['a'] }, { id: 'p1.b02', kind: 'text', bbox: [0, 0, 1, 1], lineIds: ['b'] }] } as never, new Map([['a', 'Kept words'], ['b', 'Chapter One']]))
+  const page = new Map([['OEBPS/a.xhtml', strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><body><p data-b="p1.b01">Kept words</p></body></html>')]])
+  const omitted = new Map([['p1.b02', 'running-head' as const]])
+  const v = verifyAiLock(page, lock, ['p1.b01', 'p1.b02'], omitted)
+  assert.deepEqual(v.mismatches, [])
+  assert.deepEqual(v.missing, [])
+  assert.equal(v.matched, 1)
+  assert.deepEqual(v.leftOut, [{ reason: 'running-head', ids: ['p1.b02'] }])
+  retargetLeaders(lock, () => 'Title …… 12', ['p1.b01'], '12')
+  assert.equal(lock['p1.b01'].n, canon('Title').length)
 })
 
 test('the download check: lockFor re-verifies the marked blocks and that taking the marks off changes no letter', async () => {

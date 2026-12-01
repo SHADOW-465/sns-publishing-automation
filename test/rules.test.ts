@@ -119,6 +119,24 @@ test('house settings: own print-only phrases and reader labels', async () => {
   assert.equal(labelsFor('es-ES').copyright, 'Créditos')
 })
 
+test('a contents page of bare numbers is an error; an index continuation line of page numbers is not', () => {
+  const x = (body: string) => `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="en" xml:lang="en"><head><title>t</title></head><body>${body}</body></html>`
+  const opf = `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:1</dc:identifier><dc:title>T</dc:title><dc:language>en</dc:language><dc:creator>A</dc:creator><dc:publisher>P</dc:publisher><meta property="dcterms:modified">2026-01-31T12:00:00Z</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/><item id="idx" href="index.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/><itemref idref="idx"/></spine></package>`
+  const pack = (body: string, index: string): Files => new Map([
+    ['mimetype', bytes('application/epub+zip')],
+    ['META-INF/container.xml', bytes('<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')],
+    ['OEBPS/content.opf', bytes(opf)],
+    ['OEBPS/nav.xhtml', bytes(x('<nav epub:type="toc"><ol><li><a href="c1.xhtml">Chapter</a></li></ol></nav>'))],
+    ['OEBPS/c1.xhtml', bytes(x(body))],
+    ['OEBPS/index.xhtml', bytes(x(index))],
+  ])
+  const msgs = (files: Files) => checkEpub(files).groups.flatMap((g) => g.findings.map((f) => f.msg)).join('\n')
+  const bare = '<p class="toc_1"><a href="c1.xhtml">34</a></p><p class="toc_1"><a href="c1.xhtml">338</a></p><p class="toc_1"><a href="c1.xhtml">165</a></p>'
+  assert.match(msgs(pack(`<h1>Chapter</h1>${bare}`, '<h1>Index</h1><p class="Index1">Name, <a href="c1.xhtml#page-1">1</a></p>')), /contents entries show only a number/)
+  const locs = '<p class="Index1"><a href="c1.xhtml#page-34">34</a></p><p class="Index1"><a href="c1.xhtml#page-338">338</a></p><p class="Index2"><a href="c1.xhtml#page-165">165</a></p>'
+  assert.doesNotMatch(msgs(pack('<h1>Chapter</h1><p>Words of the chapter.</p>', `<h1>Index</h1>${locs}`)), /contents entries show only a number/)
+})
+
 test('the index guard counts page numbers that could be links, not attributes, years or pages with no marker', () => {
   const page = (body: string) => `<?xml version="1.0" encoding="UTF-8"?>\n<html xmlns="http://www.w3.org/1999/xhtml"><body>${body}</body></html>`
   const marks = [1, 2, 3, 4, 5, 6].map((n) => `<span epub:type="pagebreak" id="page-${n}" aria-label="page ${n}"/>`).join('')

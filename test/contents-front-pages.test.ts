@@ -51,6 +51,7 @@ test('front page paragraphs are aligned as the lines sit: justified, flush right
   const paras = frontParas([...quote, credit])
   assert.deepEqual(paras.map((p) => p.align), ['justify', 'right'])
   assert.equal(paragraphAlign([{ x0: 160, x1: 260 }, { x0: 140, x1: 280 }], 60, 360, 11), 'center')
+  assert.equal(paragraphAlign([{ x0: 160, x1: 260 }, { x0: 164, x1: 256 }, { x0: 160, x1: 260 }], 60, 360, 11), 'left')
   assert.deepEqual(textColumn(quote), { L: 60, R: 360 })
 })
 

@@ -32,7 +32,10 @@ export function paragraphAlign(lines: Box[], L: number, R: number, em: number): 
   const flushRight = (l: Box, k: number) => Math.abs(l.x1 - R) <= tol * k
   // a first-line indent is allowed: most lines start on the left edge
   if (body.length >= 2 && body.filter((l) => flushRight(l, 1.5)).length >= body.length * 0.7 && body.filter((l) => l.x0 <= L + em * 1.6).length >= body.length * 0.7) return 'justify'
-  if (lines.every((l) => Math.abs(mid(l) - cm) < tol * 1.5) && startsSpread > 1) return 'center'
+  // a shared left edge is flush left, even when the block sits in the middle of the page column (a side column, a narrow list)
+  const leftEdge = Math.min(...lines.map((l) => l.x0))
+  const sharedLeft = lines.filter((l) => l.x0 - leftEdge <= em).length >= lines.length * 0.8
+  if (!sharedLeft && lines.every((l) => Math.abs(mid(l) - cm) < tol * 1.5) && startsSpread > 1) return 'center'
   if (body.length && body.filter((l) => flushRight(l, 1)).length >= body.length * 0.8 && startsSpread > 2) return 'right'
   return 'left'
 }

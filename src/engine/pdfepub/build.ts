@@ -22,7 +22,7 @@ import { settings } from '../settings.ts'
 import { languageTag } from '../lang.ts'
 import { continuesIndexLine, linkIndexLocators, resolvePageLinks } from '../pdfua/indexlinks.ts'
 import { centreIn, decideBook, pdfRoleOf, type PageDecision } from '../pdf/decision.ts'
-import { lineBlocks, stripDataB, touchedBlocks, verifyAiLock, type BlockLock } from '../ai/lock.ts'
+import { canon, leaderOnly, lineBlocks, omissionFor, retargetLeaders, stripDataB, touchedBlocks, verifyAiLock, type BlockLock, type LeaveReason } from '../ai/lock.ts'
 import { zipEpub } from '../zip.ts'
 import { listCore, looksLikeList } from './lists.ts'
 import { frontParas, isTitleLike, paragraphAlign, textColumn } from './frontpage.ts'
@@ -66,7 +66,7 @@ export interface PdfBuildResult {
   fontsReport?: string
   /** the letters of every text block (ai/lock.ts) when the block lock was on: what a download checks again */
   aiLock?: BlockLock
-  lockStats?: { checked: number; mismatches: string[]; missing: string[] }
+  lockStats?: { checked: number; matched: number; mismatches: string[]; missing: string[]; leftOut: { reason: LeaveReason; ids: string[] }[] }
 }
 
 export type Seg = { t: string; b?: boolean; i?: boolean; raw?: boolean }
@@ -78,6 +78,7 @@ interface PSec {
   title: Seg[][]
   /** a smaller line set under the chapter title on the opener ("Definição e abordagens") */
   subtitle?: Seg[][]
+  subtitleLines?: PLine[]
   headRole: PdfRole
   blocks: Block[]
   raw: PLine[] // toc / index lines
@@ -124,6 +125,17 @@ const cleanHyphens = (s: string) =>
 
 /** the block lock's mark on an element (ai/lock.ts) */
 const dataB = (b?: string) => (b ? ` data-b="${b}"` : '')
+/** Add block ids to the first tag of a fragment that was already built. */
+const addDataB = (html: string, b?: string): string => {
+  if (!b) return html
+  const ids = b.split(/\s+/).filter(Boolean)
+  const m = html.match(/data-b="([^"]*)"/)
+  if (!m) return html.replace(/<(p|h[1-6]|li|td|th|figcaption|div|blockquote)\b/, (t) => `${t}${dataB(ids.join(' '))}`)
+  const have = new Set(m[1].split(/\s+/).filter(Boolean))
+  const next = m[1].split(/\s+/).filter(Boolean)
+  for (const id of ids) if (!have.has(id)) next.push(id)
+  return html.replace(/data-b="[^"]*"/, `data-b="${next.join(' ')}"`)
+}
 
 /** Two runs of the same style side by side (a line break or a space between them) are one run. Tags only: no character moves. */
 export const mergeRuns = (html: string): string => {
@@ -187,7 +199,7 @@ function autolink(escaped: string) {
 }
 
 const noteMark = (id: number, label: string) => noteRef(`#fn-${id}`, `fnr-${id}`, esc(label))
-const segsOf = (l: PLine, bodyItalic = false): Seg[] => l.replaceWith ? [{ t: l.replaceWith }] : l.runs.map((r) => {
+const segsOf = (l: PLine, bodyItalic = false): Seg[] => l.replaceWith && canon(l.replaceWith) === canon(l.text) ? [{ t: l.replaceWith }] : l.runs.map((r) => {
   if (r.noteId) return { t: noteMark(r.noteId, r.text.trim()), raw: true }
   const bit = r.text.trim()
   if (bit && r.sup) return { t: `<sup>${esc(bit)}</sup>`, raw: true }
@@ -422,14 +434,25 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   const aiBlocks = touchedBlocks(input.decisions, lock)
   const lockOn = !!input.lockAll || aiBlocks.touched.size > 0
   const blockOfLine = lockOn ? lineBlocks(book) : new Map<PLine, string>()
+  const areaOf = (b: { bbox: [number, number, number, number] }) => (b.bbox[2] - b.bbox[0]) * (b.bbox[3] - b.bbox[1])
+  /** the text block a line belongs to, including a line the build has already taken off the page (a note, a running head) */
+  const blockAt = (l: PLine): string | undefined => {
+    const hit = blockOfLine.get(l)
+    if (hit) return hit
+    const ev = book.evidence?.[l.page]
+    if (!ev) return undefined
+    const x = (l.x0 + l.x1) / 2
+    const y = l.y + l.size / 2
+    return ev.blocks.filter((b) => b.kind === 'text' && centreIn(x, y, b.bbox, 0.5)).sort((a, b) => areaOf(a) - areaOf(b))[0]?.id
+  }
   /** data-b for the lines of one element: every block they belong to, in order; none when a line is in no block (its letters could not be checked) */
   const blockIds = (ls: PLine[] | undefined): string | undefined => {
     if (!lockOn || !ls?.length) return undefined
     const ids: string[] = []
     for (const l of ls) {
-      for (const x of [l.dropFrom, l]) {
+      for (const x of [l.dropFrom, l, ...(l.also ?? [])]) {
         if (!x) continue
-        const id = blockOfLine.get(x)
+        const id = blockAt(x)
         if (!id) return undefined
         if (ids[ids.length - 1] !== id) ids.push(id)
       }
@@ -438,6 +461,23 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     if (new Set(ids).size !== ids.length) return undefined
     return input.lockAll || ids.some((id) => aiBlocks.touched.has(id)) ? ids.join(' ') : undefined
   }
+  // why a block was not emitted. A block that is emitted is checked anyway; the reason is kept only when it is not.
+  type OmitFlag = { furniture?: 'folio' | 'running-head'; leaderOnly?: boolean; contentsPage?: boolean; printFurniture?: boolean; duplicate?: boolean; titlePicture?: boolean; publisherAd?: boolean; imprintRemoved?: boolean; inFigure?: boolean }
+  const omitFlag = new Map<string, OmitFlag>()
+  const flag = (id: string | undefined, f: OmitFlag) => {
+    if (!lockOn || !id || !lock[id]) return
+    omitFlag.set(id, { ...omitFlag.get(id), ...f })
+  }
+  const flagLines = (ls: Iterable<PLine>, f: Parameters<typeof flag>[1]) => {
+    for (const l of ls) flag(blockAt(l), f)
+  }
+  const linesByBlock = new Map<string, PLine[]>()
+  if (lockOn) for (const [l, id] of blockOfLine) {
+    const arr = linesByBlock.get(id) ?? []
+    arr.push(l)
+    linesByBlock.set(id, arr)
+  }
+  const textOfBlock = (id: string) => (linesByBlock.get(id) ?? []).slice().sort((a, b) => a.y - b.y || a.x0 - b.x0).map((l) => l.text).join(' ')
   const dropped: string[] = [] // text deliberately left out, for the completeness check
   const role = new Map<string, PdfRole>(input.styles.map((s) => [s.key, s.role]))
   const roleOf = (l: PLine): PdfRole => (dec.role.has(l) ? pdfRoleOf(dec.role.get(l)!) : l.forced ?? role.get(l.key) ?? 'text')
@@ -581,12 +621,13 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       const al = off && g.ls.every((l) => Math.abs(l.x0 - x0) < 3) ? ' al-left' : off && g.ls.every((l) => Math.abs(l.x1 - x1) < 3) ? ' al-right' : ''
       const fontPct = Math.max(90, Math.min(320, Math.round(g.size * sizeScale)))
       const st = ` style="font-size:${fontPct}%;margin-top:${mtEm}em;margin-bottom:0;"`
-      return (i === 0 ? mk : '') + (rank === 0 ? `<h1 class="title_1${al}"${st}>${html}</h1>` : `<p class="${rank === 1 ? 'title-3' : 'title-2'}${al}"${st}>${html}</p>`)
+      const b = dataB(blockIds(g.ls))
+      return (i === 0 ? mk : '') + (rank === 0 ? `<h1 class="title_1${al}"${b}${st}>${html}</h1>` : `<p class="${rank === 1 ? 'title-3' : 'title-2'}${al}"${b}${st}>${html}</p>`)
     })
   }
   /** a front page of running text: one <p> per printed paragraph, aligned as the lines sit */
   const frontHtml = (lines: PLine[], mk: string): string[] =>
-    frontParas(lines).map((fp, i) => `${i === 0 ? mk : ''}<p class="fm-${fp.align}${fp.rank ? ` fm-s${fp.rank}` : ''}">${joinLines(fp.lines)}</p>`)
+    frontParas(lines).map((fp, i) => `${i === 0 ? mk : ''}<p class="fm-${fp.align}${fp.rank ? ` fm-s${fp.rank}` : ''}"${dataB(blockIds(fp.lines))}>${joinLines(fp.lines)}</p>`)
   // a style of 10+ subhead lines that sit only on the contents or front pages (the entries of a contents page) is not a level of the body's headings
   const hideFront = new Set([...(book.contents?.pages ?? []), ...book.front])
   const subheadStyleInBody = book.styles.some((x) => x.role === 'subhead' && book.pages.filter((p) => !hideFront.has(p.index)).reduce((n, p) => n + p.lines.filter((l) => l.key === x.key).length, 0) >= 10)
@@ -926,6 +967,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       else if (u && (numbered.get(k) ?? 0) >= (n - u) * 0.6) numberedSubs.add(k)
     }
   }
+  const tocKeep = new Map<number, string>()
   for (const page of book.pages) {
     if (frontSet.has(page.index)) continue
     lastPdf.page = page.index
@@ -942,17 +984,30 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       // the printed contents, read once (analyze) and rendered from its entries. An edited volume lists
       // "1. Title" rather than "Chapter 1", and "ÍNDICE" may be the body size: it is still the contents.
       const mk = marker(page.index)
+      const head = page.index === book.contents.pages[0] ? page.lines.filter((l) => sectionTypeOf(l.text.trim().replace(/\s+/g, ' ')) === 'toc').sort((a, b) => b.size - a.size || a.y - b.y)[0] : undefined
       if (page.index === book.contents.pages[0]) {
-        const head = page.lines.filter((l) => sectionTypeOf(l.text.trim().replace(/\s+/g, ' ')) === 'toc').sort((a, b) => b.size - a.size || a.y - b.y)[0]
         const s = newSec('toc', 'title', book.numbers[page.index])
-        if (head) s.title.push(segsOf(head))
+        if (head) (s.title.push(segsOf(head)), (s.headLines = [head]))
         s.entries = book.contents.entries
         s.lead = mk
         s.marks = new Map()
       } else if (cur?.type === 'toc') cur.marks?.set(page.index, mk)
+      // lines the entry reader did not take (a note beside the list) still belong in the book
+      const taken = new Set(book.contents.entries.flatMap((e) => [...e.lines, ...(e.subLines ?? []), ...(e.numLine ? [e.numLine] : [])]))
+      const rest = page.lines.filter((l) => l !== head && !taken.has(l)).sort((a, b) => a.y - b.y || a.x0 - b.x0)
+      const bits = rest.filter((l) => {
+        if (roleOf(l) === 'drop') return (flagLines([l], { printFurniture: true }), false)
+        if (l.skip) return (flagLines([l], { duplicate: true }), false)
+        return !l.imprint
+      }).map((l) => `<p${dataB(blockIds([l]))}>${joinLines([l])}</p>`)
+      if (bits.length) tocKeep.set(page.index, bits.join('\n'))
       continue
     }
-    const lines = page.lines.filter((l) => roleOf(l) !== 'drop' && !l.imprint && !l.skip)
+    const lines = page.lines.filter((l) => {
+      if (roleOf(l) === 'drop') return (flagLines([l], { printFurniture: true }), false)
+      if (l.skip) return (flagLines([l], { duplicate: true }), false)
+      return !l.imprint
+    })
 
     // drop caps: a giant first letter spanning several lines belongs to the paragraph's first line
     for (const l of [...lines]) {
@@ -1136,12 +1191,13 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       const { img, extra } = pdfImgHtml(name, choice, '', meta.language, imageWidthPct(im.x1 - im.x0, bodyColWidth))
       const f = figureWrap('img_cont')
       const chartCap = g ? CHART_CAP.test(g.lines.map((l) => l.text).join(' ')) : false
+      const capHtml = caption ? f.caption('caption1', caption).replace(/^(<figcaption|<p)\b/, `$1${dataB(blockIds(g!.lines))}`) : ''
       floats.push({
         page: page.index,
         opener,
         anchorY: opener ? undefined : chartCap && g ? g.y0 : im.y0,
         pic: { box: im, parts: partsOf.get(im) ?? [im] },
-        html: `${f.open}\n<p class="image_Container">${k === 0 ? pageMarker : ''}${img}</p>${caption ? `\n${f.caption('caption1', caption)}` : ''}${extra}\n${f.close}`,
+        html: `${f.open}\n<p class="image_Container">${k === 0 ? pageMarker : ''}${img}</p>${capHtml ? `\n${capHtml}` : ''}${extra}\n${f.close}`,
       })
     })
     if (pics.length) pageMarker = ''
@@ -1150,7 +1206,31 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     // reading order: columns left to right, full-width lines (headings) where they fall
     // columns come from body text only (captions and pictures sit anywhere)
     const bodyLines = flow.filter((l) => roleOf(l) === 'body')
-    const starts = columnStarts(bodyLines.length > 3 ? bodyLines : flow.filter((l) => roleOf(l) === 'body' || roleOf(l) === 'text'))
+    // columns come from body text. A stack of other text beside that column (two short columns over a paragraph, a sidebar)
+    // is a column too: left out of the body sample, its lines were read as one stream and the blocks could not be checked.
+    let colPool = bodyLines.length > 3 ? [...bodyLines] : flow.filter((l) => roleOf(l) === 'body' || roleOf(l) === 'text')
+    if (bodyLines.length > 3) {
+      const xs = bodyLines.map((l) => l.x0).sort((a, b) => a - b)
+      const bx = xs[xs.length >> 1] ?? 0
+      const side = flow.filter((l) => roleOf(l) === 'text' && Math.abs(l.x0 - bx) > 36)
+      const clusters: PLine[][] = []
+      for (const l of [...side].sort((a, b) => a.x0 - b.x0)) {
+        const g = clusters.find((c) => Math.abs(c[0].x0 - l.x0) < 14)
+        if (g) g.push(l)
+        else clusters.push([l])
+      }
+      for (const c of clusters) {
+        if (c.length < 4) continue
+        const y0 = Math.min(...c.map((l) => l.y))
+        const y1 = Math.max(...c.map((l) => l.y + l.size))
+        const x0 = Math.min(...c.map((l) => l.x0))
+        const x1 = Math.max(...c.map((l) => l.x1))
+        const beside = bodyLines.filter((l) => l.y + l.size > y0 && l.y < y1)
+        const overlaps = beside.some((l) => Math.min(l.x1, x1) - Math.max(l.x0, x0) > 8)
+        if (!beside.length || !overlaps) colPool.push(...c)
+      }
+    }
+    const starts = columnStarts(colPool)
     const colStarts = starts.length ? starts : columnStarts(flow)
     for (const l of flow) l.col = columnOf(colStarts, l.x0)
     // shaded boxes stay in column-then-y reading order right before their following text
@@ -1179,7 +1259,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     // the same text drawn twice on the same spot (a second layer, fake bold) is one line
     for (let i = ordered.length - 1; i > 0; i--) {
       const l = ordered[i]
-      if (ordered.slice(0, i).some((p) => p.text.trim() === l.text.trim() && Math.abs(p.y - l.y) < 2 && Math.abs(p.x0 - l.x0) < 2)) ordered.splice(i, 1)
+      if (ordered.slice(0, i).some((p) => p.text.trim() === l.text.trim() && Math.abs(p.y - l.y) < 2 && Math.abs(p.x0 - l.x0) < 2)) (flagLines([l], { duplicate: true }), ordered.splice(i, 1))
     }
     // the order a decision gives: its blocks in turn; what it leaves out follows. A picture is read before the first line after it.
     const decided = dec.order.get(src)
@@ -1281,6 +1361,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         if (prev && prev.page === l.page && (roleOf(prev) === 'chapter-number' || roleOf(prev) === 'title' || cur.subtitle?.length) && l.y > prev.y
           && l.y - prev.y < Math.max(l.size, prev.size) * 2.2 && (l.size < prev.size * 0.8 || (!!cur.subtitle?.length && Math.abs(l.size - prev.size) < 0.5)) && !isLabelLine(l.text.trim())) {
           ;(cur.subtitle ??= []).push(segsOf(l))
+          ;(cur.subtitleLines ??= []).push(l)
           continue
         }
       }
@@ -1344,7 +1425,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         const base = tplTag && /^h[1-6]$/.test(tplTag) ? Number(tplTag[1]) : 1
         const h = `h${Math.min(6, base + (r === 'subhead' || !subheadStyleInBody || (maxSubheadSize > 0 && l.size >= maxSubheadSize - 0.5) ? 1 : 2))}`
         if (lastBlock?.kind === 'raw' && lastBlock.html.startsWith(`<${h}`) && prev && roleOf(prev) === r && l.y - prev.y < l.size * 2) {
-          lastBlock.html = mergeRuns(lastBlock.html.replace(`</${h}>`, ` ${segHtml(segsOf(l))}</${h}>`)) // two-line subhead
+          lastBlock.html = addDataB(mergeRuns(lastBlock.html.replace(`</${h}>`, ` ${segHtml(segsOf(l))}</${h}>`)), blockIds([l])) // two-line subhead
           continue
         }
         if (!cur) newSec('other', 'title')
@@ -1353,7 +1434,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         const shDef = r === 'subhead' ? (typo.subhead ?? 'left') : (typo.subhead2 ?? typo.subhead ?? 'left')
         const shMeas = blockAlignOf([l])
         const shAl = shMeas && shMeas !== shDef && (shMeas === 'center' || shMeas === 'right' || shMeas === 'left') ? ` al-${shMeas}` : ''
-        cur!.blocks.push({ kind: 'raw', html: `<${h} class="${shBase}${shAl}">${segHtml(segsOf(l))}</${h}>` })
+        cur!.blocks.push({ kind: 'raw', html: `<${h} class="${shBase}${shAl}"${dataB(blockIds([l]))}>${segHtml(segsOf(l))}</${h}>` })
         continue
       }
       if (!cur) newSec('other', 'title')
@@ -1512,10 +1593,14 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       if (settings().titlePageAs === 'text') {
         // a line set twice at the same spot on a designed page (one copy hidden under a panel, "NÃO-ficção · política") is read once: the copy drawn last, on top
         // (never drop a distinct line elsewhere on the page, such as "WITH" in a subtitle and "with" between two authors)
-        const once = (ls: typeof p.lines) => ls.filter((l, i) => !ls.slice(i + 1).some((m) =>
-          Math.abs(m.y - l.y) < Math.max(m.size, l.size) * 1.5 &&
-          Math.abs(m.x0 - l.x0) < Math.max(m.size, l.size) * 2 &&
-          m.text.toLowerCase().replace(/[\s\u00ad\u2010-\u2011-]+/g, '') === l.text.toLowerCase().replace(/[\s\u00ad\u2010-\u2011-]+/g, '')))
+        const once = (ls: typeof p.lines) => ls.filter((l, i) => {
+          const dup = ls.slice(i + 1).some((m) =>
+            Math.abs(m.y - l.y) < Math.max(m.size, l.size) * 1.5 &&
+            Math.abs(m.x0 - l.x0) < Math.max(m.size, l.size) * 2 &&
+            m.text.toLowerCase().replace(/[\s\u00ad\u2010-\u2011-]+/g, '') === l.text.toLowerCase().replace(/[\s\u00ad\u2010-\u2011-]+/g, ''))
+          if (dup) flagLines([l], { duplicate: true })
+          return !dup
+        })
         // the artwork of a designed title page (vector panels, an ornament, publisher logo) sits in reading order by y, sized relative to the text column
         const art: { y0: number; y1: number; width: number; html: (wPct: number, mtEm: number) => string }[] = []
         const pageTextLower = p.lines.map((l) => l.text).join(' ').toLowerCase()
@@ -1595,6 +1680,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         front.push({ type, stem, title: [], headRole: 'title', blocks: titleText(once(p.lines), mk, p.width, art).map((html) => ({ kind: 'raw' as const, html })), raw: [], nav: type === 'halftitle' ? L.halftitle : L.title })
         continue
       }
+      flagLines(p.lines, { titlePicture: true })
       const page = await book.doc.getPage(idx + 1)
       const jpg = await raster.page(page, 1200)
       page.cleanup()
@@ -1623,14 +1709,14 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   if (imprintLines.length) {
     const right = Math.max(...imprintLines.map((l) => l.x1))
     const left = Math.min(...imprintLines.map((l) => l.x0))
-    const paras: ImprintPara[] = []
+    const paras: (ImprintPara & { lines: PLine[] })[] = []
     let prev: PLine | undefined
     let segs: Seg[] = []
     let gapBefore = false
     const col = textColumn(imprintLines)
     let parLines: PLine[] = []
     const flush = () => {
-      if (segs.length) paras.push({ html: segHtml(segs), text: plain(segs), gap: gapBefore, align: paragraphAlign(parLines, col.L, col.R, parLines[0]?.size ?? 10) ?? 'left' })
+      if (segs.length) paras.push({ html: segHtml(segs), text: plain(segs), gap: gapBefore, align: paragraphAlign(parLines, col.L, col.R, parLines[0]?.size ?? 10) ?? 'left', lines: parLines.slice() })
       segs = []
       parLines = []
     }
@@ -1656,11 +1742,24 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     for (const r of res.removed) review.push({ level: 'info', msg: `Removed print-only imprint line: "${r}"`, where: 'copyright.xhtml' })
     dropped.push(...res.removed, res.isbnReplaced ?? '', ...res.isbnMerged, ...(input.rules.rightsStatement ? paras.filter((p) => PRINT_RIGHTS.test(p.text)).map((p) => p.text) : []))
     if (res.isbnReplaced) review.push({ level: 'info', msg: `Print ISBN line "${res.isbnReplaced}" replaced by the e-book ISBN.`, where: 'copyright.xhtml' })
+    const imprintSrc = new Map<string, PLine[][]>()
+    for (const p of paras) {
+      const got = imprintSrc.get(p.html) ?? []
+      got.push(p.lines)
+      imprintSrc.set(p.html, got)
+    }
+    const imprintKept = new Set<PLine[]>()
     copyright = {
       type: 'copyright', stem: 'copyright', title: [], headRole: 'title', raw: [], nav: L.copyright,
       // each paragraph as the print sets it (only where the setting is "as the printed page")
-      blocks: res.paras.map((p) => ({ kind: 'p' as const, cls: `${p.cls === 'first' ? 'copyr-top' : p.cls === 'spaced' ? 'copyr2' : 'copyr1'}${p.align && settings().copyrightAlign === 'print' ? ` al-${p.align}` : ''}`, html: p.html })),
+      blocks: res.paras.map((p) => {
+        const ls = imprintSrc.get(p.html)?.shift()
+        if (ls) imprintKept.add(ls)
+        const cls = `${p.cls === 'first' ? 'copyr-top' : p.cls === 'spaced' ? 'copyr2' : 'copyr1'}${p.align && settings().copyrightAlign === 'print' ? ` al-${p.align}` : ''}`
+        return { kind: 'p' as const, cls, html: p.html, ...(ls?.length ? { b: blockIds(ls) } : {}) }
+      }),
     }
+    for (const p of paras) if (!imprintKept.has(p.lines)) flagLines(p.lines, { imprintRemoved: true })
     copyright.lead = marker(book.imprintPage!)
     if (book.imprintPage !== undefined && book.imprintPage < book.pages.length - 3) front.push(copyright)
   } else review.push({ level: 'warn', msg: 'No imprint (ISBN / copyright lines) found in the PDF — the EPUB has no copyright page.' })
@@ -1672,6 +1771,16 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     if (said.split(' ').length < 90 && /www\.|https?:|@|tel[.:é]|visit[ae]?|m[áa]s informaci[óo]n|more information|newsletter|suscr[ií]b|subscribe|s[íi]guenos|follow us/i.test(said)) {
       all.pop()
       dropped.push(said)
+      const takeIds = (b?: string) => { for (const id of (b ?? '').split(/\s+/)) flag(id, { publisherAd: true }) }
+      for (const bl of tail.blocks) {
+        takeIds(bl.b)
+        for (const m of bl.html.matchAll(/data-b="([^"]*)"/g)) takeIds(m[1])
+      }
+      flagLines([...(tail.headLines ?? []), ...(tail.subtitleLines ?? []), ...tail.raw], { publisherAd: true })
+      const adLabels = new Set<string>()
+      for (const m of (tail.lead ?? '').matchAll(/id="page-([^"]+)"/g)) adLabels.add(m[1])
+      for (const bl of tail.blocks) for (const m of bl.html.matchAll(/id="page-([^"]+)"/g)) adLabels.add(m[1])
+      for (let i = 0; i < book.pages.length; i++) if (adLabels.has(printNo(i))) flagLines(book.pages[i].lines, { publisherAd: true })
       review.push({ level: 'info', msg: `Left out the publisher’s last page (“${said.slice(0, 70)}…”): advertising for other titles, not part of the book.` })
     }
   }
@@ -1692,13 +1801,22 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     }
     // two title lines with the same words ("Love Your Book" painted twice) are one heading
     const seenTitle: typeof s.title = []
-    for (const segs of s.title) {
+    const heads = s.headLines ?? []
+    const parallel = heads.length === s.title.length
+    const seenHeads: PLine[] = []
+    for (let ti = 0; ti < s.title.length; ti++) {
+      const segs = s.title[ti]
       const bit = plain(segs)
       const prevBit = seenTitle.length ? plain(seenTitle[seenTitle.length - 1]) : ''
-      if (bit.length >= 8 && bit === prevBit) continue
+      if (bit.length >= 8 && bit === prevBit) {
+        if (parallel) flagLines([heads[ti]], { duplicate: true })
+        continue
+      }
       seenTitle.push(segs)
+      if (parallel) seenHeads.push(heads[ti])
     }
     s.title = seenTitle
+    if (parallel) s.headLines = seenHeads
     const sub = s.subtitle?.length ? titleCase(s.subtitle.map(plain).join(' ')).trim() : ''
     // a note mark on the chapter title ("…en Brasil*", the author's note) stays in the heading, not in the menu
     const title = titleCase(s.title.map(plain).join(' ')).replace(/\s*[*†‡]+$/u, '') + (sub ? ` ${sub}` : '')
@@ -1780,18 +1898,20 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       const numStyleAttr = numStyleStr ? ` style="${numStyleStr}"` : ''
       // split: two plain paragraphs and no chapter id (one correction sheet). The default keeps number and title
       // inside one heading, which is what the Crowood ceramics reference does.
+      const hb = (ls?: PLine[]) => dataB(blockIds(ls))
+      const headLs = s.headLines
       heading = s.type === 'chapter' && settings().chapterOpener === 'split'
         ? (s.number !== undefined
-            ? `<p class="${numCls}${headAlCls}${ornCls}"${numStyleAttr}>${esc(s.number)}</p>\n<p class="${titCls}${headAlCls}">${t}</p>`
+            ? `<p class="${numCls}${headAlCls}${ornCls}"${hb(headLs?.slice(0, 1))}${numStyleAttr}>${esc(s.number)}</p>\n<p class="${titCls}${headAlCls}"${hb(headLs?.slice(1))}>${t}</p>`
             : labelHtml && restTitleHtml
-              ? `<p class="ch-label${headAlCls}${ornCls}"${labelStyleStr ? ` style="${labelStyleStr}"` : ''}>${segHtml(s.title[0])}</p>\n<p class="${titCls}${headAlCls}">${joinHtml(s.title.slice(1))}</p>`
-              : `${s.openerOrnament ? `<p class="opener-orn-bar ${s.openerOrnament}"${bareOrnStyle} aria-hidden="true"></p>\n` : ''}<p class="${titCls}${headAlCls}">${t}</p>`)
+              ? `<p class="ch-label${headAlCls}${ornCls}"${hb(headLs?.slice(0, 1))}${labelStyleStr ? ` style="${labelStyleStr}"` : ''}>${segHtml(s.title[0])}</p>\n<p class="${titCls}${headAlCls}"${hb(headLs?.slice(1))}>${joinHtml(s.title.slice(1))}</p>`
+              : `${s.openerOrnament ? `<p class="opener-orn-bar ${s.openerOrnament}"${bareOrnStyle} aria-hidden="true"></p>\n` : ''}<p class="${titCls}${headAlCls}"${hb(headLs)}>${t}</p>`)
         : s.number !== undefined
-          ? `<${h} class="${cls}" id="${headId}"${extra}><span class="${numCls}${ornCls}"${numStyleAttr}>${esc(s.number)}</span> <span class="${titCls}">${t}</span></${h}>`
+          ? `<${h} class="${cls}" id="${headId}"${extra}${hb(headLs)}><span class="${numCls}${ornCls}"${numStyleAttr}>${esc(s.number)}</span> <span class="${titCls}">${t}</span></${h}>`
           : labelHtml && restTitleHtml
-            ? `<${h} class="${cls}" id="${headId}"${extra}${labelHeadStyle}>${labelHtml} ${restTitleHtml}</${h}>`
-            : `<${h} class="${cls}" id="${headId}"${extra}>${s.openerOrnament ? `<span class="opener-orn-bar ${s.openerOrnament}"${bareOrnStyle} aria-hidden="true"></span>` : ''}${t}</${h}>`
-      if (s.subtitle?.length) heading += `\n<p class="ch-subtitle" role="doc-subtitle">${joinHtml(s.subtitle)}</p>`
+            ? `<${h} class="${cls}" id="${headId}"${extra}${hb(headLs)}${labelHeadStyle}>${labelHtml} ${restTitleHtml}</${h}>`
+            : `<${h} class="${cls}" id="${headId}"${extra}${hb(headLs)}>${s.openerOrnament ? `<span class="opener-orn-bar ${s.openerOrnament}"${bareOrnStyle} aria-hidden="true"></span>` : ''}${t}</${h}>`
+      if (s.subtitle?.length) heading += `\n<p class="ch-subtitle" role="doc-subtitle"${hb(s.subtitleLines)}>${joinHtml(s.subtitle)}</p>`
     }
     // omit a standalone page marker directly preceding a chapter/front-body first heading (unless a standard EPUB places anchors inside the heading)
     const dropLead = !!heading && !!s.lead && skipLeadHeading(s.type) && !((meta.profile ?? settings().defaultProfile) === 'standard' && settings().pageAnchorPlace === 'inside')
@@ -1812,7 +1932,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     // NOTE-05: the number shown in the text and in front of the note
     const shown = new Map(here.map((n, i) => [n.id, noteLabel(n.label, ++pdfNoteNo, i + 1)]))
     body = body.replace(/(<a epub:type="noteref" href="#fn-(\d+)"[^>]*>)[^<]*(<\/a>)/g, (m, a, id, c) => (shown.has(Number(id)) ? `${a}${esc(shown.get(Number(id))!)}${c}` : m))
-    if (here.length) body += `\n<div class="footnotes">\n${here.map((n) => `<div epub:type="footnote" id="fn-${n.id}" role="doc-footnote">\n<p class="Nota-al-pie"><a epub:type="backlink" href="#fnr-${n.id}" role="doc-backlink">${esc(shown.get(n.id)!)}</a> ${esc(n.text)}</p>\n</div>`).join('\n')}\n</div>`
+    if (here.length) body += `\n<div class="footnotes">\n${here.map((n) => `<div epub:type="footnote" id="fn-${n.id}" role="doc-footnote">\n<p class="Nota-al-pie"${dataB(blockIds(n.lines as PLine[]))}><a epub:type="backlink" href="#fnr-${n.id}" role="doc-backlink">${esc(shown.get(n.id)!)}</a> ${esc(n.text)}</p>\n</div>`).join('\n')}\n</div>`
     body = repairOrdinalHtml(body)
     bodyOf.set(s, body)
     for (const m of body.matchAll(/id="page-([^"]+)"/g)) pageFile.set(m[1], `${s.stem}.xhtml`)
@@ -1896,10 +2016,35 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   })
   // the block lock: the letters of each marked element against the letters read from the PDF, then the marks come off the delivered file
   let epub = epubWithMarks
-  let lockStats: { checked: number; mismatches: string[]; missing: string[] } | undefined
+  let lockStats: PdfBuildResult['lockStats']
   if (lockOn) {
-    const expected = input.lockAll ? [] : [...aiBlocks.touched].filter((id) => !aiBlocks.artifact.has(id))
-    lockStats = verifyAiLock(files, lock, expected)
+    const folioRe = /^(\d{1,4}|[ivxlcdm]{1,7})$/i
+    const evs = book.evidence ?? []
+    for (let pi = 0; pi < evs.length; pi++) {
+      const ev = evs[pi]
+      if (!ev) continue
+      const page = book.pages.find((p) => (p.src ?? p.index) === pi)
+      const figs = ev.blocks.filter((b) => b.kind === 'figure')
+      for (const b of ev.blocks) {
+        if (b.kind !== 'text' || !lock[b.id] || linesByBlock.get(b.id)?.length) continue
+        const hits = (page?.furniture ?? []).filter((l) => blockAt(l) === b.id)
+        if (hits.length) {
+          flag(b.id, { furniture: hits.every((l) => folioRe.test(l.text.trim())) ? 'folio' : 'running-head' })
+          continue
+        }
+        const cx = (b.bbox[0] + b.bbox[2]) / 2
+        const cy = (b.bbox[1] + b.bbox[3]) / 2
+        if (figs.some((f) => centreIn(cx, cy, f.bbox, 0.5))) flag(b.id, { inFigure: true })
+      }
+    }
+    const omitted = new Map<string, LeaveReason>()
+    for (const [id, f] of omitFlag) {
+      const reason = omissionFor(f)
+      if (reason) omitted.set(id, reason)
+    }
+    const base = input.lockAll ? Object.keys(lock) : [...aiBlocks.touched].filter((id) => !aiBlocks.artifact.has(id))
+    const expected = base.filter((id) => !omitted.has(id))
+    lockStats = verifyAiLock(files, lock, expected, omitted)
     const bad = lockStats.mismatches.length + lockStats.missing.length
     if (bad) review.push({ level: 'error', msg: `VAL-AI: Page reader text lock: ${bad} block${bad === 1 ? '' : 's'} differ (${[...lockStats.mismatches, ...lockStats.missing].slice(0, 8).join(', ')}${bad > 8 ? ', …' : ''}). The letters of the book must not change.` })
     epub = zipEpub(stripDataB(files))
@@ -1946,7 +2091,8 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
           const cls = [head && !asTh ? 'tbl-h' : '', k.colspan === 1 ? ({ right: 'tbl-r', center: 'tbl-c' } as Record<string, string>)[align[k.c]] ?? '' : ''].filter(Boolean).join(' ')
           const attrs = `${tag === 'th' ? ' scope="col"' : ''}${cls ? ` class="${cls}"` : ''}${k.colspan > 1 ? ` colspan="${k.colspan}"` : ''}${k.rowspan > 1 ? ` rowspan="${k.rowspan}"` : ''}`
           const inner = text(k.lines)
-          return inner ? `<${tag}${attrs}>${inner}</${tag}>` : `<${tag}${attrs}/>`
+          const b = dataB(blockIds(k.lines))
+          return inner ? `<${tag}${b}${attrs}>${inner}</${tag}>` : `<${tag}${attrs}/>`
         })
         .join('\n')}\n</tr>`
     const body = Array.from({ length: nR }, (_, r) => r).filter((r) => !(t.head && r === 0 && asTh))
@@ -2038,7 +2184,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       return al === 'center' || al === 'right' ? ` al-${al}` : ''
     }
     const flush = (cls: string) => {
-      if (segs.length) out.push(`<p class="${cls}${boxAl(parLs)}">${segHtml(segs)}</p>`)
+      if (segs.length) out.push(`<p class="${cls}${boxAl(parLs)}"${dataB(blockIds(parLs))}>${segHtml(segs)}</p>`)
       segs = []
       parLs = []
     }
@@ -2047,7 +2193,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       const bold = l.runs.every((x) => x.bold) && l.text.length < 80
       if (bold || r === 'subhead' || r === 'subhead2') {
         flush('box-noindent')
-        out.push(`<h3 class="${subs++ ? 'box-subhead1' : 'box-subhead'}${boxAl([l])}">${segHtml(segsOf(l))}</h3>`)
+        out.push(`<h3 class="${subs++ ? 'box-subhead1' : 'box-subhead'}${boxAl([l])}"${dataB(blockIds([l]))}>${segHtml(segsOf(l))}</h3>`)
         prev = undefined
         continue
       }
@@ -2059,7 +2205,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       prev = l
     }
     flush('box-noindent')
-    const headHtml = head.length ? `<div class="brownbox">\n<h2 class="box-head${boxAl(head)}">${segHtml(head.flatMap((l, i) => [...(i ? [{ t: " " }] : []), ...segsOf(l)]))}</h2>\n</div>\n` : ''
+    const headHtml = head.length ? `<div class="brownbox">\n<h2 class="box-head${boxAl(head)}"${dataB(blockIds(head))}>${segHtml(head.flatMap((l, i) => [...(i ? [{ t: " " }] : []), ...segsOf(l)]))}</h2>\n</div>\n` : ''
     return `${lead0}<aside class="box">\n${headHtml}<div class="brownbox_1">\n${out.join('\n')}\n</div>\n</aside>`
   }
 
@@ -2076,9 +2222,10 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       if (!holder) return undefined
       const want = cnorm(e.text)
       for (const b of holder.blocks) {
-        const m = b.html.match(/^<(h[23]) class="subhead1?(?: al-\w+)?"( id="([^"]+)")?>(.*)<\/\1>$/)
-        if (b.kind !== 'raw' || !m || cnorm(m[4].replace(/<[^>]+>/g, '')) !== want) continue
-        if (m[3]) return `${holder.stem}.xhtml#${m[3]}`
+        const m = b.html.match(/^<(h[23]) class="subhead1?(?: al-\w+)?"((?: data-b="[^"]*"| id="[^"]*")*)>(.*)<\/\1>$/)
+        if (b.kind !== 'raw' || !m || cnorm(m[3].replace(/<[^>]+>/g, '')) !== want) continue
+        const have = m[2].match(/id="([^"]+)"/)?.[1]
+        if (have) return `${holder.stem}.xhtml#${have}`
         const id = `sec${++anchorNo}`
         b.html = b.html.replace(/^<(h[23]) class="([^"]+)"/, `<$1 class="$2" id="${id}"`)
         return `${holder.stem}.xhtml#${id}`
@@ -2124,7 +2271,11 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       if (e.kind === 'label' && !target && s.type !== 'list' && prevEntry?.kind === 'entry' && out.length && !sectionTypeOf(e.text)) {
         const sub = e.lines.map((l) => segHtml(segsOf(l))).join('<br/>') || esc(e.text.trim())
         if (sub && !cnorm(prevEntry.label).includes(cnorm(e.text))) {
-          out[out.length - 1] = out[out.length - 1].replace(/<\/p>$/, `<br/>${sub}</p>`)
+          const extra = e.lines.filter((l) => !leaderOnly(l.text) && !(e.rawPage && l.text.trim() === e.rawPage))
+          for (const l of e.lines) if (leaderOnly(l.text)) flagLines([l], { leaderOnly: true })
+          const extraIds = (blockIds(extra) ?? '').split(/\s+/).filter(Boolean)
+          retargetLeaders(lock, (id) => textOfBlock(id), extraIds, e.rawPage)
+          out[out.length - 1] = addDataB(out[out.length - 1].replace(/<\/p>$/, `<br/>${sub}</p>`), extraIds.join(' '))
           prevEntry.label = `${prevEntry.label} ${e.text.trim()}`
         }
         if (mk) out[out.length - 1] = `${out[out.length - 1]}\n${mk}`
@@ -2136,11 +2287,10 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       let label = e.text
       if (e.kind === 'part' && target) {
         cls = 'toc_2'
-        const pLabel = (target.number ?? '').toLocaleUpperCase()
-        html = `<a href="${target.stem}.xhtml">${esc(pLabel)} <span class="toc_2a">${esc(titleCase(target.title.map(plain).join(' ')))}</span></a>`
+        html = `<a href="${target.stem}.xhtml">${entryTitleHtml(e)}</a>`
       } else if (e.kind === 'label') {
         cls = 'toc_3'
-        html = target ? `<a href="${target.stem}.xhtml">${esc(titleCase(target.number ?? e.text))}</a>` : esc(e.text)
+        html = target ? `<a href="${target.stem}.xhtml">${entryTitleHtml(e)}</a>` : esc(e.text)
       } else if (centred) {
         const href = target ? `${target.stem}.xhtml` : anchor(e)
         cls = 'toc_c'
@@ -2167,11 +2317,31 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       }
       prevCls = cls
       prevEntry = { label, kind: e.kind }
+      const kept = tocKeep.get(e.on)
+      if (kept && first.get(e.on) === e) (tocKeep.delete(e.on), out.push(kept))
+      const showPage = centred ? settings().tocPageNumbers !== 'strip' : false
+      const entryLines = [...(e.numLine ? [e.numLine] : []), ...e.lines, ...(e.subLines ?? [])].filter((l) => {
+        if (leaderOnly(l.text)) return (flagLines([l], { leaderOnly: true }), false)
+        if (!showPage && e.rawPage && l.text.trim() === e.rawPage) return false
+        return true
+      })
+      const entryIds = (blockIds(entryLines) ?? '').split(/\s+/).filter(Boolean)
+      if (!showPage && e.rawPage) {
+        for (const l of [...(e.numLine ? [e.numLine] : []), ...e.lines, ...(e.subLines ?? [])]) {
+          if (l.text.trim() !== e.rawPage) continue
+          const id = blockAt(l)
+          if (id && !entryIds.includes(id)) flag(id, { contentsPage: true })
+        }
+      }
+      retargetLeaders(lock, (id) => textOfBlock(id), entryIds, showPage ? undefined : e.rawPage)
+      const entryB = dataB(entryIds.join(' ') || undefined)
       // the first printed contents page ends here: the frame (if any) covers only what came before
       const pageBreak = s.type === 'toc' && !broke && e.on !== entries[0].on
       if (pageBreak) broke = true
-      out.push(`${pageBreak ? TOC_PAGE_BREAK + '\n' : ''}${mk ? mk + '\n' : ''}<p class="${cls}">${html}</p>`)
+      out.push(`${pageBreak ? TOC_PAGE_BREAK + '\n' : ''}${mk ? mk + '\n' : ''}<p class="${cls}"${entryB}>${html}</p>`)
     }
+    for (const html of tocKeep.values()) out.push(html)
+    tocKeep.clear()
     return out.join('\n')
   }
 
@@ -2184,17 +2354,17 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       if (entries.length) return renderEntries(s, entries)
     }
     // entries: text + page number on the same baseline (the number is often a separate line)
-    const rows: { l: PLine; segs: Seg[]; page?: number }[] = []
+    const rows: { l: PLine; segs: Seg[]; page?: number; ls: PLine[] }[] = []
     for (const l of [...s.raw].sort((a, b) => a.y - b.y || a.x0 - b.x0)) {
       const num = l.text.trim().match(/^(\d{1,4})$/)
       const row = rows.find((r) => Math.abs(r.l.base - l.base) < 2)
       // a number left of the entry is its chapter number, one on the right is the page number
-      if (num && row && l.x0 < row.l.x0) (row.segs = [...segsOf(l), { t: ' ' }, ...row.segs]), (row.l = l)
-      else if (num && row) row.page = Number(num[1])
-      else if (row) row.segs.push({ t: ' ' }, ...segsOf(l))
+      if (num && row && l.x0 < row.l.x0) (row.segs = [...segsOf(l), { t: ' ' }, ...row.segs]), (row.l = l), row.ls.unshift(l)
+      else if (num && row) (row.page = Number(num[1]), row.ls.push(l))
+      else if (row) (row.segs.push({ t: ' ' }, ...segsOf(l)), row.ls.push(l))
       else {
         const m = l.text.match(/\s(\d{1,4})\s*$/)
-        rows.push({ l, segs: [...markOf(l), ...segsOf(l)], page: m ? Number(m[1]) : undefined })
+        rows.push({ l, segs: [...markOf(l), ...segsOf(l)], page: m ? Number(m[1]) : undefined, ls: [l] })
       }
     }
     const out: string[] = []
@@ -2207,38 +2377,50 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       const num = text.match(/^(\d{1,3})\s+(.*)$/)
       const mk = r.segs.filter((x) => x.raw).map((x) => x.t).join('')
       const label = mk + (num ? `<span class="space-toc-${num[1].length > 1 ? 11 : 10}">${num[1]}</span> ${esc(num[2])}` : esc(text))
+      const rowLines = r.ls.filter((l) => {
+        if (r.page !== undefined && l.text.trim() === String(r.page) && l !== r.l) return (flag(blockAt(l), { contentsPage: true }), false)
+        return true
+      })
+      const rowIds = (blockIds(rowLines) ?? '').split(/\s+/).filter(Boolean)
+      if (r.page !== undefined) retargetLeaders(lock, (id) => textOfBlock(id), rowIds, String(r.page))
+      const rowB = dataB(rowIds.join(' ') || undefined)
       if (!target) {
         review.push({ level: 'warn', msg: `Contents entry "${text}" could not be linked to a section.`, where: 'toc.xhtml' })
-        out.push(`<p class="TOC-2">${label}</p>`)
+        out.push(`<p class="TOC-2"${rowB}>${label}</p>`)
         continue
       }
       if (num && target.type === 'chapter') target.nav = `${num[1]} ${num[2]}`
       else target.nav = text
-      out.push(`<p class="TOC-2"><a href="${target.stem}.xhtml">${label}</a></p>`)
+      out.push(`<p class="TOC-2"${rowB}><a href="${target.stem}.xhtml">${label}</a></p>`)
     }
     return out.join('\n')
   }
 
   function renderIndex(s: PSec): string {
-    type Entry = { level: 1 | 2; text: string; segs: Seg[]; groupStart: boolean }
+    type Entry = { level: 1 | 2; text: string; segs: Seg[]; groupStart: boolean; ls: PLine[] }
     const entries: Entry[] = []
     let prev: PLine | undefined
     for (const l of s.raw) {
       const t = l.text.trim()
       if (continuesIndexLine(t) && entries.length) {
         const e = entries[entries.length - 1]
-        e.segs.push({ t: ' ' }, ...markOf(l), ...segsOf(l))
-        prev = l
-        continue
+        // a page-number line of another text block stays its own element, so the lock can cut the entry back apart
+        const sameBlock = !lockOn || blockAt(l) === blockAt(e.ls[e.ls.length - 1])
+        if (sameBlock) {
+          e.segs.push({ t: ' ' }, ...markOf(l), ...segsOf(l))
+          e.ls.push(l)
+          prev = l
+          continue
+        }
       }
       const gap = !!prev && prev.col === l.col && l.y - prev.y > lead * 1.45
-      entries.push({ level: l.x0 - l.col > 3 ? 2 : 1, text: t, segs: [...markOf(l), ...segsOf(l)], groupStart: gap })
+      entries.push({ level: l.x0 - l.col > 3 ? 2 : 1, text: t, segs: [...markOf(l), ...segsOf(l)], groupStart: gap, ls: [l] })
       prev = l
     }
     return entries
       .map((e) => {
         const html = linkIndexLocators(segHtml(e.segs))
-        return `<p class="${e.level === 2 ? 'Index2' : e.groupStart ? 'Index1-t' : 'Index1'}">${html}</p>`
+        return `<p class="${e.level === 2 ? 'Index2' : e.groupStart ? 'Index1-t' : 'Index1'}"${dataB(blockIds(e.ls))}>${html}</p>`
       })
       .join('\n')
   }

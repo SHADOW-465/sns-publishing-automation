@@ -83,7 +83,10 @@ else {
   const data = read(resolve(pdf))
   const book = await analyzePdf(pdfjs, data, nodeRaster, {}, (d, n) => d % 80 === 0 && console.log(`read ${d}/${n}`), { splitSpreads: true })
   const r = await buildPdfEpub(book, { styles: book.styles, meta: book.meta, rules: rulesFor(book.meta.language), cover: { name: 'cover.jpg', data: read(resolve(cover)) }, alt: {}, ai: {}, sectionNav: {}, lockAll: !!process.env.LOCK_ALL }, nodeRaster)
-  if (r.lockStats) console.log(`block lock: ${r.lockStats.checked} of ${Object.keys(book.lock ?? {}).length} text blocks checked, ${r.lockStats.mismatches.length} mismatches${r.lockStats.mismatches.length ? ` (${r.lockStats.mismatches.slice(0, 30).join(' ')})` : ''}, ${r.lockStats.missing.length} missing`)
+  if (r.lockStats) {
+    const left = r.lockStats.leftOut.map((g) => `${g.ids.length} ${g.reason}`).join(', ') || '0'
+    console.log(`block lock: checked ${r.lockStats.checked}, matched ${r.lockStats.matched}, left out on purpose (${left}), mismatches ${r.lockStats.mismatches.length}${r.lockStats.mismatches.length ? ` (${r.lockStats.mismatches.slice(0, 30).join(' ')})` : ''}, missing ${r.lockStats.missing.length}${r.lockStats.missing.length ? ` (${r.lockStats.missing.slice(0, 30).join(' ')})` : ''} of ${Object.keys(book.lock ?? {}).length}`)
+  }
   await gatedWrite('epub', r.epub, resolve(out, 'book.epub'), r.review, { source: r.source, extra: r.fontsReport, client: book.meta.publisher, book: book.meta.eisbn })
   const printLayout = await readPrintPages(pdfjs as never, data)
   console.log(`built in ${((Date.now() - t) / 1000).toFixed(0)} s`)

@@ -3,7 +3,7 @@
 import { matchNotes, type NoteFinding, type NoteMark } from '../structure/notes.ts'
 import type { Line } from '../pdf/layout.ts'
 
-export interface FootNote { id: number; label: string; page: number; text: string }
+export interface FootNote { id: number; label: string; page: number; text: string; /** the foot lines, in order, so the text lock can find their blocks */ lines: Line[] }
 
 type Ref = { label: string; run: Line['runs'][number]; host: Line; lone?: Line }
 
@@ -70,10 +70,12 @@ export function extractFootnotes<L extends Line>(pages: { height: number; lines:
         ref.host.runs.push(ref.run)
         ref.host.x1 = Math.max(ref.host.x1, ref.run.x1)
         ref.host.text += ref.run.text
+        const host = ref.host as Line & { also?: Line[] }
+        host.also = [...(host.also ?? []), ref.lone]
         used.add(ref.lone as L)
       }
       const text = g.lines.map((l) => l.text.trim()).join(' ').replace(/^\d{1,3}[\s.)]+/, '').replace(/(\p{L})- (\p{Ll})/gu, '$1$2').replace(/\s+/g, ' ').trim()
-      out.push({ id, label: g.label, page: pi, text })
+      out.push({ id, label: g.label, page: pi, text, lines: g.lines })
       g.lines.forEach((l) => used.add(l))
     }
     p.lines = p.lines.filter((l) => !used.has(l))

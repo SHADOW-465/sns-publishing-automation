@@ -57,6 +57,8 @@ export interface PLine extends Line {
   dropcap?: string
   /** the line the drop cap letter was read from, when it was a line of its own: its block is part of this line's paragraph */
   dropFrom?: PLine
+  /** a superscript the reader had as its own line, now at the end of this line: its block follows this line's block */
+  also?: PLine[]
   /** page marker to emit with this line (TOC / index pages, rebuilt from raw lines) */
   mark?: string
 }

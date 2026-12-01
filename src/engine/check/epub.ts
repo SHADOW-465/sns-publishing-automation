@@ -260,7 +260,10 @@ export function checkEpub(files: Files, src: CheckSource = {}): CheckReport {
     // (index page numbers are links too, but share their line with the entry's words)
     const bareLinks = Array.from(d.querySelectorAll('a[href]')).filter((a) => {
       const t = (a.textContent ?? '').trim()
-      const line = (a.closest('p, li') ?? a).textContent ?? ''
+      const host = a.closest('p, li') ?? a
+      const line = host.textContent ?? ''
+      // a wrapped index locator is only page numbers; it is not a contents entry that lost its title
+      if (/\bIndex\d/.test(host.getAttribute('class') ?? '')) return false
       return /^[\divxlc]+\.?$/i.test(t) && line.replace(/\s+/g, ' ').trim() === t && !/noteref|backlink/.test(epubType(a) + (a.getAttribute('role') ?? ''))
     })
     if (bareLinks.length >= 3) content.push({ level: 'error', msg: `${bareLinks.length} contents entries show only a number (${bareLinks.slice(0, 4).map((a) => (a.textContent ?? '').trim()).join(', ')}…): the chapter titles are missing.`, where: it.href })

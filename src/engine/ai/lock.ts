@@ -47,24 +47,79 @@ const spineOrder = (files: Files): string[] => {
   }
 }
 
+/** Why a text block is not in the EPUB. The build records one of these; a block with no reason is a mismatch. */
+export const LEAVE_REASONS = ['running-head', 'folio', 'print-furniture', 'duplicate-layer', 'text-inside-figure', 'publisher-ad', 'print-only-imprint', 'title-page-picture', 'contents-leader', 'contents-page-number'] as const
+export type LeaveReason = (typeof LEAVE_REASONS)[number]
+
+/** The first reason that applies. Order is the order the build decides, so a folio is not also "inside a figure". */
+export function omissionFor(f: {
+  furniture?: 'folio' | 'running-head' | false
+  leaderOnly?: boolean
+  contentsPage?: boolean
+  printFurniture?: boolean
+  duplicate?: boolean
+  titlePicture?: boolean
+  publisherAd?: boolean
+  imprintRemoved?: boolean
+  inFigure?: boolean
+}): LeaveReason | undefined {
+  if (f.furniture === 'folio') return 'folio'
+  if (f.furniture === 'running-head') return 'running-head'
+  if (f.leaderOnly) return 'contents-leader'
+  if (f.contentsPage) return 'contents-page-number'
+  if (f.printFurniture) return 'print-furniture'
+  if (f.duplicate) return 'duplicate-layer'
+  if (f.titlePicture) return 'title-page-picture'
+  if (f.publisherAd) return 'publisher-ad'
+  if (f.imprintRemoved) return 'print-only-imprint'
+  if (f.inFigure) return 'text-inside-figure'
+  return undefined
+}
+
+/** A contents line of only dot leaders. The entry keeps the words; the leaders are print furniture. */
+export const leaderOnly = (s: string): boolean => /^[.·…_\s]+$/.test(s.trim())
+
+/** Leaders, and a trailing contents page number the renderer does not keep, leave the hash. Other letters stay. */
+export function retargetLeaders(lock: BlockLock, textOf: (id: string) => string, ids: Iterable<string>, dropPage?: string): void {
+  const pageRe = dropPage ? new RegExp(`\\s*${dropPage.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`) : undefined
+  for (const id of ids) {
+    const e = lock[id]
+    if (!e) continue
+    const raw = textOf(id)
+    const full = canon(raw)
+    let nextSrc = raw.replace(/\s*[.·…_]{2,}\s*/g, '')
+    if (pageRe) nextSrc = nextSrc.replace(pageRe, '')
+    const next = canon(nextSrc)
+    if (next !== full && next.length) lock[id] = { n: next.length, h: sha256(next) }
+  }
+}
+
+export interface LockLeft { reason: LeaveReason; ids: string[] }
+
 export interface LockResult {
   /** blocks whose letters were compared */
   checked: number
+  /** checked blocks whose letters match */
+  matched: number
   /** ids whose letters differ from the lock (ids only, never text) */
   mismatches: string[]
-  /** ids that were required (`expected`) and are not in the book */
+  /** ids that were required (`expected`) and are not in the book and not left out on purpose */
   missing: string[]
+  /** ids the build left out of the EPUB, by the reason it recorded */
+  leftOut: LockLeft[]
 }
 
 /**
  * Re-hash the letters of every element that carries data-b against the lock. An element made from several blocks is cut back into
  * them by their lengths; a block set in several elements (a split) is read in book order and compared as a whole.
  * `expected`: ids the page reader touched that must be there (a block decided Artifact is not expected).
+ * `omitted`: ids the build left out on purpose. They are not missing.
  */
-export function verifyAiLock(files: Files, lock: BlockLock, expected: Iterable<string> = []): LockResult {
+export function verifyAiLock(files: Files, lock: BlockLock, expected: Iterable<string> = [], omitted: ReadonlyMap<string, LeaveReason> = new Map()): LockResult {
   const parts = new Map<string, string[]>()
   const left = new Map<string, number>()
   const bad = new Set<string>()
+  let matched = 0
   for (const path of spineOrder(files)) {
     const data = files.get(path)
     if (!data) continue
@@ -92,10 +147,17 @@ export function verifyAiLock(files: Files, lock: BlockLock, expected: Iterable<s
   }
   for (const [id, ps] of parts) {
     const t = ps.join('')
-    if (t.length !== lock[id].n || sha256(t) !== lock[id].h) bad.add(id)
+    if (!lock[id] || t.length !== lock[id].n || sha256(t) !== lock[id].h) bad.add(id)
+    else matched++
   }
-  const missing = [...expected].filter((id) => !parts.has(id))
-  return { checked: parts.size, mismatches: [...bad], missing }
+  const missing = [...expected].filter((id) => !parts.has(id) && !omitted.has(id))
+  const groups = new Map<LeaveReason, string[]>()
+  for (const [id, reason] of omitted) {
+    if (parts.has(id) || !lock[id]) continue
+    groups.set(reason, [...(groups.get(reason) ?? []), id])
+  }
+  const leftOut = [...groups].map(([reason, ids]) => ({ reason, ids }))
+  return { checked: parts.size, matched, mismatches: [...bad], missing, leftOut }
 }
 
 /** The files as they are delivered: no data-b. Only an attribute goes, so no letter can change. */
