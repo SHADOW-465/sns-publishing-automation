@@ -18,7 +18,14 @@ export interface TrainingLabel {
   reviewId?: string
   /** blocks the same look was copied onto */
   similar?: number
+  /** the client and the book the label was made on (labels made before these existed have neither); the page reader's prior looks at the same book first, then the same client */
+  client?: string
+  book?: string
 }
+
+/** who the labels being made now are for; set by the flow that shows the book, never read from the words */
+let who: { client?: string; book?: string } = {}
+export const setLabelContext = (c: { client?: string; book?: string }) => { who = { client: c.client?.trim() || undefined, book: c.book?.trim() || undefined } }
 
 const KEY = 'automation:training-labels'
 let labels: TrainingLabel[] | undefined
@@ -35,7 +42,7 @@ const load = (): TrainingLabel[] => {
 
 /** Append one label. Never changes or removes an earlier one. */
 export function recordTrainingLabel(l: Omit<TrainingLabel, 'at'>): TrainingLabel {
-  const rec: TrainingLabel = { ...l, at: new Date().toISOString() }
+  const rec: TrainingLabel = { ...who, ...l, at: new Date().toISOString() }
   load().push(rec)
   try {
     localStorage.setItem(KEY, JSON.stringify(labels))

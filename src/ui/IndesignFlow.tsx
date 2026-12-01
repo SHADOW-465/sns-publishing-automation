@@ -43,6 +43,7 @@ import { outputViolations } from '../engine/output/standards.ts'
 import { chosenClient, jobChoice, profileFor } from './job-choice.ts'
 import { PublisherSuggestion } from './PublisherSuggestion.tsx'
 import { lockFor, reapplyEdits, resetEditing } from '../engine/editor/state.ts'
+import { setLabelContext } from '../engine/review/training.ts'
 import { recheckBook } from './recheck.ts'
 import { launchFile, type FileRole, type FlowLaunch } from './smart-drop.ts'
 import { AUTOSAVE_MS, beginBook, bookGeneration, clearSession, collectInputs, filesForRole, isPlain, saveNote, saveSession, stringList, type SavedSession } from './autosave.ts'
@@ -102,6 +103,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
   const [printPages, setPrintPages] = useState<PrintPage[]>()
   const [styles, setStyles] = useState<StyleInfo[]>([])
   const [meta, setMeta] = useState<BookMeta>()
+  useEffect(() => setLabelContext({ client: chosenClient(), book: meta?.eisbn || meta?.title }), [meta?.eisbn, meta?.title])
   const [images, setImages] = useState<ImageChoice[]>([])
   const [acked, setAcked] = useState<Set<string>>(new Set())
   const [result, setResult] = useState<BuildResult>()
