@@ -298,6 +298,13 @@ test('looks like print: a two-column index page in a one-column book has its own
   const body = `<section epub:type="chapter"><h2>Índice</h2>${pbSpan(14)}${entries}</section>`
   const css = 'p.Index1 { text-align: left; margin-left: 0em; text-indent: 0; }'
   assert.deepEqual(compareLook(epubWith(body, css), pages).indents, [])
+  // the right column's edge is its leftmost start, not its busiest one: turnover lines sit one indent further in
+  const stepped = right.map((l, i) => (i < 3 ? l : { ...l, x0: 209, x1: 340 }))
+  const body2 = `<section epub:type="chapter"><h2>Índice</h2>${pbSpan(14)}${[...left, ...stepped].map((l, i) => `<p class="${i >= 9 ? 'Index2' : 'Index1'}">${l.text}</p>`).join('')}</section>`
+  const css2 = css + '\np.Index2 { text-align: left; margin-left: 1.5em; text-indent: 0; }'
+  const pages2: PrintPage[] = [pages[0], { ...pages[1], lines: [...left, ...stepped, ...filler] }]
+  const found = compareLook(epubWith(body2, css2), pages2).indents
+  assert.deepEqual(found.filter((f) => f.cls === 'Index1'), [], 'entries at the right column margin are at the margin')
   // a one-column page keeps what it had: an entry set in at the same place is still found indented
   const one: PrintPage[] = [pages[0], { ...pages[1], lines: [...left.map((l) => ({ ...l, x0: 80 })), ...filler] }]
   assert.ok(compareLook(epubWith(`<section epub:type="chapter"><h2>Í</h2>${pbSpan(14)}${left.map((l) => `<p class="Index1">${l.text}</p>`).join('')}</section>`, css), one).indents.length > 0)

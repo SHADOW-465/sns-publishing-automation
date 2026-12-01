@@ -152,17 +152,26 @@ export function pageColumns(book: Col[], lines: PrintLine[]): Col[] {
   const third = (Math.max(...ls.map((l) => l.x1)) - left) / 3
   const starts = new Map<number, number>()
   for (const l of ls) if (l.x0 - left >= third) starts.set(Math.round(l.x0), (starts.get(Math.round(l.x0)) ?? 0) + 1)
-  // the busiest start x, counting the lines within 3 pt of it
-  const near = (x: number) => ls.filter((l) => Math.abs(l.x0 - x) <= 3 && l.x0 - left >= third)
-  const best = [...starts.keys()].map((x) => ({ x, n: near(x).length })).sort((a, b) => b.n - a.n || a.x - b.x)[0]
-  if (!best || best.n < 5 || book.some((c) => Math.abs(c.L - best.x) <= 8)) return book
-  const mine = near(best.x)
-  const L = Math.min(...mine.map((l) => l.x0))
-  const added: Col = { L, R: mode(mine.map((l) => l.x1)) }
+  // the starts of one column sit close together (the margin and its indent levels): group them, and take the busiest group
+  const groups: { xs: number[]; n: number }[] = []
+  for (const x of [...starts.keys()].sort((a, b) => a - b)) {
+    const g = groups[groups.length - 1]
+    if (g && x - g.xs[g.xs.length - 1] < 14) (g.xs.push(x), (g.n += starts.get(x)!))
+    else groups.push({ xs: [x], n: starts.get(x)! })
+  }
+  const best = groups.sort((a, b) => b.n - a.n)[0]
+  if (!best || best.n < 5) return book
+  // the column's edge is its leftmost start that more than a stray line uses
+  const L = best.xs.find((x) => starts.get(x)! >= 3) ?? best.xs[0]
+  if (book.some((c) => Math.abs(c.L - L) <= 8)) return book
+  const mine = ls.filter((l) => l.x0 >= L - 4 && l.x0 <= best.xs[best.xs.length - 1] + 4)
+  const added: Col = { L, R: Math.max(...mine.map((l) => l.x1)) }
   // the book's column that the new one cuts into ends before it
-  const cut = book.map((c) => (c.R > L - 8 && c.L < L ? { ...c, R: mode(ls.filter((l) => l.x0 < L - 4 && l.x1 < L).map((l) => l.x1)) || L - 10 } : c))
+  const wholly = ls.filter((l) => l.x0 < L - 4 && l.x1 <= L)
+  const cut = book.map((c) => (c.R > L - 8 && c.L < L ? { ...c, R: wholly.length ? Math.max(...wholly.map((l) => l.x1)) : L - 10 } : c))
   return [...cut, added].sort((a, b) => a.L - b.L)
 }
+
 /** the column a line belongs to: the last one starting at or before it */
 const columnOf = (cols: Col[], l: PrintLine): Col => [...cols].reverse().find((c) => l.x0 >= c.L - 4) ?? cols[0] ?? { L: 0, R: 1e4 }
 

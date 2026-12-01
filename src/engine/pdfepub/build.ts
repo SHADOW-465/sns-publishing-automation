@@ -125,10 +125,31 @@ const cleanHyphens = (s: string) =>
 /** the block lock's mark on an element (ai/lock.ts) */
 const dataB = (b?: string) => (b ? ` data-b="${b}"` : '')
 
+/** Two runs of the same style side by side (a line break or a space between them) are one run. Tags only: no character moves. */
+export const mergeRuns = (html: string): string => {
+  const n = html.replace(/<\/(em|strong)>(\s?)<\1>/g, '$2')
+  return n === html ? html : mergeRuns(n)
+}
+const joinHtml = (parts: Seg[][]) => mergeRuns(parts.map(segHtml).join(' '))
+
+const hasWord = (s: Seg) => /[\p{L}\p{N}]/u.test(s.t)
+const sameFace = (a: Seg, b: Seg) => !!a.b === !!b.b && !!a.i === !!b.i
+/** A run of marks only ("." or ")") set in a style that the text before it lacks, and that the text after it does not share, is a stray style: it takes the style of the text before it. Characters are untouched. */
+function foldMarks(segs: Seg[]): Seg[] {
+  return segs.map((s, k) => {
+    const prev = segs[k - 1]
+    const next = segs[k + 1]
+    if (s.raw || !s.t.trim() || hasWord(s) || !prev || prev.raw || !hasWord(prev) || sameFace(s, prev)) return s
+    if (!((s.b && !prev.b) || (s.i && !prev.i))) return s
+    if (next && !next.raw && sameFace(s, next)) return s
+    return { ...s, b: prev.b, i: prev.i }
+  })
+}
+
 export const segHtml = (segs: Seg[]) => {
   // merge neighbours with the same face, then escape and wrap
   const out: Seg[] = []
-  for (const s of segs) {
+  for (const s of foldMarks(segs)) {
     const l = out[out.length - 1]
     if (l && !l.raw && !s.raw && ((!!l.b === !!s.b && !!l.i === !!s.i) || !s.t.trim())) l.t += s.t
     else if (l && !l.raw && !s.raw && !l.t.trim()) out[out.length - 1] = { ...s, t: l.t + s.t }
@@ -157,7 +178,7 @@ export const segHtml = (segs: Seg[]) => {
     const n = h.replace(/ <\/(em|strong)>/g, '</$1> ').replace(/<(em|strong)> /g, ' <$1>')
     return n === h ? h : moveSpace(n)
   }
-  return moveSpace(html).replace(/\s{2,}/g, ' ').trim()
+  return mergeRuns(moveSpace(html)).replace(/\s{2,}/g, ' ').trim()
 }
 
 const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>"“”]*[^\s<>"“”.,;:)\]]|[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}/gi
@@ -415,6 +436,8 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         if (ids[ids.length - 1] !== id) ids.push(id)
       }
     }
+    // lines of two blocks taking turns (the columns of a table read row by row): the element cannot be cut back into blocks
+    if (new Set(ids).size !== ids.length) return undefined
     return input.lockAll || ids.some((id) => aiBlocks.touched.has(id)) ? ids.join(' ') : undefined
   }
   const dropped: string[] = [] // text deliberately left out, for the completeness check
@@ -1323,7 +1346,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         const base = tplTag && /^h[1-6]$/.test(tplTag) ? Number(tplTag[1]) : 1
         const h = `h${Math.min(6, base + (r === 'subhead' || !subheadStyleInBody || (maxSubheadSize > 0 && l.size >= maxSubheadSize - 0.5) ? 1 : 2))}`
         if (lastBlock?.kind === 'raw' && lastBlock.html.startsWith(`<${h}`) && prev && roleOf(prev) === r && l.y - prev.y < l.size * 2) {
-          lastBlock.html = lastBlock.html.replace(`</${h}>`, ` ${segHtml(segsOf(l))}</${h}>`) // two-line subhead
+          lastBlock.html = mergeRuns(lastBlock.html.replace(`</${h}>`, ` ${segHtml(segsOf(l))}</${h}>`)) // two-line subhead
           continue
         }
         if (!cur) newSec('other', 'title')
@@ -1705,7 +1728,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     const headId = s.type === 'chapter' ? `chap${chapterIndex(s)}` : s.stem
     let heading = ''
     if (s.title.length) {
-      const t = s.title.map(segHtml).join(' ')
+      const t = joinHtml(s.title)
       // the client's chapter-title template (tag, class, extra attributes) applies to chapter titles, as in the InDesign build
       const tpl = s.type === 'chapter' ? settings().markup['chapter-title'] : undefined
       const h = tpl?.tag && /^h[1-6]$/.test(tpl.tag) ? tpl.tag : 'h1'
@@ -1749,7 +1772,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
           labelStyleStr = `${spanLook}${ornStyleDecl}`
           const styleAttr = labelStyleStr ? ` style="${labelStyleStr}"` : ''
           labelHtml = `<span class="ch-label${ornCls}"${styleAttr}>${segHtml(s.title[0])}</span>`
-          restTitleHtml = `<span class="${titCls}">${s.title.slice(1).map(segHtml).join(' ')}</span>`
+          restTitleHtml = `<span class="${titCls}">${joinHtml(s.title.slice(1))}</span>`
         }
       }
       const numLook = s.number !== undefined && s.headLines && s.headLines.length >= 2 && s.headLines[0].font !== s.headLines[1].font
@@ -1763,14 +1786,14 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         ? (s.number !== undefined
             ? `<p class="${numCls}${headAlCls}${ornCls}"${numStyleAttr}>${esc(s.number)}</p>\n<p class="${titCls}${headAlCls}">${t}</p>`
             : labelHtml && restTitleHtml
-              ? `<p class="ch-label${headAlCls}${ornCls}"${labelStyleStr ? ` style="${labelStyleStr}"` : ''}>${segHtml(s.title[0])}</p>\n<p class="${titCls}${headAlCls}">${s.title.slice(1).map(segHtml).join(' ')}</p>`
+              ? `<p class="ch-label${headAlCls}${ornCls}"${labelStyleStr ? ` style="${labelStyleStr}"` : ''}>${segHtml(s.title[0])}</p>\n<p class="${titCls}${headAlCls}">${joinHtml(s.title.slice(1))}</p>`
               : `${s.openerOrnament ? `<p class="opener-orn-bar ${s.openerOrnament}"${bareOrnStyle} aria-hidden="true"></p>\n` : ''}<p class="${titCls}${headAlCls}">${t}</p>`)
         : s.number !== undefined
           ? `<${h} class="${cls}" id="${headId}"${extra}><span class="${numCls}${ornCls}"${numStyleAttr}>${esc(s.number)}</span> <span class="${titCls}">${t}</span></${h}>`
           : labelHtml && restTitleHtml
             ? `<${h} class="${cls}" id="${headId}"${extra}${labelHeadStyle}>${labelHtml} ${restTitleHtml}</${h}>`
             : `<${h} class="${cls}" id="${headId}"${extra}>${s.openerOrnament ? `<span class="opener-orn-bar ${s.openerOrnament}"${bareOrnStyle} aria-hidden="true"></span>` : ''}${t}</${h}>`
-      if (s.subtitle?.length) heading += `\n<p class="ch-subtitle" role="doc-subtitle">${s.subtitle.map(segHtml).join(' ')}</p>`
+      if (s.subtitle?.length) heading += `\n<p class="ch-subtitle" role="doc-subtitle">${joinHtml(s.subtitle)}</p>`
     }
     // omit a standalone page marker directly preceding a chapter/front-body first heading (unless a standard EPUB places anchors inside the heading)
     const dropLead = !!heading && !!s.lead && skipLeadHeading(s.type) && !((meta.profile ?? settings().defaultProfile) === 'standard' && settings().pageAnchorPlace === 'inside')

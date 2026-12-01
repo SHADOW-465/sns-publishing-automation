@@ -10,8 +10,12 @@ import { centreIn, type PageDecision } from '../pdf/decision.ts'
 import type { PdfBook, PLine } from '../pdfepub/analyze.ts'
 import { sha256 } from './sha256.ts'
 
-/** The letters of a text: NFC, no white space, no soft hyphen, no hyphen (the build joins line-end hyphens and keeps compound ones). */
-export const canon = (s: string): string => s.normalize('NFC').replace(/[\s­‐-]/gu, '')
+/**
+ * The letters of a text: NFC, no white space, no soft hyphen, no hyphen (the build joins line-end hyphens and keeps compound ones).
+ * Case is folded: the build writes the letters of a small-caps run in capitals (they are set in capitals by CSS), which is a
+ * case change, not a different letter.
+ */
+export const canon = (s: string): string => s.normalize('NFC').replace(/[\s\u00AD\u2010-]/gu, '').toLowerCase()
 
 /** n: length of the block's canon text (so a merged element can be cut back into its blocks); h: its SHA-256. */
 export interface LockEntry { n: number; h: string }

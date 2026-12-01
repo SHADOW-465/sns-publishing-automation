@@ -3,6 +3,7 @@
 // The baseline the in-browser AI step is measured against. Prints counts only, never book text; the full item list
 // (which does quote the book) goes to <outDir>/checks.json, so keep outDir out of git.
 //   node --max-old-space-size=3000 --import ./test/setup.ts test/ai-checks.ts <print.pdf> <cover.jpg|png> <outDir>
+//   LOCK_ALL=1 also marks every paragraph with data-b and verifies the block lock against the PDF (counts and ids only are printed)
 //   node --import ./test/setup.ts test/ai-checks.ts --epub <outDir>   (re-count an earlier build from its checks-input.json)
 import { resolve } from 'node:path'
 import { writeFileSync, readFileSync, mkdirSync } from 'node:fs'
@@ -81,7 +82,8 @@ else {
   const t = Date.now()
   const data = read(resolve(pdf))
   const book = await analyzePdf(pdfjs, data, nodeRaster, {}, (d, n) => d % 80 === 0 && console.log(`read ${d}/${n}`), { splitSpreads: true })
-  const r = await buildPdfEpub(book, { styles: book.styles, meta: book.meta, rules: rulesFor(book.meta.language), cover: { name: 'cover.jpg', data: read(resolve(cover)) }, alt: {}, ai: {}, sectionNav: {} }, nodeRaster)
+  const r = await buildPdfEpub(book, { styles: book.styles, meta: book.meta, rules: rulesFor(book.meta.language), cover: { name: 'cover.jpg', data: read(resolve(cover)) }, alt: {}, ai: {}, sectionNav: {}, lockAll: !!process.env.LOCK_ALL }, nodeRaster)
+  if (r.lockStats) console.log(`block lock: ${r.lockStats.checked} of ${Object.keys(book.lock ?? {}).length} text blocks checked, ${r.lockStats.mismatches.length} mismatches${r.lockStats.mismatches.length ? ` (${r.lockStats.mismatches.slice(0, 30).join(' ')})` : ''}, ${r.lockStats.missing.length} missing`)
   await gatedWrite('epub', r.epub, resolve(out, 'book.epub'), r.review, { source: r.source, extra: r.fontsReport, client: book.meta.publisher, book: book.meta.eisbn })
   const printLayout = await readPrintPages(pdfjs as never, data)
   console.log(`built in ${((Date.now() - t) / 1000).toFixed(0)} s`)
