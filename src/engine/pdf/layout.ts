@@ -741,8 +741,8 @@ export function smallCapPhrases(chunks: GlyphChunk[], table: LetterWidths): stri
       const n = typical(c.font, u)
       if (n) (got += w), (norm += n)
     }
-    // at least 3 known letters, drawn far wider than that font draws them in running text: capital-sized lowercase
-    if (norm >= 3 * 250 && got >= norm * 1.25) out.add(t)
+    // at least 3 known letters, drawn wider than that font draws them in running text (the same glyph has the same width, so plain text scores 1.0, small caps 1.15 or more)
+    if (norm >= 3 * 250 && got >= norm * 1.1) out.add(t)
   }
   return [...out]
 }
