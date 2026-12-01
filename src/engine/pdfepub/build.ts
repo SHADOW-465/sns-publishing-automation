@@ -22,6 +22,8 @@ import { settings } from '../settings.ts'
 import { languageTag } from '../lang.ts'
 import { continuesIndexLine, linkIndexLocators, resolvePageLinks } from '../pdfua/indexlinks.ts'
 import { centreIn, decideBook, pdfRoleOf, type PageDecision } from '../pdf/decision.ts'
+import { lineBlocks, stripDataB, touchedBlocks, verifyAiLock, type BlockLock } from '../ai/lock.ts'
+import { zipEpub } from '../zip.ts'
 import { listCore, looksLikeList } from './lists.ts'
 import { frontParas, isTitleLike, paragraphAlign, textColumn } from './frontpage.ts'
 import { isLabelLine, mergeLabelSections, mergeOpeners, PART_LABEL } from '../structure/labels.ts'
@@ -46,6 +48,8 @@ export interface PdfBuildInput {
   sectionNav?: Record<number, string>
   /** the typed decisions of the page reader or a person (pdf/decision.ts), laid on what this reads */
   decisions?: PageDecision[]
+  /** mark every text block's element with data-b and verify it (the block lock on a rules-only build: tests and the command line) */
+  lockAll?: boolean
 }
 
 export interface PdfBuildResult {
@@ -60,10 +64,13 @@ export interface PdfBuildResult {
   fonts?: FontRow[]
   /** the report section as Markdown ("" when no font was used) */
   fontsReport?: string
+  /** the letters of every text block (ai/lock.ts) when the block lock was on: what a download checks again */
+  aiLock?: BlockLock
+  lockStats?: { checked: number; mismatches: string[]; missing: string[] }
 }
 
 export type Seg = { t: string; b?: boolean; i?: boolean; raw?: boolean }
-type Block = { kind: 'p' | 'extract' | 'raw' | 'li' | 'verse'; cls?: string; align?: 'center' | 'right' | 'justify'; html: string }
+type Block = { kind: 'p' | 'extract' | 'raw' | 'li' | 'verse'; cls?: string; align?: 'center' | 'right' | 'justify'; html: string; /** the text blocks it is made of (ai/lock.ts), when the page reader touched one of them */ b?: string }
 interface PSec {
   type: SectionType
   stem: string
@@ -114,6 +121,9 @@ const TOC_PAGE_BREAK = '<!--toc-page-break-->'
 const SUSPENDED_WORD = /^(?:and|or|to|nor|und|oder|bzw|sowie|bis|y|o|u|ni|et|ou|e|en|of|mit|ohne|wie|als|de|con|sin|para|por)$/i
 const cleanHyphens = (s: string) =>
   s.replace(/\u00AD/g, '').replace(/(\p{L}{2,})[-\u2010\u2011]\s+(\p{Ll}{2,})/gu, (m, a: string, b: string) => (SUSPENDED_WORD.test(b) ? m : a + b))
+
+/** the block lock's mark on an element (ai/lock.ts) */
+const dataB = (b?: string) => (b ? ` data-b="${b}"` : '')
 
 export const segHtml = (segs: Seg[]) => {
   // merge neighbours with the same face, then escape and wrap
@@ -388,6 +398,25 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   for (const p of book.pages) for (const l of p.lines) for (const r of l.runs) if (r.sc && r.text.trim()) smallCapsRuns += 1
   const footnotes = (book.footnotes ??= extractFootnotes(book.pages, book.bodySize))
   const dec = decideBook(book, input.decisions)
+  // the block lock: the elements made from a block the page reader touched carry data-b, and are checked against the letters read from the PDF
+  const lock = book.lock ?? {}
+  const aiBlocks = touchedBlocks(input.decisions, lock)
+  const lockOn = !!input.lockAll || aiBlocks.touched.size > 0
+  const blockOfLine = lockOn ? lineBlocks(book) : new Map<PLine, string>()
+  /** data-b for the lines of one element: every block they belong to, in order; none when a line is in no block (its letters could not be checked) */
+  const blockIds = (ls: PLine[] | undefined): string | undefined => {
+    if (!lockOn || !ls?.length) return undefined
+    const ids: string[] = []
+    for (const l of ls) {
+      for (const x of [l.dropFrom, l]) {
+        if (!x) continue
+        const id = blockOfLine.get(x)
+        if (!id) return undefined
+        if (ids[ids.length - 1] !== id) ids.push(id)
+      }
+    }
+    return input.lockAll || ids.some((id) => aiBlocks.touched.has(id)) ? ids.join(' ') : undefined
+  }
   const dropped: string[] = [] // text deliberately left out, for the completeness check
   const role = new Map<string, PdfRole>(input.styles.map((s) => [s.key, s.role]))
   const roleOf = (l: PLine): PdfRole => (dec.role.has(l) ? pdfRoleOf(dec.role.get(l)!) : l.forced ?? role.get(l.key) ?? 'text')
@@ -744,9 +773,9 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
           R,
         }
       }
-      sec.blocks.push({ kind: 'extract', html, cls: p.cont ? 'cont' : 'start', ...(exAlign ? { align: exAlign } : {}) })
+      sec.blocks.push({ kind: 'extract', html, cls: p.cont ? 'cont' : 'start', b: blockIds(p.ls), ...(exAlign ? { align: exAlign } : {}) })
     }
-    else if (p.kind === 'li') (sec.blocks.push({ kind: 'li', html }), (lastExtractBox = undefined))
+    else if (p.kind === 'li') (sec.blocks.push({ kind: 'li', html, b: blockIds(p.ls) }), (lastExtractBox = undefined))
     else if (p.kind === 'verse') {
       lastExtractBox = undefined
       const col = p.ls?.length ? pageCol.get(p.ls[0].page) : undefined
@@ -754,7 +783,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         const cm = (col.L + col.R) / 2
         return Math.abs((x.x0 + x.x1) / 2 - cm) <= Math.max(8, x.size) && x.x0 - col.L > x.size * 2 && col.R - x.x1 > x.size * 2
       })
-      sec.blocks.push({ kind: 'verse', ...(centred ? { cls: 'al-center' } : {}), html })
+      sec.blocks.push({ kind: 'verse', ...(centred ? { cls: 'al-center' } : {}), html, b: blockIds(p.ls) })
     }
     else {
       const cls =
@@ -780,7 +809,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       const defaultAlign = cls === 'indent' || cls === 'noindent' ? (typo.body === 'justify' ? 'justify' : 'left') : 'left'
       // override class alignment when print clearly centres or right-aligns a paragraph (epigraphs, attributions, centred notes)
       const alCls = measured && measured !== defaultAlign && (measured === 'center' || measured === 'right') ? ` al-${measured}` : ''
-      sec.blocks.push({ kind: 'p', cls: cls + alCls, html })
+      sec.blocks.push({ kind: 'p', cls: cls + alCls, html, b: blockIds(p.ls) })
     }
     for (const f of due.filter((x) => !early(x))) sec.blocks.push({ kind: 'raw', html: f.html })
   }
@@ -916,6 +945,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         .sort((a, b) => a.y - b.y)[0] ?? (big ? l : undefined)
       if (!target) continue
       target.dropcap = letter
+      if (target !== l) target.dropFrom = l
       if (big) {
         l.runs = l.runs.slice(1)
         if (target !== l) l.x0 = l.runs[0]?.x0 ?? l.x0
@@ -1835,7 +1865,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     indexFont: stackOf(all.filter((x) => x.type === 'index').flatMap((x) => x.raw)),
   }
   const fontPkg = await fontPackage()
-  const { epub, files, sections: planned, renames } = packageEpub({
+  const { epub: epubWithMarks, files, sections: planned, renames } = packageEpub({
     fonts: fontPkg.files,
     meta: ship, sections: navSections, cover, images, review,
     usedClasses: new Map(), bodyDecls: {}, css: pdfBookCss(book.brand, boxColours(book), printFonts) + (ornCss ? `\n/* repeating opener ornaments */\n${ornCss}\n` : '') + (fontPkg.css ? `\n/* fonts */\n${fontPkg.css}\n` : ''),
@@ -1843,6 +1873,16 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     printTables: tableCount,
     smallCapsRuns: smallCapsRuns || undefined,
   })
+  // the block lock: the letters of each marked element against the letters read from the PDF, then the marks come off the delivered file
+  let epub = epubWithMarks
+  let lockStats: { checked: number; mismatches: string[]; missing: string[] } | undefined
+  if (lockOn) {
+    const expected = input.lockAll ? [] : [...aiBlocks.touched].filter((id) => !aiBlocks.artifact.has(id))
+    lockStats = verifyAiLock(files, lock, expected)
+    const bad = lockStats.mismatches.length + lockStats.missing.length
+    if (bad) review.push({ level: 'error', msg: `VAL-AI: Page reader text lock: ${bad} block${bad === 1 ? '' : 's'} differ (${[...lockStats.mismatches, ...lockStats.missing].slice(0, 8).join(', ')}${bad > 8 ? ', …' : ''}). The letters of the book must not change.` })
+    epub = zipEpub(stripDataB(files))
+  }
   // source text: every line the analysis kept (running heads and folios are already gone), de-hyphenated
   for (const p of book.pages) for (const l of p.lines) if (roleOf(l) === 'drop') dropped.push(l.text)
   // line-end hyphens are joined like the build joins them: kept in words the book hyphenates mid-line
@@ -1859,7 +1899,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   const source: CheckSource = { words: wordsOf(srcText), dropped, printIsbn: book.meta.printIsbn, printPages: book.numbers.map((_, i) => printNo(i)).filter((n, i) => (book.pages[i].lines.length || book.pages[i].images.length) && !omittedPages.has(n)), pendingAi }
   const moved = new Map(renames)
   for (const p of pictures) p.path = moved.get(p.path) ?? p.path
-  return { epub, files, sections: planned, review, pictures: pictures.filter((p) => files.has(`OEBPS/${p.path}`)), source, fonts: fontPkg.rows, fontsReport: fontsSection(fontPkg.rows) }
+  return { epub, files, sections: planned, review, pictures: pictures.filter((p) => files.has(`OEBPS/${p.path}`)), source, fonts: fontPkg.rows, fontsReport: fontsSection(fontPkg.rows), ...(lockOn ? { aiLock: lock, lockStats } : {}) }
 
   // ================================================================ helpers (need closure state)
   /** A table as the InDesign workflow writes it: colgroup widths that add up to 100%, header row as <thead><th> (Settings can keep plain cells). */
@@ -1906,7 +1946,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         // consecutive items (a page marker may sit between two of them) are one list
         const items: string[] = []
         while (i < blocks.length && (blocks[i].kind === 'li' || (blocks[i].kind === 'raw' && blocks[i].html.startsWith('<span') && blocks[i + 1]?.kind === 'li'))) {
-          if (blocks[i].kind === 'li') items.push(`<li>${blocks[i].html}</li>`)
+          if (blocks[i].kind === 'li') items.push(`<li${dataB(blocks[i].b)}>${blocks[i].html}</li>`)
           else items[items.length - 1] = items[items.length - 1].replace(/<\/li>$/, `${blocks[i].html}</li>`)
           i++
         }
@@ -1918,8 +1958,12 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         // stanzas of one poem: one paragraph per line, last line of each stanza gets verse-end spacing
         const stanzas: string[] = []
         let allCentred = true
+        const poemIds: string[] = []
+        let poemOk = true
         while (i < blocks.length && (blocks[i].kind === 'verse' || (blocks[i].kind === 'raw' && blocks[i].html.startsWith('<span') && blocks[i + 1]?.kind === 'verse'))) {
           if (blocks[i].kind === 'verse') {
+            if (blocks[i].b) poemIds.push(blocks[i].b!)
+            else poemOk = false
             const al = blocks[i].cls ? ` ${blocks[i].cls}` : ''
             if (blocks[i].cls !== 'al-center') allCentred = false
             const lines = blocks[i].html.split(/<br\s*\/>/).map((x) => x.trim()).filter(Boolean)
@@ -1930,11 +1974,11 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
           i++
         }
         i--
-        out.push(`<div class="poem${allCentred ? ' al-center' : ''}">\n${stanzas.join('\n')}\n</div>`)
+        out.push(`<div class="poem${allCentred ? ' al-center' : ''}"${dataB(poemOk && poemIds.length ? poemIds.join(' ') : undefined)}>\n${stanzas.join('\n')}\n</div>`)
         continue
       }
       if (b.kind !== 'extract') {
-        out.push(b.kind === 'raw' ? b.html : `<p class="${b.cls}">${b.html}</p>`)
+        out.push(b.kind === 'raw' ? b.html : `<p class="${b.cls}"${dataB(b.b)}>${b.html}</p>`)
         continue
       }
       // a run of extract paragraphs: extract1 alone, else extractt … extractint0 … extractint
@@ -1951,7 +1995,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         }
         const cls = paras.length === 1 ? 'extract1' : k === 0 ? 'extractt' : k === paras.length - 1 ? 'extractint' : 'extractint0'
         k++
-        quote.push(`<p class="${cls}${x.align ? ` al-${x.align}` : ''}">${x.html}</p>`)
+        quote.push(`<p class="${cls}${x.align ? ` al-${x.align}` : ''}"${dataB(x.b)}>${x.html}</p>`)
       }
       out.push(`<blockquote class="extract">\n${quote.join('\n')}\n</blockquote>`)
     }

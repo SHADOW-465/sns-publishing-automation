@@ -18,6 +18,7 @@ import { pdfNotes } from './notes.ts'
 import type { NoteFinding } from '../structure/notes.ts'
 import { settings } from '../settings.ts'
 import { bookEvidence, type EvidencePage, type PageEvidence } from '../pdf/evidence.ts'
+import { lockOfBook, type BlockLock } from '../ai/lock.ts'
 import { pdfOpen } from '../pdf/wasm.ts'
 
 /** Default cap. Call sites read settings().imageMaxPx so a client layer can change it. */
@@ -54,6 +55,8 @@ export interface PLine extends Line {
   /** the rest of a heading whose text was replaced */
   skip?: boolean
   dropcap?: string
+  /** the line the drop cap letter was read from, when it was a line of its own: its block is part of this line's paragraph */
+  dropFrom?: PLine
   /** page marker to emit with this line (TOC / index pages, rebuilt from raw lines) */
   mark?: string
 }
@@ -103,6 +106,8 @@ export interface PdfBook {
   footnotes?: import('./notes.ts').FootNote[]
   /** the layout JSON of every PDF page (pdf/evidence.ts), the same whichever pipeline read the book */
   evidence?: PageEvidence[]
+  /** the letters of every text block of the evidence, as hashes (ai/lock.ts): what the page reader may never change */
+  lock?: BlockLock
 }
 
 // InDesign slug: file name + print date/time, often doubled ("02-06-202602-06-2026  19:06"): see pdf/slug.ts
@@ -589,7 +594,7 @@ export async function analyzePdf(
   const notes = pdfNotes(pages.map((p, i) => ({ height: p.height, lines: p.lines, label: String(numbers[i]) })), bodySize)
   // a spread read as two pages is printed with the number of its left page
   const pageEv = bookEvidence(evPages, (i) => String(numbers[raw.findIndex((p) => p.src === i)] ?? i + 1))
-  return { pdfjs, doc, pages, numbers, labels: pageLabels(numbers), styles: infos, meta, front, brand, bodyKey, bodySize, lead, step, imprintPage, titlePage: fm.titlePage, halfTitle: fm.halfTitle, contents, notes, evidence: pageEv }
+  return { pdfjs, doc, pages, numbers, labels: pageLabels(numbers), styles: infos, meta, front, brand, bodyKey, bodySize, lead, step, imprintPage, titlePage: fm.titlePage, halfTitle: fm.halfTitle, contents, notes, evidence: pageEv, lock: lockOfBook(pageEv, evPages) }
 }
 
 /** The publisher the imprint names. A credit line ("Coordenação editorial: Maria José Batista", "Editor: …") names a person, not the
