@@ -14,6 +14,8 @@ export const ROLE_LABEL: Record<Role, string> = {
 export type EditAction =
   | { type: 'align'; value: Align }
   | { type: 'style'; prop: 'bold' | 'italic' | 'smallCaps' }
+  /** bold / italic / small caps on part of a block: the characters [start, end) of its text go inside an inline span (a toggle) */
+  | { type: 'rangeStyle'; prop: 'bold' | 'italic' | 'smallCaps'; start: number; end: number }
   | { type: 'indent'; delta: 1 | -1 }
   | { type: 'font'; value: string }
   | { type: 'role'; value: Role }
@@ -84,6 +86,55 @@ export function textOffsetIn(block: Element, node: Node, offset: number): number
   return r.toString().length
 }
 
+const STYLE_OF = {
+  bold: { css: 'font-weight', on: 'bold', off: 'normal', is: (v: string) => /^(bold|[6-9]00)$/.test(v) },
+  italic: { css: 'font-style', on: 'italic', off: 'normal', is: (v: string) => v === 'italic' },
+  smallCaps: { css: 'font-variant', on: 'small-caps', off: 'normal', is: (v: string) => v === 'small-caps' },
+} as const
+
+/** The text node and offset where character `at` of the block's text sits (the end of a node, not the start of the next, for a boundary). */
+function pointAt(el: Element, at: number): { node: Text; off: number } | undefined {
+  const walker = el.ownerDocument.createTreeWalker(el, 4 /* SHOW_TEXT */)
+  let seen = 0
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+  const len = (n as Text).data.length
+    if (seen + len >= at) return { node: n as Text, off: at - seen }
+    seen += len
+  }
+}
+
+/** Put characters [start, end) of a block inside a styled inline span, or take the style off them again (the opposite value is set, so it also beats an outer style). Letters stay as they are. */
+function rangeStyle(el: Element, prop: keyof typeof STYLE_OF, start: number, end: number): void {
+  const total = (el.textContent ?? '').length
+  if (!(start >= 0 && end > start && end <= total)) throw new Error('Select some text inside the block first.')
+  const a = pointAt(el, start)
+  const b = pointAt(el, end)
+  if (!a || !b) throw new Error('That selection is not in the text.')
+  const def = STYLE_OF[prop]
+  // is the style on at the start of the selection? the nearest element that says wins, then the block's own look
+  let on = blockFeatures(el)[prop]
+  for (let n: Node | null = a.node.parentNode; n && n !== el.parentNode; n = n.parentNode) {
+    const v = n.nodeType === 1 ? styleOf(n as Element)[def.css] : undefined
+    if (v) { on = def.is(v); break }
+  }
+  const doc = el.ownerDocument
+  const range = doc.createRange()
+  range.setStart(a.node, a.off)
+  range.setEnd(b.node, b.off)
+  const span = doc.createElementNS(el.namespaceURI, 'span')
+  span.setAttribute('style', `${def.css}: ${on ? def.off : def.on}`)
+  span.appendChild(range.extractContents())
+  range.insertNode(span)
+  // a partly selected element is cloned by the extraction: an id stays on the first one only
+  const seen = new Set<string>()
+  for (const e of el.querySelectorAll('[id]')) {
+    const id = e.getAttribute('id')!
+    if (seen.has(id)) e.removeAttribute('id')
+    else seen.add(id)
+  }
+  el.normalize() // neighbouring text pieces become one again
+}
+
 function split(el: Element, offset: number): Element {
   const total = (el.textContent ?? '').length
   if (offset <= 0 || offset >= total) throw new Error('Put the cursor inside the line, between two words, to split it.')
@@ -142,6 +193,9 @@ export function applyAction(doc: Document, index: number, action: EditAction): n
       else setStyle(el, 'font-variant', f.smallCaps ? 'normal' : 'small-caps')
       return index
     }
+    case 'rangeStyle':
+      rangeStyle(el, action.prop, action.start, action.end)
+      return index
     case 'indent': {
       const cur = parseFloat(styleOf(el)['margin-left'] ?? '0') || 0
       const next = Math.max(0, Math.round((cur + action.delta * INDENT_STEP) * 10) / 10)

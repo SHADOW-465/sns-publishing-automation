@@ -37,6 +37,8 @@ export function EditablePreview({ files, file, base, anchor, highlight, onFiles 
   const selRef = useRef<number | undefined>(undefined)
   const caretRef = useRef<number | undefined>(undefined)
   const scrollRef = useRef<number | undefined>(undefined)
+  /** characters of the selected block that are highlighted, when the person selected some text */
+  const rangeRef = useRef<{ start: number; end: number } | undefined>(undefined)
   const frameRef = useRef<HTMLIFrameElement | null>(null)
   // the listeners live as long as the loaded page: they read what they need through refs
   const live = useRef({ files, path, onFiles })
@@ -52,6 +54,11 @@ export function EditablePreview({ files, file, base, anchor, highlight, onFiles 
     setRole(roleOf(el))
   }
 
+  /** bold / italic / small caps: on the highlighted text when there is some, else on the whole block */
+  const styleAction = (prop: 'bold' | 'italic' | 'smallCaps'): EditAction => {
+    const r = rangeRef.current
+    return r && r.end > r.start ? { type: 'rangeStyle', prop, start: r.start, end: r.end } : { type: 'style', prop }
+  }
   const run = (action: EditAction, label: string) => {
     const at = selRef.current
     if (at === undefined) return setMsg('Click a block in the preview first, then choose what to change.')
@@ -62,6 +69,7 @@ export function EditablePreview({ files, file, base, anchor, highlight, onFiles 
       selRef.current = next
       setSel(next)
       caretRef.current = undefined
+      rangeRef.current = undefined
       setMsg('')
       live.current.onFiles(s.files)
     } catch (e) {
@@ -112,7 +120,13 @@ export function EditablePreview({ files, file, base, anchor, highlight, onFiles 
     const caret = () => {
       const s = doc.getSelection()
       const b = selRef.current === undefined ? undefined : blocksOf(doc)[selRef.current]
-      caretRef.current = b && s && s.rangeCount && s.isCollapsed && s.anchorNode && b.contains(s.anchorNode) ? textOffsetIn(b, s.anchorNode, s.anchorOffset) : undefined
+      const inside = !!(b && s && s.rangeCount && s.anchorNode && s.focusNode && b.contains(s.anchorNode) && b.contains(s.focusNode))
+      caretRef.current = inside && s!.isCollapsed ? textOffsetIn(b!, s!.anchorNode!, s!.anchorOffset) : undefined
+      if (inside && !s!.isCollapsed) {
+        const x = textOffsetIn(b!, s!.anchorNode!, s!.anchorOffset)
+        const y = textOffsetIn(b!, s!.focusNode!, s!.focusOffset)
+        rangeRef.current = { start: Math.min(x, y), end: Math.max(x, y) }
+      } else rangeRef.current = undefined
     }
     doc.addEventListener('click', (e) => {
       e.preventDefault() // links in the book do not leave the page
@@ -151,9 +165,9 @@ export function EditablePreview({ files, file, base, anchor, highlight, onFiles 
           {ALIGNS.map((a) => btn(a.label, () => run({ type: 'align', value: a.value }, a.label), { text: a.mark }))}
         </span>
         <span className="editor-group" role="group" aria-label="Style">
-          {btn('Bold', () => run({ type: 'style', prop: 'bold' }, 'Bold'), { text: 'B' })}
-          {btn('Italic', () => run({ type: 'style', prop: 'italic' }, 'Italic'), { text: 'I' })}
-          {btn('Small caps', () => run({ type: 'style', prop: 'smallCaps' }, 'Small caps'), { text: 'Sc' })}
+          {btn('Bold (selected text, or the whole block)', () => run(styleAction('bold'), 'Bold'), { text: 'B' })}
+          {btn('Italic (selected text, or the whole block)', () => run(styleAction('italic'), 'Italic'), { text: 'I' })}
+          {btn('Small caps (selected text, or the whole block)', () => run(styleAction('smallCaps'), 'Small caps'), { text: 'Sc' })}
           {btn('Indent more', () => run({ type: 'indent', delta: 1 }, 'Indent'), { text: '→|' })}
           {btn('Indent less', () => run({ type: 'indent', delta: -1 }, 'Indent less'), { text: '|←' })}
         </span>
