@@ -5,12 +5,12 @@ import { store } from '../engine/spec/store.ts'
 import { confirmPublisher, jobChoice } from './job-choice.ts'
 
 export function PublisherSuggestion({ texts, onConfirm }: { texts: string[]; onConfirm?: (name: string) => void }) {
-  const [saved, setSaved] = useState<string[]>([])
+  const [saved, setSaved] = useState<{ name: string; match?: string }[]>([])
   const [dismissed, setDismissed] = useState<string>()
   const [, bump] = useState(0)
   useEffect(() => {
     let live = true
-    store().listLayers('client').then((ls) => live && setSaved(ls.map((l) => l.name))).catch(() => { /* shipped profiles are enough */ })
+    store().listLayers('client').then((ls) => live && setSaved(ls.map((l) => ({ name: l.name, match: l.match })))).catch(() => { /* shipped profiles are enough */ })
     return () => { live = false }
   }, [])
   // a publisher already typed or confirmed is never overwritten

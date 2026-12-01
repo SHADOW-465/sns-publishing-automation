@@ -18,18 +18,20 @@ const MIN_KEY = 4
 
 interface Candidate { name: string; keys: { key: string; label: string }[] }
 
-export function detectPublisher(texts: string[], files: ClientFile[] = CLIENT_FILES, savedNames: string[] = []): PublisherSuggestion | undefined {
+export function detectPublisher(texts: string[], files: ClientFile[] = CLIENT_FILES, saved: (string | { name: string; match?: string })[] = []): PublisherSuggestion | undefined {
   const cands: Candidate[] = files.map((f) => ({
     name: f.name,
     keys: [{ key: f.match, label: f.name }, { key: squash(f.name), label: f.name }, ...(f.imprints ?? []).map((i) => ({ key: squash(i), label: i }))],
   }))
-  for (const saved of savedNames) {
-    const key = squash(saved)
+  for (const s of saved) {
+    const name = typeof s === 'string' ? s : s.name
+    const key = squash(name)
     if (!key) continue
+    const extra = typeof s === 'string' || !s.match ? [] : [{ key: squash(s.match), label: s.match }]
     // a saved layer for a shipped client (same match) is that client, not a second one
     const same = cands.find((c) => key.startsWith(c.keys[0].key))
-    if (same) (same.name = saved), same.keys.push({ key, label: saved })
-    else cands.push({ name: saved, keys: [{ key, label: saved }] })
+    if (same) (same.name = name), same.keys.push({ key, label: name }, ...extra)
+    else cands.push({ name, keys: [{ key, label: name }, ...extra] })
   }
   const hits = new Map<string, string>()
   for (const raw of texts) {

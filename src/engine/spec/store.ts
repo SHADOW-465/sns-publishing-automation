@@ -8,6 +8,7 @@
 // =============================================================================================
 import type { Layer, Level } from './layers.ts'
 import type { HouseSettings } from '../settings.ts'
+import { parseWithBytes, stringifyWithBytes } from './bytes-json.ts'
 
 export type DecisionAction = 'accepted' | 'proceeded' | 'waiver' | 'waiver-withdrawn' | 'import' | 'change' | 'override'
 export interface Decision {
@@ -28,6 +29,8 @@ export interface Decision {
 export interface SpecStore {
   getLayer(level: Level, name: string): Promise<Layer | undefined>
   saveLayer(layer: Layer): Promise<void>
+  /** remove a saved layer (the decision log keeps its record). Returns false when there was none. */
+  deleteLayer(level: Level, name: string): Promise<boolean>
   listLayers(level?: Level): Promise<Layer[]>
   /** append-only */
   addDecision(d: Omit<Decision, 'id' | 'at'>): Promise<Decision>
@@ -46,6 +49,11 @@ export class MemoryStore implements SpecStore {
   async saveLayer(layer: Layer) {
     this.layers.set(layerKey(layer.level, layer.name), { ...layer, updatedAt: new Date().toISOString() })
     this.persist()
+  }
+  async deleteLayer(level: Level, name: string) {
+    const had = this.layers.delete(layerKey(level, name))
+    if (had) this.persist()
+    return had
   }
   async listLayers(level?: Level) {
     return [...this.layers.values()].filter((l) => !level || l.level === level)
@@ -66,12 +74,14 @@ export class MemoryStore implements SpecStore {
 /** localStorage-backed store for the web app. Storage can be unavailable (private window): it then works for the session only. */
 export class BrowserStore extends MemoryStore {
   private static KEY = 'automation:spec-db'
+  /** the last save did not reach this browser's storage (full or blocked) */
+  persistFailed = false
   constructor() {
     super()
     try {
       const raw = localStorage.getItem(BrowserStore.KEY)
       if (raw) {
-        const db = JSON.parse(raw) as { layers: Layer[]; decisions: Decision[] }
+        const db = parseWithBytes<{ layers: Layer[]; decisions: Decision[] }>(raw)
         for (const l of db.layers ?? []) this.layers.set(layerKey(l.level, l.name), l)
         this.decisions = db.decisions ?? []
       }
@@ -81,14 +91,15 @@ export class BrowserStore extends MemoryStore {
   }
   protected persist() {
     try {
-      localStorage.setItem(BrowserStore.KEY, JSON.stringify({ layers: [...this.layers.values()], decisions: this.decisions }))
+      localStorage.setItem(BrowserStore.KEY, stringifyWithBytes({ layers: [...this.layers.values()], decisions: this.decisions }))
+      this.persistFailed = false
     } catch {
-      /* full or blocked: kept for this session */
+      this.persistFailed = true // full or blocked: kept for this session; the screen says so
     }
   }
   /** everything, for a backup file */
   exportAll() {
-    return JSON.stringify({ layers: [...this.layers.values()], decisions: this.decisions }, null, 2)
+    return stringifyWithBytes({ layers: [...this.layers.values()], decisions: this.decisions }, 2)
   }
 }
 

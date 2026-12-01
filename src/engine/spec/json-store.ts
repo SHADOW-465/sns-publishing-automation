@@ -4,6 +4,7 @@ import { dirname } from 'node:path'
 import { MemoryStore, type SpecStore } from './store.ts'
 import type { Layer } from './layers.ts'
 import type { Decision } from './store.ts'
+import { parseWithBytes, stringifyWithBytes } from './bytes-json.ts'
 import { SupabaseStore } from './supabase-store.ts'
 import { supabaseFromEnv } from './env.ts'
 
@@ -13,7 +14,7 @@ export class JsonFileStore extends MemoryStore {
     super()
     this.filePath = filePath
     try {
-      const db = JSON.parse(readFileSync(this.filePath, 'utf8')) as { layers?: Layer[]; decisions?: Decision[] }
+      const db = parseWithBytes<{ layers?: Layer[]; decisions?: Decision[] }>(readFileSync(this.filePath, 'utf8'))
       for (const l of db.layers ?? []) this.layers.set(`${l.level}|${l.name.trim().toLowerCase()}`, l)
       this.decisions = db.decisions ?? []
     } catch {
@@ -22,7 +23,7 @@ export class JsonFileStore extends MemoryStore {
   }
   protected persist() {
     mkdirSync(dirname(this.filePath), { recursive: true })
-    writeFileSync(this.filePath, JSON.stringify({ layers: [...this.layers.values()], decisions: this.decisions }, null, 2))
+    writeFileSync(this.filePath, stringifyWithBytes({ layers: [...this.layers.values()], decisions: this.decisions }, 2))
   }
 }
 

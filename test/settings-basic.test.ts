@@ -31,7 +31,7 @@ test('clientWritesAlt and defaultLanguage are sanitized with the other plain set
 test('Settings opens on Basic with five plain switches; workflows do not force the online helper on', () => {
   const ui = src('ui/SettingsFlow.tsx')
   assert.match(ui, /role="tablist"/)
-  assert.match(ui, /useState<'basic' \| 'admin'>\('basic'\)/)
+  assert.match(ui, /useState<'basic' \| 'clients' \| 'rules' \| 'admin'>\('basic'\)/)
   assert.match(ui, />Basic</)
   assert.match(ui, />Admin</)
   assert.match(ui, /className="basic-switches"/)

@@ -14,6 +14,8 @@ import { RuleList } from './SpecEditor.tsx'
 import { download } from './shared.tsx'
 import { Help } from './wizard.tsx'
 import { ConfirmDialog } from './ConfirmDialog.ts'
+import { ClientSetups, RulesPane } from './ClientSetups.tsx'
+import { parseWithBytes, stringifyWithBytes } from '../engine/spec/bytes-json.ts'
 
 // House settings: the defaults under every client's spec. The rules come from the registry
 // (src/engine/spec/rules.ts), so this screen, the Spec step and the Excel workbook always agree.
@@ -24,7 +26,7 @@ const KEY = 'automation:settings'
 export function loadSettings() {
   try {
     const s = localStorage.getItem(KEY)
-    if (s) setHouseSettings(JSON.parse(s) as Partial<HouseSettings>)
+    if (s) setHouseSettings(parseWithBytes<Partial<HouseSettings>>(s))
   } catch {
     /* storage unavailable or damaged: defaults apply */
   }
@@ -50,7 +52,7 @@ export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
   const [log, setLog] = useState<Decision[]>([])
   const [confirmReset, setConfirmReset] = useState(false)
   const [confirmCloudFix, setConfirmCloudFix] = useState(false)
-  const [pane, setPane] = useState<'basic' | 'admin'>('basic')
+  const [pane, setPane] = useState<'basic' | 'clients' | 'rules' | 'admin'>('basic')
   useEffect(() => {
     store().listLayers().then((ls) => setClients(ls.filter((l) => l.level !== 'house')))
     store().listDecisions().then(setLog)
@@ -61,7 +63,7 @@ export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
     const next = houseSettings() // checked: values out of range or from an older file fall back to the default
     setS(next)
     try {
-      localStorage.setItem(KEY, JSON.stringify(next))
+      localStorage.setItem(KEY, stringifyWithBytes(next))
       setSaved('Saved — applies to the next build.')
     } catch {
       setSaved('Could not save in this browser: settings apply until the page is closed. Use “Save to a file”.')
@@ -84,7 +86,7 @@ export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
   const loadFile = async (f?: File) => {
     if (!f) return
     try {
-      update({ ...DEFAULT_SETTINGS, ...(JSON.parse(await f.text()) as Partial<HouseSettings>) })
+      update({ ...DEFAULT_SETTINGS, ...parseWithBytes<Partial<HouseSettings>>(await f.text()) })
       setSaved(`Loaded settings from ${f.name}.`)
     } catch {
       setSaved(`${f.name} is not a settings file.`)
@@ -94,11 +96,23 @@ export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
   // house settings shown as the house layer over the built-in defaults
   const resolved = resolve([layerFromSettings('house', '', s)])
 
+  const houseRules = (
+    <RuleList
+      resolved={resolved}
+      onSet={(r, v) => {
+        if (!r.key) return
+        if (r.key === 'cloudFix') { toggleCloudFix(Boolean(v ?? DEFAULT_SETTINGS.cloudFix)); return }
+        update({ [r.key]: v ?? DEFAULT_SETTINGS[r.key] } as Partial<HouseSettings>)
+      }}
+    />
+  )
   const headingSpaceKnown = s.headingSpaceAboveEm === 2 || s.headingSpaceAboveEm === 3 || s.headingSpaceAboveEm === 4.5
   return (
     <div className="flow" data-ui-state="ready">
       <div className="settings-tabs" role="tablist" aria-label="Settings">
         <button role="tab" aria-selected={pane === 'basic'} onClick={() => setPane('basic')}>Basic</button>
+        <button role="tab" aria-selected={pane === 'clients'} onClick={() => setPane('clients')}>Clients</button>
+        <button role="tab" aria-selected={pane === 'rules'} onClick={() => setPane('rules')}>Rules</button>
         <button role="tab" aria-selected={pane === 'admin'} onClick={() => setPane('admin')}>Admin</button>
       </div>
       {pane === 'basic' && (
@@ -151,7 +165,7 @@ export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
           over these. Save the settings to a file to use them on another computer.
         </p>
         <div className="row">
-          <button onClick={() => download(JSON.stringify(s, null, 2), 'house-settings.json', 'application/json')}>Save to a file</button>
+          <button onClick={() => download(stringifyWithBytes(s, 2), 'house-settings.json', 'application/json')}>Save to a file</button>
           <label className="button">
             Load from a file
             <input type="file" accept=".json" hidden onChange={(e) => loadFile(e.target.files?.[0])} />
@@ -361,6 +375,8 @@ export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
       </details>
       </div>
       )}
+      {pane === 'clients' && <ClientSetups />}
+      {pane === 'rules' && <RulesPane house={houseRules} />}
       {confirmReset && (
         <ConfirmDialog
           title="Are you sure?"

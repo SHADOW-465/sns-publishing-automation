@@ -3,6 +3,7 @@
 import type { SpecStore, Decision, DecisionAction } from './store.ts'
 import type { Layer, Level } from './layers.ts'
 import type { HouseSettings } from '../settings.ts'
+import { parseWithBytes, stringifyWithBytes } from './bytes-json.ts'
 
 interface Row {
   id?: string
@@ -45,15 +46,20 @@ export class SupabaseStore implements SpecStore {
 
   async getLayer(level: Level, name: string) {
     const q = `layers?level=eq.${encodeURIComponent(level)}&name=eq.${encodeURIComponent(name.trim())}&select=body&limit=1`
-    const rows = (await (await this.rest(q)).json()) as { body: Layer }[]
+    const rows = parseWithBytes<{ body: Layer }[]>(await (await this.rest(q)).text())
     return rows[0]?.body
   }
   async saveLayer(layer: Layer) {
-    await this.rest('layers?on_conflict=level,name', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify({ level: layer.level, name: layer.name, body: { ...layer, updatedAt: new Date().toISOString() } }) })
+    await this.rest('layers?on_conflict=level,name', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: stringifyWithBytes({ level: layer.level, name: layer.name, body: { ...layer, updatedAt: new Date().toISOString() } }) })
+  }
+  async deleteLayer(level: Level, name: string) {
+    const res = await this.rest(`layers?level=eq.${encodeURIComponent(level)}&name=eq.${encodeURIComponent(name.trim())}`, { method: 'DELETE' })
+    const rows = (await res.json().catch(() => [])) as unknown[]
+    return rows.length > 0
   }
   async listLayers(level?: Level) {
     const q = level ? `layers?level=eq.${encodeURIComponent(level)}&select=body` : 'layers?select=body'
-    const rows = (await (await this.rest(q)).json()) as { body: Layer }[]
+    const rows = parseWithBytes<{ body: Layer }[]>(await (await this.rest(q)).text())
     return rows.map((r) => r.body)
   }
   async addDecision(d: Omit<Decision, 'id' | 'at'>) {

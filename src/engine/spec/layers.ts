@@ -10,7 +10,7 @@
 // takes effect with a waiver recorded on the same layer ("Yes, I know this reduces accessibility…").
 // Every resolved value says which layer (and which file and row, for imported requirements) set it.
 // =============================================================================================
-import { DEFAULT_SETTINGS, type HouseSettings, type MarkupTemplate, type MarkupRole, type StyleRule } from '../settings.ts'
+import { DEFAULT_SETTINGS, type FontFileSet, type HouseSettings, type MarkupTemplate, type MarkupRole, type StyleRule } from '../settings.ts'
 import { RULES, ruleById, needsWaiver, show, type RuleValue } from './rules.ts'
 import { baseSettings, defaultFor, type OutputKind } from '../output/standards.ts'
 import type { BookDetails } from './bookdetails.ts'
@@ -50,6 +50,12 @@ export interface Layer {
   styleMap?: Record<string, StyleRule>
   /** the client's CSS, appended after the house CSS */
   css?: string
+  /** a client setup: other text that identifies this publisher in a book (matched from the start, like ClientFile.match) */
+  match?: string
+  /** PDF font → bundled free fallback (the layer's share of settings.fontMap); later layers win per font */
+  fontMap?: Record<string, string>
+  /** the client's real font files by PDF family name (settings.fontFiles); stored as base64 by the stores */
+  fontFiles?: Record<string, FontFileSet>
   /** the client's Book_Details workbook (a book's file plan); the last layer that has one wins */
   bookDetails?: BookDetails
   updatedAt: string
@@ -135,6 +141,12 @@ export function resolve(layers: Layer[], base: HouseSettings = DEFAULT_SETTINGS,
     for (const [key, r] of Object.entries(layer.styleMap ?? {})) (styleMap[key] = r), (from[`style:${key}`] = who)
     if (layer.css?.trim()) css.push(layer.css.trim())
     if (layer.bookDetails) (settings.bookDetails = layer.bookDetails), (from['bookDetails'] = who)
+  }
+  settings.fontMap = { ...(base.fontMap ?? {}) }
+  settings.fontFiles = { ...(base.fontFiles ?? {}) }
+  for (const layer of ordered) {
+    Object.assign(settings.fontMap as object, layer.fontMap ?? {})
+    Object.assign(settings.fontFiles as object, layer.fontFiles ?? {})
   }
   settings.markup = markup
   settings.styleMap = styleMap
