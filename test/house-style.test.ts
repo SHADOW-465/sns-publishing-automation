@@ -283,3 +283,22 @@ test('Birmingham styles bundle: extract/verse 90% + spacing, centred copyright w
     assert.match(intro, /id="(?:page-5|Page_5)"/, `${profile}: mid-section page marker kept`)
   }
 })
+
+test('looks like print: a two-column index page in a one-column book has its own columns (no "starts indented" for the right column)', () => {
+  const full = (t: string) => ({ text: t, x0: 50, x1: 350 })
+  const filler = Array.from({ length: 12 }, (_, i) => full(`relleno de la columna número ${i} con palabras`))
+  const word = (i: number) => `entrada${'abcdefghijkl'[i]}${'mnopqrstuvwx'[i]} término ${i}`
+  const left = Array.from({ length: 6 }, (_, i) => ({ text: `${word(i)} 12`, x0: 50, x1: 160 }))
+  const right = Array.from({ length: 6 }, (_, i) => ({ text: `${word(i + 6)} 45`, x0: 200, x1: 340 }))
+  const pages: PrintPage[] = [
+    { n: '13', text: '', blank: false, lines: filler, pdfPage: 1 },
+    { n: '14', text: '', blank: false, lines: [...left, ...right, ...filler], pdfPage: 2 },
+  ]
+  const entries = [...left, ...right].map((l) => `<p class="Index1">${l.text}</p>`).join('')
+  const body = `<section epub:type="chapter"><h2>Índice</h2>${pbSpan(14)}${entries}</section>`
+  const css = 'p.Index1 { text-align: left; margin-left: 0em; text-indent: 0; }'
+  assert.deepEqual(compareLook(epubWith(body, css), pages).indents, [])
+  // a one-column page keeps what it had: an entry set in at the same place is still found indented
+  const one: PrintPage[] = [pages[0], { ...pages[1], lines: [...left.map((l) => ({ ...l, x0: 80 })), ...filler] }]
+  assert.ok(compareLook(epubWith(`<section epub:type="chapter"><h2>Í</h2>${pbSpan(14)}${left.map((l) => `<p class="Index1">${l.text}</p>`).join('')}</section>`, css), one).indents.length > 0)
+})

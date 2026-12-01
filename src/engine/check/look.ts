@@ -141,6 +141,28 @@ export function textColumns(pages: PrintPage[]): [Col[], Col[]] {
   return [cols(pages.filter((_, i) => i % 2 === 0)), cols(pages.filter((_, i) => i % 2 === 1))]
 }
 type Col = { L: number; R: number }
+
+/** The columns of one page: the book's, plus a column that only this page has (a two-column index in
+ *  a one-column book). That is a cluster of at least 5 lines starting at the same place, a third of
+ *  the page's text width or more to the right of its leftmost line. */
+export function pageColumns(book: Col[], lines: PrintLine[]): Col[] {
+  const ls = lines.filter((l) => l && typeof l.text === 'string' && l.x1 > l.x0)
+  if (ls.length < 10) return book
+  const left = Math.min(...ls.map((l) => l.x0))
+  const third = (Math.max(...ls.map((l) => l.x1)) - left) / 3
+  const starts = new Map<number, number>()
+  for (const l of ls) if (l.x0 - left >= third) starts.set(Math.round(l.x0), (starts.get(Math.round(l.x0)) ?? 0) + 1)
+  // the busiest start x, counting the lines within 3 pt of it
+  const near = (x: number) => ls.filter((l) => Math.abs(l.x0 - x) <= 3 && l.x0 - left >= third)
+  const best = [...starts.keys()].map((x) => ({ x, n: near(x).length })).sort((a, b) => b.n - a.n || a.x - b.x)[0]
+  if (!best || best.n < 5 || book.some((c) => Math.abs(c.L - best.x) <= 8)) return book
+  const mine = near(best.x)
+  const L = Math.min(...mine.map((l) => l.x0))
+  const added: Col = { L, R: mode(mine.map((l) => l.x1)) }
+  // the book's column that the new one cuts into ends before it
+  const cut = book.map((c) => (c.R > L - 8 && c.L < L ? { ...c, R: mode(ls.filter((l) => l.x0 < L - 4 && l.x1 < L).map((l) => l.x1)) || L - 10 } : c))
+  return [...cut, added].sort((a, b) => a.L - b.L)
+}
 /** the column a line belongs to: the last one starting at or before it */
 const columnOf = (cols: Col[], l: PrintLine): Col => [...cols].reverse().find((c) => l.x0 >= c.L - 4) ?? cols[0] ?? { L: 0, R: 1e4 }
 
@@ -168,7 +190,7 @@ export function printAlign(lines: PrintLine[], { L, R }: Col, page: PrintLine[] 
  *  hanging indent where print sets an indented block (client feedback V3: Pregunta/Respuesta). */
 export function compareLook(files: Files, pages: PrintPage[]): { checked: number; findings: LookFinding[]; indents: IndentFinding[] } {
   const byNo = new Map(pages.map((p, i) => [p.n, i]))
-  const cols = textColumns(pages)
+  const bookCols = textColumns(pages)
   const container = files.get('META-INF/container.xml')
   const opfPath = container ? text(container).match(/full-path="([^"]+)"/)?.[1] : undefined
   if (!opfPath || !files.has(opfPath)) return { checked: 0, findings: [], indents: [] }
@@ -216,8 +238,9 @@ export function compareLook(files: Files, pages: PrintPage[]): { checked: number
               if (i < 0) continue
               // the paragraph continues in its own column (on a two-column page the next line in the
               // list may belong to the other column)
-              const col = columnOf(cols[pi % 2], pl[i])
-              let inCol = pl.filter((l) => columnOf(cols[pi % 2], l) === col)
+              const pcols = pageColumns(bookCols[pi % 2], pl)
+              const col = columnOf(pcols, pl[i])
+              let inCol = pl.filter((l) => columnOf(pcols, l) === col)
               // a column test that cannot place the line (NaN) must not lose it
               if (!inCol.includes(pl[i])) inCol = pl
               const mine: PrintLine[] = []
