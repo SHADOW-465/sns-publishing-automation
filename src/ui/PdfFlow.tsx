@@ -35,6 +35,9 @@ import { AUTOSAVE_MS, beginBook, bookGeneration, clearSession, collectInputs, fi
 import { settings, setSettings, houseSettings } from '../engine/settings.ts'
 import { ReviewBoard } from './ReviewBoard.tsx'
 import { buildQc, type Resolution } from '../engine/review/qc.ts'
+import type { PageDecision } from '../engine/pdf/decision.ts'
+import { changingOps, layoutItemsByPage, resolvePage, rulesOfBook } from '../engine/ai/resolve.ts'
+import type { DetBox } from '../engine/ai/protocol.ts'
 import { buildFixItems } from './fix-items.ts'
 import { applyHtmlFix, bookMetaPatch, headingRoleFor, matchStyleKey, repackEpub, samePicture, sectionIndexFor, stampSectionTypes, type FixAction } from './fix-actions.ts'
 import { GatedDownload } from './GatedDownload.tsx'
@@ -141,6 +144,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
   const [ignoredIds, setIgnoredIds] = useState<Set<string>>(() => new Set())
   /** checks the page reader closed, by qcKey; each can be undone from the Review board */
   const [resolved, setResolved] = useState<Record<string, Resolution>>({})
+  const aiDecisions = useRef<PageDecision[]>([])
   const resolvedMap = useMemo(() => new Map(Object.entries(resolved)), [resolved])
   const [jumpToId, setJumpToId] = useState<{ id: string; seq: number }>()
   const [decideReq, setDecideReq] = useState(0)
@@ -392,7 +396,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
     } else {
       const { buildPdfEpub } = await import('../engine/pdfepub/build.ts')
       ctx?.check()
-      r = await buildPdfEpub(bookNow!, { styles: stylesNow, meta: metaNow, rules: rulesNow, cover: coverImg, alt: altNow, pictures: picsNow, ai: aiNow, sectionNav: navsNow }, browserRaster)
+      r = await buildPdfEpub(bookNow!, { styles: stylesNow, meta: metaNow, rules: rulesNow, cover: coverImg, alt: altNow, pictures: picsNow, ai: aiNow, sectionNav: navsNow, decisions: aiDecisions.current }, browserRaster)
       ctx?.check()
     }
     const typeNow = over?.types ?? types
@@ -437,6 +441,56 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
     if (bookNow) remember('pdfprofile', chosenClient(), Object.fromEntries(stylesNow.map((s) => [s.key, s.role])))
     remember('copyright', chosenClient(), rulesNow)
     if (then === 1 || then === 2) setStep(then)
+  }
+  /** The page reader (off by default): layout-check pages first, then the rest. Boxes come back here; agreed roles close checks and anything that changes a role is rebuilt and gated. */
+  const readerBoxes = useRef<Record<number, DetBox[]>>({})
+  const readerItems = () => {
+    if (!result || !report || !book?.evidence) return undefined
+    const sections = buildQc({ files: result.files, base: 'OEBPS/', report, review: result.review, ec, a11y, left: leftNow() })
+    const rules = rulesOfBook(book.evidence, styles)
+    const open = sections.flatMap((s) => s.items).map((i) => ({ rule: i.rule ?? '', kind: i.kind, file: i.file ?? '', page: i.page, msg: i.msg }))
+    return { rules, byPage: layoutItemsByPage(open, book.evidence, rules) }
+  }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const readerPages = useMemo(() => pdf && houseSettings().pageReader && book?.evidence && result && report
+    ? {
+        list: (() => {
+          const first = [...(readerItems()?.byPage.keys() ?? [])].sort((a, b) => a - b)
+          return [...first, ...book.evidence.map((e) => e.page).filter((p) => !first.includes(p))]
+        })(),
+        bitmap: async (n: number) => {
+          const { pdfjs } = await import('./pdf.ts')
+          const doc = await pdfjs.getDocument({ data: pdf.data.slice() }).promise
+          const page = await doc.getPage(n)
+          const v1 = page.getViewport({ scale: 1 })
+          const k = 800 / Math.max(v1.width, v1.height)
+          const c = new OffscreenCanvas(Math.round(v1.width * k), Math.round(v1.height * k))
+          await page.render({ canvasContext: c.getContext('2d') as never, viewport: page.getViewport({ scale: k }), canvas: c as never }).promise
+          const img = await createImageBitmap(c)
+          return { img, ptPerPx: 1 / k }
+        },
+      }
+    : undefined, [pdf, book, result, report, ec, a11y, styles])
+  const applyReader = (tier: 'egret' | 'ppv3') => {
+    const r = readerItems()
+    if (!r || !book?.evidence) return
+    const decisions: PageDecision[] = []
+    const closed: Record<string, Resolution> = {}
+    for (const e of book.evidence) {
+      const boxes = readerBoxes.current[e.page]
+      if (!boxes) continue
+      const out = resolvePage({ ev: e, boxes, tier, rules: r.rules, items: r.byPage.get(e.page) })
+      const ops = changingOps(out.decision.ops, r.rules)
+      if (ops.length) decisions.push({ ...out.decision, ops })
+      for (const x of out.resolutions) closed[x.key] = x.resolution
+      rn.add(out.notes)
+    }
+    readerBoxes.current = {}
+    if (Object.keys(closed).length) (pushUndo('Page reader'), setResolved((o) => ({ ...o, ...closed })))
+    if (decisions.length) {
+      aiDecisions.current = decisions
+      buildAnd() // the build checks the text lock; a mismatch is a red item and blocks the export
+    }
   }
   const buildAnd = (then?: number, over?: Over) => run('Building the e-book', (ctx) => rebuild(then, over, ctx), { step: 1, totalSteps: 4, done: 0, total: 4 })
   const setRole = (key: string, role: PdfRole) => (pushUndo('Changed heading'), setStyles((s) => s.map((x) => (x.key === key ? { ...x, role, unsure: false } : x))), setStale(true))
@@ -936,7 +990,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
       {step === 1 && (
         <section className="card">
           <h2>2. Check and fix</h2>
-          {houseSettings().pageReader && <Suspense fallback={null}><PageReaderCard /></Suspense>}
+          {houseSettings().pageReader && <Suspense fallback={null}><PageReaderCard pages={readerPages} onBoxes={(p, b) => (readerBoxes.current[p] = b)} onDone={applyReader} /></Suspense>}
           {result && report ? (
             <ReviewBoard onFilesChange={onLayoutEdit} files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={sectionsNow} printPdf={pdf?.data} printPages={layout} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} resolved={resolvedMap} onUndoResolved={(key) => setResolved(({ [key]: _gone, ...rest }) => rest)} onFixAction={onFixAction} jumpToId={jumpToId} onOpenDecide={() => setDecideReq((n) => n + 1)} />
           ) : busy ? (

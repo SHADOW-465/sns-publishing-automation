@@ -41,6 +41,29 @@ function ebookClass(role: BookRole, look?: 'hang', lines?: number): string {
 export const pageBlocks = (ev: PageEvidence, rules: Record<string, BookRole>): string[] =>
   ev.blocks.filter((b) => b.kind === 'text' && rules[b.id] && rules[b.id] !== 'Artifact').map((b) => b.id)
 
+const ROLE: Record<string, BookRole> = { body: 'P', title: 'H1', subhead: 'H2', subhead2: 'H3', caption: 'Caption', drop: 'Artifact' }
+const LAYOUT = new Set(['Layout and style', 'Headings and sections', 'Tables', 'Order of the parts', 'Pages, notes and links'])
+
+/** The role the rules gave each text block: its style's role (analyze.ts) in the page reader's words. Roles it has no word for are left out. */
+export function rulesOfBook(evidence: PageEvidence[], styles: { key: string; role: string }[]): Record<string, BookRole> {
+  const of = new Map(styles.map((s) => [s.key, ROLE[s.role]]))
+  const out: Record<string, BookRole> = {}
+  for (const e of evidence) for (const b of e.blocks) if (b.kind === 'text' && b.style && of.get(b.style)) out[b.id] = of.get(b.style)!
+  return out
+}
+
+/** Open layout checks by PDF page (the item's page is the printed one), each tied to {@link pageBlocks}. */
+export function layoutItemsByPage(items: Omit<OpenItem, 'blocks'>[], evidence: PageEvidence[], rules: Record<string, BookRole>): Map<number, OpenItem[]> {
+  const printed = new Map<string, PageEvidence>()
+  for (const e of evidence) if (!printed.has(e.printed)) printed.set(e.printed, e)
+  const out = new Map<number, OpenItem[]>()
+  for (const it of items) {
+    const e = it.page ? printed.get(it.page) : undefined
+    if (e && LAYOUT.has(it.kind)) out.set(e.page, [...(out.get(e.page) ?? []), { ...it, blocks: pageBlocks(e, rules) }])
+  }
+  return out
+}
+
 /** An agreed role is the role the rules already gave: laying it on the build changes nothing, so only a different one is kept. */
 export const changingOps = (ops: Op[], rules: Record<string, BookRole>): Op[] => ops.filter((o) => o.op !== 'role' || asDecision(rules[o.id]) !== o.role)
 

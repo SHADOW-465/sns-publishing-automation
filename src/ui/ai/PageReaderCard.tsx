@@ -20,10 +20,12 @@ type State =
   | { s: 'read'; page: number; of: number }
   | { s: 'failed'; why: FailStage }
 
-/** `pages` is how the page reader reads a book: it draws page n and gets boxes back. Without it the card only gets the reader ready. */
-export default function PageReaderCard({ pages, onBoxes }: {
-  pages?: { count: number; bitmap: (n: number) => Promise<ImageBitmap>; ptPerPx: number }
+/** `pages` is how the page reader reads a book: the pages to read, and a way to draw one. Without it the card only gets the reader ready. */
+export default function PageReaderCard({ pages, onBoxes, onDone }: {
+  pages?: { list: number[]; bitmap: (n: number) => Promise<{ img: ImageBitmap; ptPerPx: number }> }
   onBoxes?: (page: number, boxes: Extract<FromWorker, { t: 'boxes' }>['boxes']) => void
+  /** every page was read, with the tier the worker used */
+  onDone?: (tier: 'egret' | 'ppv3') => void
 }) {
   const [st, setSt] = useState<State>({ s: 'idle' })
   const w = useRef<Worker | undefined>(undefined)
@@ -33,17 +35,22 @@ export default function PageReaderCard({ pages, onBoxes }: {
   const start = () => {
     const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
     w.current = worker
-    let next = 1
+    let next = 0
+    let tier: 'egret' | 'ppv3' = 'egret'
     const ask = async () => {
-      if (!pages || next > pages.count) return setSt({ s: 'ready' })
-      setSt({ s: 'read', page: next, of: pages.count })
-      const img = await pages.bitmap(next)
-      worker.postMessage({ t: 'detect', page: next, img, ptPerPx: pages.ptPerPx } satisfies ToWorker, [img])
+      if (!pages || next >= pages.list.length) {
+        setSt({ s: 'ready' })
+        if (pages) onDone?.(tier)
+        return
+      }
+      setSt({ s: 'read', page: next + 1, of: pages.list.length })
+      const { img, ptPerPx } = await pages.bitmap(pages.list[next])
+      worker.postMessage({ t: 'detect', page: pages.list[next], img, ptPerPx } satisfies ToWorker, [img])
     }
     worker.onmessage = (e: MessageEvent<FromWorker>) => {
       const m = e.data
       if (m.t === 'progress') setSt({ s: 'download', loaded: m.loaded, total: m.total })
-      else if (m.t === 'ready') void ask()
+      else if (m.t === 'ready') ((tier = m.backend === 'webgpu' ? 'ppv3' : 'egret'), void ask())
       else if (m.t === 'boxes') { onBoxes?.(m.page, m.boxes); next++; void ask() }
       else if (m.t === 'error') { stop(); setSt({ s: 'failed', why: m.stage }) }
       else if (m.t === 'cancelled') setSt({ s: 'idle' })
