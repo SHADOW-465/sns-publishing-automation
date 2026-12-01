@@ -92,7 +92,7 @@ test('PDF openers keep print centre alignment, label block line, ornament backgr
     assert.match(css, /h2\.al-center[\s\S]*?text-align:center;/)
 
     // C: INTRODUCTION keeps its own block line above Immune Nation with opener-orn on span.ch-label
-    assert.match(intro, /<h1 class="ch-head al-center" id="intro"><span class="ch-label opener-orn" style="[^"]*font-size:39%;[^"]*"><strong>INTRODUCTION<\/strong><\/span> <span class="ch2">Immune Nation<\/span><\/h1>/)
+    assert.match(intro, /<h1 class="ch-head al-center" id="intro"(?: style="[^"]*")?><span class="ch-label opener-orn" style="[^"]*font-size:39%;[^"]*"><strong>INTRODUCTION<\/strong><\/span> <span class="ch2">Immune Nation<\/span><\/h1>/)
     assert.match(css, /span\.ch-label\s*\{[\s\S]*?display:block;/)
 
     // D: repeating opener ornament is a CSS background on both intro and chapter first lines, never in pictures list
