@@ -68,3 +68,8 @@ test('split and join still never change a character', () => {
   applyAction(d, 0, { type: 'join' })
   assert.deepEqual(snap(d), before)
 })
+
+test('wordsOf splits on white space, not on the letter s', () => {
+  const d = parseXhtml(strToU8(page('<p>Sassy cats  see\nsuns.</p>')))
+  assert.deepEqual(wordsOf(blocksOf(d)[0]), ['Sassy', 'cats', 'see', 'suns.'])
+})

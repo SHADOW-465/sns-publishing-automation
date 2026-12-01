@@ -15,7 +15,7 @@ export function blocksOf(doc: Document): Element[] {
 export const stripWs = (s: string) => s.replace(/\s+/gu, '')
 export const blockText = (el: Element) => stripWs(el.textContent ?? '')
 /** The words of a block, in order: what must stay the same whatever markup is put around them. */
-export const wordsOf = (el: Element) => (el.textContent ?? '').split(/s+/u).filter(Boolean)
+export const wordsOf = (el: Element) => (el.textContent ?? '').split(/\s+/u).filter(Boolean)
 export const bodyText = (doc: Document) => stripWs((doc.body ?? doc.documentElement).textContent ?? '')
 
 /** cyrb53: a 53-bit string hash, as text. Not a secret; it only has to notice a changed letter. */
