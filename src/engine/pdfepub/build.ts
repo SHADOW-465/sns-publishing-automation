@@ -2178,7 +2178,10 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   }
 
   function renderBox(b: { rect: FillBox; head?: FillBox; lines: PLine[] }, lead0: string): string {
-    const starts = columnStarts(b.lines)
+    let starts = columnStarts(b.lines)
+    // centred lines start at different x but are not columns: columns need two lines side by side on one row
+    const sideBySide = (a: PLine, c: PLine) => Math.abs(a.base - c.base) < a.size * 0.6 && columnOf(starts, a.x0) !== columnOf(starts, c.x0)
+    if (starts.length > 1 && !b.lines.some((a, i) => b.lines.slice(i + 1).some((c) => sideBySide(a, c)))) starts = [Math.min(...starts)]
     for (const l of b.lines) l.col = columnOf(starts, l.x0)
     const ordered = starts.flatMap((c) => b.lines.filter((l) => l.col === c).sort((x, y) => x.y - y.y))
     const head = ordered.filter((l) => b.head && l.y + l.size / 2 >= b.head.y0 && l.y + l.size / 2 <= b.head.y1)
