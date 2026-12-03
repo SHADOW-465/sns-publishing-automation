@@ -161,7 +161,7 @@ const PUA = /[-\u0000-\u0008\u000b-\u001f�]/g
 export const cleanFont = (n: string) => n.replace(/^[A-Z]{6}\+/, '')
 /** what pdf.js says about each font (by cleaned name): fixed pitch, serif, bold, italic. fonts/substitutes.ts reads it. */
 export const fontFlagsByName = new Map<string, { mono?: boolean; serif?: boolean; bold?: boolean; italic?: boolean }>()
-export const isBoldFont = (f: string) => /bold|black|heavy|semibold|smbd|semibd|demi|-[6-9]00\b|-[6-9]\d\d$/i.test(f)
+export const isBoldFont = (f: string) => /bold|black|heavy|semibold|smbd|semibd|demi|-[6-9]00\b|-[6-9]\d\d$/i.test(f) || /(?:^|[-_ ])Bd(?:It|Cn|CnIt)?$/.test(f)
 // the words match in any case (AGaramondPro-Italic); the short suffixes (-It, BoldIt) stay case-sensitive, or any name ending in "it" would match
 export const isItalicFont = (f: string) => (/italic|oblique/i.test(f) || /-it$|-\w*it$|It$/.test(f)) && !/italian/i.test(f)
 
