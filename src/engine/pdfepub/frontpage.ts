@@ -36,6 +36,7 @@ export function paragraphAlign(lines: Box[], L: number, R: number, em: number): 
   const leftEdge = Math.min(...lines.map((l) => l.x0))
   const sharedLeft = lines.filter((l) => l.x0 - leftEdge <= em).length >= lines.length * 0.8
   if (!sharedLeft && lines.every((l) => Math.abs(mid(l) - cm) < tol * 1.5) && startsSpread > 1) return 'center'
+  if (!sharedLeft && lines.every((l) => flushRight(l, 1.5)) && startsSpread >= 2) return 'right'
   if (body.length && body.filter((l) => flushRight(l, 1)).length >= body.length * 0.8 && startsSpread > 2) return 'right'
   return 'left'
 }

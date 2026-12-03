@@ -572,6 +572,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     return {
       body: st.bodyAlign === 'print' ? bodyAlignment(book.pages, (l) => roleOf(l) === 'body') : st.bodyAlign,
       bodyFont: (book.bodyKey && stackOf(book.pages.flatMap((p) => p.lines.filter((l) => l.key === book.bodyKey)))) || 'serif',
+      titleFont: stackOf(book.titlePage !== undefined ? book.pages[book.titlePage].lines : titleLines),
       chapterTitle: st.chapterTitleAlign === 'print' ? lineAlignment(book.pages, (l) => roleOf(l) === 'title' || roleOf(l) === 'chapter-number') : st.chapterTitleAlign,
       chapterTitleFont: stackOf(titleLines, st.chapterTitleFont) ?? st.chapterTitleFont,
       chapterTitleWeight: titleBold ? 'bold' : 'normal',
@@ -894,8 +895,8 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         if (col && exAlign !== 'center' && exAlign !== 'right') {
           const emL = Math.round(((L - col.L) / Math.max(1, book.bodySize)) * 10) / 10
           const emR = Math.round(((col.R - R) / Math.max(1, book.bodySize)) * 10) / 10
-          if (emL >= 2.2) insetL = Math.min(8, emL)
-          if (emR >= 1.5 && emL >= 2.2) insetR = Math.min(6, emR)
+          if (emL >= 3.5) insetL = Math.min(8, emL)
+          if (emR >= 1.5 && emL >= 3.5) insetR = Math.min(6, emR)
         }
         lastExtractBox = {
           sec,
@@ -1916,6 +1917,29 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       const f = figureWrap('img_cont')
       front.push({ type: 'other', stem: fm++ ? `fm${fm - 1}` : 'fm', title: [], headRole: 'title', blocks: [{ kind: 'raw', html: `${f.open}\n<p class="image_Container">${mk}${img}</p>${extra}\n${f.close}` }], raw: [], nav: '' })
     }
+  }
+  // praise/front-matter pages that split mid-sentence across a page break stay in one file with the paragraph joined
+  for (let fi = 1; fi < front.length; ) {
+    const a = front[fi - 1]
+    const b = front[fi]
+    const aLast = a.blocks[a.blocks.length - 1]
+    const bFirst = b.blocks[0]
+    if (a.type === 'other' && b.type === 'other' && aLast?.kind === 'raw' && bFirst?.kind === 'raw') {
+      const am = aLast.html.match(/^(<p class="fm-[^"]*"[^>]*>)([\s\S]+)<\/p>$/)
+      const bm = bFirst.html.match(/^((?:<span[^>]*epub:type="pagebreak"[^>]*\/>)*)(<p class="fm-[^"]*"[^>]*>)([\s\S]+)<\/p>$/)
+      const aPlain = am ? am[2].replace(/<[^>]+>/g, '').trim() : ''
+      const bPlain = bm ? bm[3].replace(/<[^>]+>/g, '').trim() : ''
+      if (am && bm && aPlain && !/[.!?…”’")\]]$/.test(aPlain) && /^\p{Ll}/u.test(bPlain)) {
+        const dbA = am[1].match(/ data-b="([^"]+)"/)?.[1]
+        const dbB = bm[2].match(/ data-b="([^"]+)"/)?.[1]
+        const openTag = dbA && dbB ? am[1].replace(/ data-b="[^"]+"/, ` data-b="${dbA} ${dbB}"`) : !dbA && dbB ? am[1].replace(/>$/, ` data-b="${dbB}">`) : am[1]
+        aLast.html = `${openTag}${am[2]} ${bm[1]}${bm[3]}</p>`
+        a.blocks.push(...b.blocks.slice(1))
+        front.splice(fi, 1)
+        continue
+      }
+    }
+    fi++
   }
 
   // ---------------------------------------------------------------- copyright page

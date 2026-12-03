@@ -47,7 +47,8 @@ export const DEFAULT_RULES: Record<string, CopyrightRules> = {
   none: { ebookNotice: '', copyrightLine: '', rightsStatement: '' },
 }
 
-export const rulesFor = (lang: string) => DEFAULT_RULES[lang.slice(0, 2)] ?? DEFAULT_RULES.none
+// Default rules keep the print copyright text verbatim; stock e-book notices apply only when a client setup specifies them.
+export const rulesFor = (_lang: string) => DEFAULT_RULES.none
 
 /** Write `digits` with the same separators as `model` ("978 0 7198 4711 0" → "978 0 7198 4712 7"). */
 export function formatLike(digits: string, model: string): string {

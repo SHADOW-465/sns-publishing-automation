@@ -11,7 +11,7 @@ import { readFront } from '../src/engine/pdfepub/front.ts'
 import { fontFamilyOf } from '../src/engine/pdfepub/align.ts'
 import { transformImprint } from '../src/engine/epub/imprint.ts'
 import { plausibleAuthor } from '../src/engine/epub/names.ts'
-import { rulesFor } from '../src/engine/epub/imprint.ts'
+import { DEFAULT_RULES, rulesFor } from '../src/engine/epub/imprint.ts'
 import { nodeRaster } from './raster-node.ts'
 import { setSettings, DEFAULT_SETTINGS } from '../src/engine/settings.ts'
 
@@ -182,7 +182,7 @@ test('2: © survives when the font prints it as "c"; a copyright line is never m
   assert.match(page, /© 2026 Ada Lovelace-Stone/)
   assert.doesNotMatch(page, /<p[^>]*>c 2026/)
   // the garbled line was made from the wrong author: no line is made at all
-  const rules = rulesFor('en')
+  const rules = DEFAULT_RULES.en
   const made = transformImprint([{ text: 'Example Press', html: 'Example Press', gap: false }], { eisbn: '9780306406157', rules, author: 'First published 2026', year: '2026', esc: (s) => s })
   assert.ok(!made.paras.some((p) => /First published 2026 2026|©/.test(p.html)), JSON.stringify(made.paras))
   const ok = transformImprint([{ text: 'Example Press', html: 'Example Press', gap: false }], { eisbn: '9780306406157', rules, author: 'Ada Lovelace-Stone', year: '2026', esc: (s) => s })

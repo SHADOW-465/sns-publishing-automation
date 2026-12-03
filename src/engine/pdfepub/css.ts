@@ -8,6 +8,7 @@ export interface PdfTypography {
   body: Align
   /** a font-family value: the print's own names, a free fallback, the generic family */
   bodyFont?: string
+  titleFont?: string
   chapterTitle: Align
   chapterTitleFont: string
   chapterTitleWeight?: 'normal' | 'bold'
@@ -48,6 +49,7 @@ export const DEFAULT_TYPOGRAPHY: PdfTypography = {
 export function pdfBookCss(brand: string, box: { panel: string }, t: PdfTypography = DEFAULT_TYPOGRAPHY): string {
   const bodyAlign = t.body === 'justify' ? 'justify' : 'left'
   const bodyFont = t.bodyFont ?? 'serif'
+  const titleFont = t.titleFont ?? bodyFont
   const chWeight = t.chapterTitleWeight ?? 'bold'
   const chSize = t.chapterTitleSizePct ?? (t.chapterStacked ? 200 : 300)
   const subFont = t.subheadFont ?? 'sans-serif'
@@ -100,9 +102,9 @@ span.space-toc-10 { margin-left: -1.5em; float: left; }
 span.space-toc-11 { margin-left: -2em; float: left; }
 
 /* title and half-title pages rebuilt as text */
-h1.title_1 { font-family: serif; font-size: 200%; font-weight: bold; margin: 3em 0 0.5em 0; text-align: center; }
-p.title-2 { font-family: serif; font-size: 110%; margin: 1.5em 0 0 0; text-indent: 0; text-align: center; }
-p.title-3 { font-family: serif; font-size: 150%; margin: 1em 0 0 0; text-indent: 0; text-align: center; }
+h1.title_1 { font-family: ${titleFont}; font-size: 200%; font-weight: bold; margin: 3em 0 0.5em 0; text-align: center; }
+p.title-2 { font-family: ${titleFont}; font-size: 110%; margin: 1.5em 0 0 0; text-indent: 0; text-align: center; }
+p.title-3 { font-family: ${titleFont}; font-size: 150%; margin: 1em 0 0 0; text-indent: 0; text-align: center; }
 /* the print sets a title line off the middle: the class says where */
 h1.al-left, p.al-left { text-align: left; }
 h1.al-right, p.al-right { text-align: right; }
