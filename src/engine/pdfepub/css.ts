@@ -173,6 +173,10 @@ p.toc_1 a, p.toc_1t a, p.toc_1a a, p.toc_2 a, p.toc_3 a, p.toc_c a { text-decora
 p.toc_c { font-family: ${entryFont}; font-weight: ${entryWeight}; text-align: center; text-indent: 0; margin: 1em 0 0 0; }
 span.toc_pg { font-weight: inherit; }
 ul.bull { font-family: serif; text-align: left; margin: 1em 0; }
+ul.outline { list-style: none; margin: 0.8em 0; padding-left: 1.5em; text-align: left; }
+ul.outline ul { list-style: none; margin: 0; padding-left: 1.5em; }
+ol.num { list-style: none; margin: 0.8em 0; padding-left: 1.5em; text-align: left; }
+ol.num li { text-indent: -1.5em; margin: 0.25em 0; }
 
 /* tables */
 table.tbl { border-collapse: collapse; width: 100%; margin: 1em 0; font-family: sans-serif; font-size: 90%; }

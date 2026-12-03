@@ -70,7 +70,7 @@ export interface PdfBuildResult {
 }
 
 export type Seg = { t: string; b?: boolean; i?: boolean; raw?: boolean }
-type Block = { kind: 'p' | 'extract' | 'raw' | 'li' | 'verse'; cls?: string; align?: 'center' | 'right' | 'justify'; insetL?: number; insetR?: number; html: string; /** the text blocks it is made of (ai/lock.ts), when the page reader touched one of them */ b?: string }
+type Block = { kind: 'p' | 'extract' | 'raw' | 'li' | 'verse'; cls?: string; align?: 'center' | 'right' | 'justify'; insetL?: number; insetR?: number; listKind?: 'bull' | 'ol' | 'outline'; level?: number; html: string; /** the text blocks it is made of (ai/lock.ts), when the page reader touched one of them */ b?: string }
 interface PSec {
   type: SectionType
   stem: string
@@ -849,7 +849,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   }
 
   // ---------------------------------------------------------------- paragraphs
-  type Para = { kind: 'body' | 'extract' | 'text' | 'caption' | 'hang' | 'li' | 'verse'; first: string; segs: Seg[]; last?: PLine; lastPage: number; dropcap?: string; cont?: boolean; /** a hanging-indent entry: flush first line, turnovers set in */ hang?: boolean; /** blank line above this paragraph in print */ spaceBefore?: boolean; bx?: number; n?: number; ls?: PLine[] }
+  type Para = { kind: 'body' | 'extract' | 'text' | 'caption' | 'hang' | 'li' | 'verse'; first: string; segs: Seg[]; last?: PLine; lastPage: number; dropcap?: string; cont?: boolean; /** a hanging-indent entry: flush first line, turnovers set in */ hang?: boolean; /** blank line above this paragraph in print */ spaceBefore?: boolean; listKind?: 'bull' | 'ol' | 'outline'; level?: number; bx?: number; n?: number; ls?: PLine[] }
   let para: Para | null = null
   let pending = '' // page marker waiting for the next text
   let tableCount = 0
@@ -906,7 +906,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       }
       sec.blocks.push({ kind: 'extract', html, cls: p.cont ? 'cont' : 'start', b: blockIds(p.ls), ...(exAlign ? { align: exAlign } : {}), ...(insetL ? { insetL } : {}), ...(insetR ? { insetR } : {}) })
     }
-    else if (p.kind === 'li') (sec.blocks.push({ kind: 'li', html, b: blockIds(p.ls) }), (lastExtractBox = undefined))
+    else if (p.kind === 'li') (sec.blocks.push({ kind: 'li', listKind: p.listKind ?? 'bull', ...(p.level !== undefined ? { level: p.level } : {}), html, b: blockIds(p.ls) }), (lastExtractBox = undefined))
     else if (p.kind === 'verse') {
       lastExtractBox = undefined
       const col = p.ls?.length ? pageCol.get(p.ls[0].page) : undefined
@@ -1301,7 +1301,11 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       }
     }
     const starts = columnStarts(colPool)
-    const colStarts = starts.length ? starts : columnStarts(flow)
+    let colStarts = starts.length ? starts : columnStarts(flow)
+    // indented outline levels or centred lines start at different x but are not columns unless two lines actually sit side by side
+    if (colStarts.length > 1 && !flow.some((a, i) => flow.slice(i + 1).some((c) => Math.abs(a.base - c.base) < Math.min(a.size, c.size) * 0.6 && columnOf(colStarts, a.x0) !== columnOf(colStarts, c.x0)))) {
+      colStarts = [Math.min(...colStarts)]
+    }
     for (const l of flow) l.col = columnOf(colStarts, l.x0)
     // shaded boxes stay in column-then-y reading order right before their following text
     const orderedBoxes = boxes
@@ -1353,6 +1357,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     // verse: three or more short lines of one style, set one under the other with no paragraph gap, are a poem; its lines keep their breaks
     const verse = new Map<PLine, 'line' | 'stanza'>()
     const listLine = new Set<PLine>()
+    const outlineLine = new Map<PLine, number>()
     {
       let run: PLine[] = []
       const endRun = () => {
@@ -1364,10 +1369,31 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
           run.every((x) => x.runs.length > 0 && x.runs.every((r) => r.italic || !r.text.trim())) &&
           run.every((x) => x.x0 - x.col >= step * 1.5)
         if ((run.length >= 3 && closing < run.length * 0.8) || isItalicCouplet) {
-          // a run of names or terms (herbs, ingredients) is a list, not a poem
-          const core = run.length >= 3 ? listCore(run) : []
-          if (core.length >= 3 && looksLikeList(core)) core.forEach((x) => listLine.add(x))
-          else run.forEach((x, j) => verse.set(x, j && x.y - run[j - 1].y > lead * 1.45 ? 'stanza' : 'line'))
+          // stepped outline: short lines whose x0 sit on a regular step grid (>=2 levels, not centred)
+          const col = pageCol.get(run[0].page)
+          const cm = col ? (col.L + col.R) / 2 : 0
+          const centredRun = !!col && run.every((x) => Math.abs((x.x0 + x.x1) / 2 - cm) <= Math.max(8, x.size))
+          const xs: number[] = []
+          for (const x of run) {
+            if (!xs.some((v) => Math.abs(v - x.x0) <= 5)) xs.push(x.x0)
+          }
+          xs.sort((a, b) => a - b)
+          const diffs = xs.slice(1).map((v, k) => v - xs[k])
+          const unit = diffs.length ? Math.min(...diffs) : 0
+          const regularGrid =
+            run.length >= 3 &&
+            !centredRun &&
+            xs.length >= 2 &&
+            unit >= 10 &&
+            xs.every((v) => Math.abs(((v - xs[0]) / unit) - Math.round((v - xs[0]) / unit)) <= 0.25)
+          if (regularGrid) {
+            for (const x of run) outlineLine.set(x, Math.min(6, Math.max(0, Math.round((x.x0 - xs[0]) / unit))))
+          } else {
+            // a run of names or terms (herbs, ingredients) is a list, not a poem
+            const core = run.length >= 3 ? listCore(run) : []
+            if (core.length >= 3 && looksLikeList(core)) core.forEach((x) => listLine.add(x))
+            else run.forEach((x, j) => verse.set(x, j && x.y - run[j - 1].y > lead * 1.45 ? 'stanza' : 'line'))
+          }
         }
         run = []
       }
@@ -1513,10 +1539,17 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         cur!.raw.push(l)
         continue
       }
-      // a list of names or terms: one item a line
+      // a stepped outline: nested unbulleted list, one item per line
+      if (outlineLine.has(l) && !['toc', 'index', 'list', 'bibliography', 'glossary', 'copyright'].includes(cur!.type)) {
+        closePara()
+        para = { kind: 'li', listKind: 'outline', level: outlineLine.get(l)!, first: 'flush', segs: [], lastPage: l.page, bx: l.x0 }
+        appendLine(l, para)
+        continue
+      }
+      // a list of names or terms: one item a line (unbulleted unless print drew a bullet)
       if (listLine.has(l) && !['toc', 'index', 'list', 'bibliography', 'glossary', 'copyright'].includes(cur!.type)) {
         closePara()
-        para = { kind: 'li', first: 'flush', segs: [], lastPage: l.page, bx: l.x0 }
+        para = { kind: 'li', listKind: 'outline', level: 0, first: 'flush', segs: [], lastPage: l.page, bx: l.x0 }
         appendLine(l, para)
         continue
       }
@@ -1535,17 +1568,25 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       // ---- paragraph logic ----
       const prev: PLine | undefined = (para as Para | null)?.last
       const k = kindOf(l)
-      // list items: a bullet starts an item, its wrapped lines are set deeper than the bullet; anything else ends the list
+      // list items: a bullet or numbered marker starts an item, its wrapped lines are set deeper than the marker; anything else ends the list
       if (r === 'body' && /^[•▪●◦■·]\s*\S/.test(l.text.trim())) {
         closePara()
-        para = { kind: 'li', first: k, segs: [], lastPage: l.page, bx: l.x0 }
+        para = { kind: 'li', listKind: 'bull', first: k, segs: [], lastPage: l.page, bx: l.x0 }
         appendLine(l, para)
         const first = para.segs.find((x) => !x.raw && x.t.trim())
         if (first) first.t = first.t.replace(/^\s*[•▪●◦■·]\s*/, '')
         continue
       }
-      if (para?.kind === 'li' && r === 'body') {
-        if (prev && prev.page === l.page && prev.col === l.col && l.x0 > (para.bx ?? 0) + 4 && l.y - prev.y < lead * 1.6) {
+      const isParenNum = /^\(\d{1,3}\)\s+\S/.test(l.text.trim())
+      const isDotNum = /^\d{1,3}[.)]\s+\S/.test(l.text.trim()) && l.runs.length >= 2 && l.runs[1].x0 - l.runs[0].x1 > l.size * 0.7
+      if ((r === 'body' || r === 'text') && (isParenNum || isDotNum) && !['toc', 'index', 'bibliography', 'copyright'].includes(cur!.type)) {
+        closePara()
+        para = { kind: 'li', listKind: 'ol', first: k, segs: [], lastPage: l.page, bx: l.x0 }
+        appendLine(l, para)
+        continue
+      }
+      if (para?.kind === 'li' && (r === 'body' || r === 'text')) {
+        if (para.listKind !== 'outline' && prev && prev.page === l.page && prev.col === l.col && l.x0 > (para.bx ?? 0) + 4 && l.y - prev.y < lead * 1.6) {
           appendLine(l, para)
           continue
         }
@@ -2211,15 +2252,53 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     for (let i = 0; i < blocks.length; i++) {
       const b = blocks[i]
       if (b.kind === 'li') {
-        // consecutive items (a page marker may sit between two of them) are one list
-        const items: string[] = []
-        while (i < blocks.length && (blocks[i].kind === 'li' || (blocks[i].kind === 'raw' && blocks[i].html.startsWith('<span') && blocks[i + 1]?.kind === 'li'))) {
-          if (blocks[i].kind === 'li') items.push(`<li${dataB(blocks[i].b)}>${blocks[i].html}</li>`)
-          else items[items.length - 1] = items[items.length - 1].replace(/<\/li>$/, `${blocks[i].html}</li>`)
-          i++
+        const lk = b.listKind ?? 'bull'
+        // consecutive items of the same list kind (a page marker may sit between two of them) are one list
+        const run: Block[] = []
+        while (i < blocks.length && ((blocks[i].kind === 'li' && (blocks[i].listKind ?? 'bull') === lk) || (blocks[i].kind === 'raw' && blocks[i].html.startsWith('<span') && blocks[i + 1]?.kind === 'li' && (blocks[i + 1].listKind ?? 'bull') === lk))) {
+          run.push(blocks[i++])
         }
         i--
-        out.push(`<ul class="bull">\n${items.join('\n')}\n</ul>`)
+        if (lk === 'outline') {
+          let buf = '<ul class="outline">\n'
+          let depth = 0
+          let openLi = false
+          for (const x of run) {
+            if (x.kind === 'raw') {
+              if (openLi) buf += x.html
+              continue
+            }
+            const lvl = Math.max(0, Math.min(depth + 1, x.level ?? 0))
+            if (lvl > depth) {
+              if (!openLi) buf += '<li>'
+              buf += '\n<ul>\n'
+              depth++
+              openLi = false
+            } else if (lvl < depth) {
+              if (openLi) (buf += '</li>\n'), (openLi = false)
+              while (depth > lvl) (buf += '</ul>\n</li>\n'), depth--
+            } else if (openLi) {
+              buf += '</li>\n'
+              openLi = false
+            }
+            const db = dataB(x.b)
+            buf += db ? `<li><span${db}>${x.html}</span>` : `<li>${x.html}`
+            openLi = true
+          }
+          if (openLi) buf += '</li>\n'
+          while (depth > 0) (buf += '</ul>\n</li>\n'), depth--
+          buf += '</ul>'
+          out.push(buf)
+        } else {
+          const items: string[] = []
+          for (const x of run) {
+            if (x.kind === 'li') items.push(`<li${dataB(x.b)}>${x.html}</li>`)
+            else if (items.length) items[items.length - 1] = items[items.length - 1].replace(/<\/li>$/, `${x.html}</li>`)
+          }
+          const tag = lk === 'ol' ? 'ol class="num"' : 'ul class="bull"'
+          const close = lk === 'ol' ? 'ol' : 'ul'
+          out.push(`<${tag}>\n${items.join('\n')}\n</${close}>`)
+        }
         continue
       }
       if (b.kind === 'verse') {
