@@ -299,11 +299,10 @@ export function detectTables<L extends Line>(page: { width: number; height: numb
       const lastCol = run.map((r) => r[nC - 1].text.trim())
       if (lastCol.every((t) => /^\d{1,4}$|^[ivxlcdm]+$/i.test(t))) continue
       if (lines.filter((l) => /,\s*\d{1,4}(?:\s*[-–]\s*\d{1,4})?\.?$/.test(l.text.trim())).length > lines.length / 2) continue
-      // require either full-width lines elsewhere on the page spanning the gutter, or tight column starts (<=3 pt jitter)
+      // require >=2 full-width lines elsewhere on the page spanning the gutter (so a 2-column body page with a heading is never mistaken for a table)
       const gutterX = (colMaxX1[0] + colMinX0[1]) / 2
-      const hasFullWidth = free.some((l) => !lines.includes(l) && l.x0 < gutterX - 10 && l.x1 > gutterX + 10)
-      const tightStarts = Array.from({ length: nC }, (_, c) => Math.max(...run.map((r) => r[c].x0)) - colMinX0[c]).every((d) => d <= 3)
-      if (!hasFullWidth && !tightStarts) continue
+      const fullWidthCount = free.filter((l) => !lines.includes(l) && l.x0 < gutterX - 10 && l.x1 > gutterX + 10).length
+      if (fullWidthCount < 2) continue
       const x0 = colMinX0[0]
       const x1 = colMaxX1[nC - 1]
       const cols = [...colMinX0, x1]

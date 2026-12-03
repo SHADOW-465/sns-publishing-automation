@@ -9,7 +9,7 @@ import { unzip, text } from '../src/engine/zip.ts'
 import { analyzePdf } from '../src/engine/pdfepub/analyze.ts'
 import { buildPdfEpub } from '../src/engine/pdfepub/build.ts'
 import { coverFromSpread } from '../src/engine/pdfepub/cover.ts'
-import { rulesFor } from '../src/engine/epub/imprint.ts'
+import { DEFAULT_RULES } from '../src/engine/epub/imprint.ts'
 import { nodeRaster } from './raster-node.ts'
 import { epubcheck } from './epubcheck.ts'
 import { AUTOMATION, has, read } from './samples.ts'
@@ -47,7 +47,7 @@ test('print PDF → EPUB matches the hand-made Contemporary Ceramics EPUB', { sk
   try {
     applySpec(await openSpec({ client: book.meta.publisher, series: '', book: '9780719847127', kind: 'standard-epub' }))
     const cover = await coverFromSpread(pdfjs, read(resolve(DIR, 'Input/9780719847110_Contemporary Ceramics_FAW.pdf')), book.pages[0], nodeRaster, review, 1200)
-    const r = await buildPdfEpub(book, { styles: book.styles, meta: { ...book.meta, eisbn: '9780719847127', profile: 'standard' }, rules: rulesFor('en'), cover: { name: 'cover.jpg', data: cover } }, nodeRaster)
+    const r = await buildPdfEpub(book, { styles: book.styles, meta: { ...book.meta, eisbn: '9780719847127', profile: 'standard' }, rules: DEFAULT_RULES.en, cover: { name: 'cover.jpg', data: cover } }, nodeRaster)
     // pictures without a caption need a description from a person: the only error allowed here
     assert.deepEqual(r.review.filter((x) => x.level === 'error' && !/need a description/.test(x.msg)), [], 'no validation errors')
 

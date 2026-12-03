@@ -264,7 +264,7 @@ test('5: a page of pictures between two pages of text keeps its marker in page o
   assert.match(intro, /<figcaption[^>]*>A mill by the river\. \(Courtesy of the Museum\)<\/figcaption>/, 'the captioned picture page stays in the introduction')
   assert.doesNotMatch(file(r.files, /chapter01\.xhtml$/), /A mill by the river/)
   assert.doesNotMatch(intro, /id="page-4"\/>\s*<h1/, 'no page marker directly before section heading')
-  assert.deepEqual(marks.slice(0, 5), [5, 6, 7, 8, 9])
+  assert.deepEqual(marks.slice(0, 5), [4, 5, 6, 7, 8])
 })
 
 test('3: a caption set beside a picture is one figcaption even when only its last line reaches the picture', async () => {

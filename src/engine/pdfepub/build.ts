@@ -1458,6 +1458,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
             !centredRun &&
             xs.length >= 2 &&
             unit >= 10 &&
+            run.filter((x) => /^[\p{Lu}\d(•▪]/u.test(x.text.trim())).length >= run.length * 0.7 &&
             xs.every((v) => Math.abs(((v - xs[0]) / unit) - Math.round((v - xs[0]) / unit)) <= 0.25)
           if (regularGrid) {
             for (const x of run) outlineLine.set(x, Math.min(6, Math.max(0, Math.round((x.x0 - xs[0]) / unit))))

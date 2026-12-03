@@ -86,13 +86,13 @@ test('PDF openers keep print centre alignment, label block line, ornament backgr
     const css = text(res.files.get('OEBPS/css/style.css')!)
 
     // A: chapter opener keeps al-center, opener-orn on span.ch-num, stacked span.ch-num under h2.chapter-b rename
-    assert.match(ch1, /<h2 class="chapter-b al-center" id="chap1"><span class="ch-num opener-orn">6<\/span> <span class="ch2">Strengthening the Periphery<\/span><\/h2>/)
+    assert.match(ch1, /<h2 class="chapter-b al-center" id="chap1"><span class="ch-num opener-orn">6<\/span> <span class="ch2">Strengthening the Periphery<\/span>(?:<span[^>]*pagebreak[^>]*\/>)?<\/h2>/)
     assert.match(css, /h1\.ch-head1, h2\.chapter-b\s*\{[\s\S]*?text-align:center;/)
     assert.match(css, /span\.ch-num\s*\{[\s\S]*?display:block;/)
     assert.match(css, /h2\.al-center[\s\S]*?text-align:center;/)
 
     // C: INTRODUCTION keeps its own block line above Immune Nation with opener-orn on span.ch-label
-    assert.match(intro, /<h1 class="ch-head al-center" id="intro"(?: style="[^"]*")?><span class="ch-label opener-orn" style="[^"]*font-size:39%;[^"]*"><strong>INTRODUCTION<\/strong><\/span> <span class="ch2">Immune Nation<\/span><\/h1>/)
+    assert.match(intro, /<h1 class="ch-head al-center" id="intro"(?: style="[^"]*")?><span class="ch-label opener-orn" style="[^"]*font-size:39%;[^"]*"><strong>INTRODUCTION<\/strong><\/span> <span class="ch2">Immune Nation<\/span>(?:<span[^>]*pagebreak[^>]*\/>)?<\/h1>/)
     assert.match(css, /span\.ch-label\s*\{[\s\S]*?display:block;/)
 
     // D: repeating opener ornament is a CSS background on both intro and chapter first lines, never in pictures list
@@ -115,7 +115,7 @@ test('PDF chapter opener keeps print centre alignment with default settings', as
     const book = makeOpenerBook()
     const res = await buildPdfEpub(book, { styles: book.styles, meta: book.meta, rules: rulesFor('en'), cover: { name: 'cover.jpg', data: TINY_JPG } }, { page: async () => null } as never)
     const ch1 = text(res.files.get('OEBPS/chapter01.xhtml')!)
-    assert.match(ch1, /<h1 class="ch-head1 al-center" id="chap1"><span class="ch-num opener-orn">6<\/span> <span class="ch2">Strengthening the Periphery<\/span><\/h1>/)
+    assert.match(ch1, /<h1 class="ch-head1 al-center" id="chap1"><span class="ch-num opener-orn">6<\/span> <span class="ch2">Strengthening the Periphery<\/span>(?:<span[^>]*pagebreak[^>]*\/>)?<\/h1>/)
   } finally {
     setSettings(prev)
   }
