@@ -28,6 +28,10 @@ export interface PdfTypography {
   subhead2?: Align
   subheadFont?: string
   subhead2Font?: string
+  subheadMarginTop?: number
+  subheadMarginBottom?: number
+  subhead2MarginTop?: number
+  subhead2MarginBottom?: number
   extractSizePct: number
   chapterClass: string
   /** tag/class actually emitted for chapter openers when a client markup profile renames them */
@@ -48,6 +52,11 @@ export function pdfBookCss(brand: string, box: { panel: string }, t: PdfTypograp
   const chSize = t.chapterTitleSizePct ?? (t.chapterStacked ? 200 : 300)
   const subFont = t.subheadFont ?? 'sans-serif'
   const sub2Font = t.subhead2Font ?? subFont
+  const em = (n: number) => (n <= 0 ? '0' : `${n}em`)
+  const subTop = em(t.subheadMarginTop ?? 2)
+  const subBot = em(t.subheadMarginBottom ?? 1)
+  const sub2Top = em(t.subhead2MarginTop ?? 1.5)
+  const sub2Bot = em(t.subhead2MarginBottom ?? 0.2)
   const entryFont = t.contentsEntryFont ?? 'serif'
   const entryWeight = t.contentsEntryWeight ?? 'normal'
   const copyFont = t.copyrightFont ?? 'sans-serif'
@@ -112,8 +121,8 @@ ${numRule}
 span.ch-label { display: block; }
 ${titRule}
 p.ch-subtitle { font-family: ${t.chapterTitleFont}; font-size: 130%; margin: -1em 0 2em 0; text-indent: 0; text-align: ${t.chapterTitle}; }
-h1.subhead, h2.subhead { font-family: ${subFont}; font-size: 110%; font-weight: bold; margin: 2em 0 1em 0; text-align: ${t.subhead ?? 'left'}; color: ${brand}; page-break-after: avoid; }
-h2.subhead1, h3.subhead1 { font-family: ${sub2Font}; font-size: 100%; font-weight: bold; margin: 1.5em 0 0.2em 0; text-align: ${t.subhead2 ?? t.subhead ?? 'left'}; color: ${brand}; page-break-after: avoid; }
+h1.subhead, h2.subhead { font-family: ${subFont}; font-size: 110%; font-weight: bold; margin: ${subTop} 0 ${subBot} 0; text-align: ${t.subhead ?? 'left'}; color: ${brand}; page-break-after: avoid; }
+h2.subhead1, h3.subhead1 { font-family: ${sub2Font}; font-size: 100%; font-weight: bold; margin: ${sub2Top} 0 ${sub2Bot} 0; text-align: ${t.subhead2 ?? t.subhead ?? 'left'}; color: ${brand}; page-break-after: avoid; }
 h1.ded-h, h1.ack-h { font-family: ${bodyFont}; font-size: 100%; font-weight: bold; margin: 2em 0 0.2em 0; text-align: left; }
 p.ded-1, p.ack1 { font-family: ${bodyFont}; font-size: 90%; margin: 0.2em 0 0 0; text-indent: 0; text-align: left; }
 
@@ -121,6 +130,7 @@ p.ded-1, p.ack1 { font-family: ${bodyFont}; font-size: 90%; margin: 0.2em 0 0 0;
 p.noindent { font-family: ${bodyFont}; text-align: ${bodyAlign}; margin: 0; text-indent: 0; }
 p.indent { font-family: ${bodyFont}; text-align: ${bodyAlign}; margin: 0; text-indent: 1.5em; }
 p.hang { font-family: ${bodyFont}; text-align: left; margin: 0 0 0 1.5em; text-indent: -1.5em; }
+p.space-before { margin-top: 1em; }
 span.dropcap { font-family: sans-serif; font-size: 400%; float: left; margin: -0.15em 0.05em -0.31em 0; font-weight: normal; line-height: 1; color: #999693; }
 p.extract1 { margin: 1em 1.5em; text-indent: 0; text-align: left;${t.extractSizePct < 100 ? ` font-size: ${t.extractSizePct}%;` : ''} }
 p.extractt { margin: 1em 1.5em 0 1.5em; text-indent: 0; text-align: left;${t.extractSizePct < 100 ? ` font-size: ${t.extractSizePct}%;` : ''} }

@@ -11,8 +11,8 @@ const COVER = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ
 export interface F { serif: PDFFont; bold: PDFFont; italic: PDFFont; sans: PDFFont }
 const WORDS = 'the work of the field and the people who lived there shaped the history of the place for many years'.split(' ')
 
-/** filler body pages 1..n (60 pt margin, 11 pt, 13 pt lead, 30 lines), then the pages `draw` adds; returns every xhtml joined */
-export async function htmlOf(draw: (add: () => PDFPage, f: F) => void, filler = 6): Promise<string> {
+/** filler body pages 1..n (60 pt margin, 11 pt, 13 pt lead, 30 lines), then the pages `draw` adds; returns xhtml + css */
+export async function epubOf(draw: (add: () => PDFPage, f: F) => void, filler = 6): Promise<{ html: string; css: string; files: Map<string, Uint8Array> }> {
   const doc = await PDFDocument.create()
   const f: F = { serif: await doc.embedFont(StandardFonts.TimesRoman), bold: await doc.embedFont(StandardFonts.HelveticaBold), italic: await doc.embedFont(StandardFonts.TimesRomanItalic), sans: await doc.embedFont(StandardFonts.Helvetica) }
   for (let i = 0; i < filler; i++) {
@@ -24,5 +24,12 @@ export async function htmlOf(draw: (add: () => PDFPage, f: F) => void, filler = 
   draw(() => doc.addPage([400, 600]), f)
   const book = await analyzePdf(pdfjs, await doc.save(), nodeRaster)
   const r = await buildPdfEpub(book, { styles: book.styles, meta: { ...book.meta, title: 'T', authors: 'A. Autor', eisbn: '9780306406157', language: 'en' }, rules: rulesFor('none'), cover: { name: 'cover.png', data: COVER } }, nodeRaster)
-  return [...r.files].filter(([p]) => p.endsWith('.xhtml')).map(([, d]) => text(d)).join('\n')
+  const html = [...r.files].filter(([p]) => p.endsWith('.xhtml')).map(([, d]) => text(d)).join('\n')
+  const css = [...r.files].filter(([p]) => p.endsWith('.css')).map(([, d]) => text(d)).join('\n')
+  return { html, css, files: r.files }
+}
+
+/** filler body pages 1..n (60 pt margin, 11 pt, 13 pt lead, 30 lines), then the pages `draw` adds; returns every xhtml joined */
+export async function htmlOf(draw: (add: () => PDFPage, f: F) => void, filler = 6): Promise<string> {
+  return (await epubOf(draw, filler)).html
 }

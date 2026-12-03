@@ -514,6 +514,46 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     const titleLines = book.pages.flatMap((p) => p.lines.filter((l) => roleOf(l) === 'title'))
     const sub1Lines = book.pages.flatMap((p) => p.lines.filter((l) => roleOf(l) === 'subhead'))
     const sub2Lines = book.pages.flatMap((p) => p.lines.filter((l) => roleOf(l) === 'subhead2'))
+    // measured vertical margins (extra space beyond one normal line step) for each subhead level across body pages
+    const skipPages = new Set<number>([...book.front, ...(book.imprintPage !== undefined ? [book.imprintPage] : []), ...(book.contents?.pages ?? [])])
+    const headingMargins = (target: 'subhead' | 'subhead2') => {
+      const tops: number[] = []
+      const bots: number[] = []
+      for (const p of book.pages) {
+        if (skipPages.has(p.index)) continue
+        const ls = p.lines.filter((l) => l.text.trim() && !l.skip).sort((a, b) => a.y - b.y)
+        for (let i = 0; i < ls.length; i++) {
+          const l = ls[i]
+          if (roleOf(l) !== target) continue
+          const overlap = (a: PLine, b: PLine) => Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > 0
+          let prev: PLine | undefined
+          for (let j = i - 1; j >= 0; j--) if (overlap(ls[j], l)) { prev = ls[j]; break }
+          let next: PLine | undefined
+          for (let j = i + 1; j < ls.length; j++) if (overlap(ls[j], l)) { next = ls[j]; break }
+          if (prev && !(roleOf(prev) === target && l.y - prev.y < Math.max(l.size, prev.size) * 1.6)) {
+            const extra = Math.max(0, (l.base - prev.base) - book.lead)
+            tops.push(extra / Math.max(1, l.size))
+          }
+          if (next && !(roleOf(next) === target && next.y - l.y < Math.max(l.size, next.size) * 1.6)) {
+            const extra = Math.max(0, (next.base - l.base) - book.lead)
+            bots.push(extra / Math.max(1, l.size))
+          }
+        }
+      }
+      const med = (xs: number[]) => {
+        if (xs.length < 2) return undefined
+        const s = xs.slice().sort((a, b) => a - b)
+        return s[Math.floor(s.length / 2)]
+      }
+      const mt = med(tops)
+      const mb = med(bots)
+      return {
+        top: mt !== undefined ? Math.min(3.5, Math.max(0.4, Math.round(mt * 10) / 10)) : undefined,
+        bottom: mb !== undefined ? (mb < 0.15 ? 0 : Math.min(2.5, Math.round(mb * 10) / 10)) : undefined,
+      }
+    }
+    const sub1M = headingMargins('subhead')
+    const sub2M = headingMargins('subhead2')
     // stacked chapter opener: chapter number sits on its own line above the chapter title on at least half of opener pages
     let stacked = 0
     let openerPairs = 0
@@ -543,6 +583,10 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       subhead2: lineAlignment(book.pages, (l) => roleOf(l) === 'subhead2'),
       subheadFont: stackOf(sub1Lines),
       subhead2Font: stackOf(sub2Lines),
+      subheadMarginTop: sub1M.top,
+      subheadMarginBottom: sub1M.bottom,
+      subhead2MarginTop: sub2M.top,
+      subhead2MarginBottom: sub2M.bottom,
       copyright: st.copyrightAlign === 'print' ? lineAlignment(book.pages.filter((p) => p.index === book.imprintPage), (l) => !!l.imprint) : st.copyrightAlign,
       extractSizePct: st.extractSizePct,
       chapterClass: st.pdfChapterClass,
@@ -805,7 +849,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   }
 
   // ---------------------------------------------------------------- paragraphs
-  type Para = { kind: 'body' | 'extract' | 'text' | 'caption' | 'hang' | 'li' | 'verse'; first: string; segs: Seg[]; last?: PLine; lastPage: number; dropcap?: string; cont?: boolean; /** a hanging-indent entry: flush first line, turnovers set in */ hang?: boolean; bx?: number; n?: number; ls?: PLine[] }
+  type Para = { kind: 'body' | 'extract' | 'text' | 'caption' | 'hang' | 'li' | 'verse'; first: string; segs: Seg[]; last?: PLine; lastPage: number; dropcap?: string; cont?: boolean; /** a hanging-indent entry: flush first line, turnovers set in */ hang?: boolean; /** blank line above this paragraph in print */ spaceBefore?: boolean; bx?: number; n?: number; ls?: PLine[] }
   let para: Para | null = null
   let pending = '' // page marker waiting for the next text
   let tableCount = 0
@@ -887,7 +931,8 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       const defaultAlign = cls === 'indent' || cls === 'noindent' ? (typo.body === 'justify' ? 'justify' : 'left') : 'left'
       // override class alignment when print clearly centres or right-aligns a paragraph (epigraphs, attributions, centred notes)
       const alCls = measured && measured !== defaultAlign && (measured === 'center' || measured === 'right') ? ` al-${measured}` : ''
-      sec.blocks.push({ kind: 'p', cls: cls + alCls, html, b: blockIds(p.ls) })
+      const spCls = p.spaceBefore ? ' space-before' : ''
+      sec.blocks.push({ kind: 'p', cls: cls + alCls + spCls, html, b: blockIds(p.ls) })
     }
     for (const f of due.filter((x) => !early(x))) sec.blocks.push({ kind: 'raw', html: f.html })
   }
@@ -1499,7 +1544,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       }
       const next = ordered.slice(i + 1).find((x) => roleOf(x) === r)
       const nk = next && !/^[•▪●◦■·]\s*\S/.test(next.text.trim()) ? kindOf(next) : 'flush' // a list item is not the second line of an extract
-      const sameFlow = prev && prev.page === l.page && prev.col === l.col
+      const sameFlow: boolean = !!prev && prev.page === l.page && prev.col === l.col
       const gap = sameFlow && l.y - prev!.y > lead * 1.45
       const kind: Para['kind'] = r === 'caption' ? 'caption' : cur!.type === 'bibliography' ? 'hang' : r === 'body' ? 'body' : 'text'
       let start = !para || gap || (kind === 'caption' && l.marker) || (para.kind !== kind && !(para.kind === 'extract' && kind === 'body'))
@@ -1557,6 +1602,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         start = false
       }
       if (start) {
+        const spaceBefore: boolean = !!prev && sameFlow && l.y - prev.y >= lead * 1.8 && (kind === 'body' || kind === 'text' || kind === 'hang')
         closePara()
         // the box that sits above this line goes in before the paragraph that starts under it
         if (boxFirst && cur) {
@@ -1564,7 +1610,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
           for (const f of above) cur.blocks.push({ kind: 'raw', html: f.html })
           floats = floats.filter((f) => !above.includes(f))
         }
-        para = { kind: asExtract ? 'extract' : kind, first: k, segs: [], lastPage: l.page, cont }
+        para = { kind: asExtract ? 'extract' : kind, first: k, segs: [], lastPage: l.page, cont, ...(spaceBefore ? { spaceBefore: true } : {}) }
       }
       appendLine(l, para!)
     }
