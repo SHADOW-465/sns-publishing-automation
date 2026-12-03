@@ -294,6 +294,9 @@ export function detectTables<L extends Line>(page: { width: number; height: numb
         if (colMaxX1[c] + 6 >= colMinX0[c + 1]) { ok = false; break }
       }
       if (!ok) continue
+      // a column where half the lines (two at least) are long (7+ words) is running text beside a list or another column (recipe method beside its ingredients), not table cells
+      const flows = (c: number) => { const long = run.filter((r) => r[c].text.trim().split(/\s+/).length >= 7).length; return long >= 2 && long >= run.length * 0.5 }
+      if (Array.from({ length: nC }, (_, c) => c).some(flows)) continue
       const lines = run.flat()
       // skip TOC (last column all bare page numbers) and index (lines ending in page numbers)
       const lastCol = run.map((r) => r[nC - 1].text.trim())
