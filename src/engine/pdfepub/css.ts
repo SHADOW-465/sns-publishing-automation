@@ -29,6 +29,8 @@ export interface PdfTypography {
   subhead2?: Align
   subheadFont?: string
   subhead2Font?: string
+  subheadWeight?: 'normal' | 'bold' | '500'
+  subhead2Weight?: 'normal' | 'bold' | '500'
   subheadMarginTop?: number
   subheadMarginBottom?: number
   subhead2MarginTop?: number
@@ -54,6 +56,9 @@ export function pdfBookCss(brand: string, box: { panel: string }, t: PdfTypograp
   const chSize = t.chapterTitleSizePct ?? (t.chapterStacked ? 200 : 300)
   const subFont = t.subheadFont ?? 'sans-serif'
   const sub2Font = t.subhead2Font ?? subFont
+  const subWeight = t.subheadWeight ?? 'bold'
+  const sub2Weight = t.subhead2Weight ?? 'bold'
+  const hyph = bodyAlign === 'justify' ? ' hyphens: auto; -epub-hyphens: auto;' : ''
   const em = (n: number) => (n <= 0 ? '0' : `${n}em`)
   const subTop = em(t.subheadMarginTop ?? 2)
   const subBot = em(t.subheadMarginBottom ?? 1)
@@ -74,7 +79,7 @@ export function pdfBookCss(brand: string, box: { panel: string }, t: PdfTypograp
     ? `span.${t.titleClass} { font-family: ${t.chapterTitleFont}; font-weight: ${chWeight}; }`
     : `span.${t.titleClass} { font-family: sans-serif; font-size: 60%; vertical-align: middle; border-bottom: 5px solid ${brand}; }`
   return `@page { margin: 14pt 0pt 16pt 0pt; }
-body { margin: 0 auto; padding: 0.75em 5%; font-family: ${bodyFont}; }
+body { margin: 0 auto; padding: 0.75em 5%; font-family: ${bodyFont}; font-size: 1em; }
 img { max-width: 100%; max-height: 100%; }
 a { text-decoration: underline; }
 sup { font-size: 70%; vertical-align: super; line-height: 0; }
@@ -123,15 +128,15 @@ ${numRule}
 span.ch-label { display: block; }
 ${titRule}
 p.ch-subtitle { font-family: ${t.chapterTitleFont}; font-size: 130%; margin: -1em 0 2em 0; text-indent: 0; text-align: ${t.chapterTitle}; }
-h1.subhead, h2.subhead { font-family: ${subFont}; font-size: 110%; font-weight: bold; margin: ${subTop} 0 ${subBot} 0; text-align: ${t.subhead ?? 'left'}; color: ${brand}; page-break-after: avoid; }
-h2.subhead1, h3.subhead1 { font-family: ${sub2Font}; font-size: 100%; font-weight: bold; margin: ${sub2Top} 0 ${sub2Bot} 0; text-align: ${t.subhead2 ?? t.subhead ?? 'left'}; color: ${brand}; page-break-after: avoid; }
+h1.subhead, h2.subhead { font-family: ${subFont}; font-size: 110%; font-weight: ${subWeight}; margin: ${subTop} 0 ${subBot} 0; text-align: ${t.subhead ?? 'left'}; color: ${brand}; page-break-after: avoid; }
+h2.subhead1, h3.subhead1 { font-family: ${sub2Font}; font-size: 100%; font-weight: ${sub2Weight}; margin: ${sub2Top} 0 ${sub2Bot} 0; text-align: ${t.subhead2 ?? t.subhead ?? 'left'}; color: ${brand}; page-break-after: avoid; }
 h1.ded-h, h1.ack-h { font-family: ${bodyFont}; font-size: 100%; font-weight: bold; margin: 2em 0 0.2em 0; text-align: left; }
 p.ded-1, p.ack1 { font-family: ${bodyFont}; font-size: 90%; margin: 0.2em 0 0 0; text-indent: 0; text-align: left; }
 
 /* text */
-p.noindent { font-family: ${bodyFont}; text-align: ${bodyAlign}; margin: 0; text-indent: 0; }
-p.indent { font-family: ${bodyFont}; text-align: ${bodyAlign}; margin: 0; text-indent: 1.5em; }
-p.hang { font-family: ${bodyFont}; text-align: left; margin: 0 0 0 1.5em; text-indent: -1.5em; }
+p.noindent { font-family: ${bodyFont}; font-size: 1em; text-align: ${bodyAlign}; margin: 0; text-indent: 0;${hyph} }
+p.indent { font-family: ${bodyFont}; font-size: 1em; text-align: ${bodyAlign}; margin: 0; text-indent: 1.5em;${hyph} }
+p.hang { font-family: ${bodyFont}; font-size: 1em; text-align: left; margin: 0 0 0 1.5em; text-indent: -1.5em; }
 p.space-before { margin-top: 1em; }
 span.dropcap { font-family: sans-serif; font-size: 400%; float: left; margin: -0.15em 0.05em -0.31em 0; font-weight: normal; line-height: 1; color: #999693; }
 p.extract1 { margin: 1em 1.5em; text-indent: 0; text-align: left;${t.extractSizePct < 100 ? ` font-size: ${t.extractSizePct}%;` : ''} }

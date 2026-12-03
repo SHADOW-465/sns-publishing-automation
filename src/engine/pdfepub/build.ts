@@ -552,6 +552,12 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         bottom: mb !== undefined ? (mb < 0.15 ? 0 : Math.min(2.5, Math.round(mb * 10) / 10)) : undefined,
       }
     }
+    const headingWeightOf = (ls: PLine[]): 'normal' | 'bold' | '500' => {
+      if (!ls.length) return 'bold'
+      if (ls.filter((l) => l.runs.some((r) => r.bold)).length >= ls.length * 0.5) return 'bold'
+      if (ls.filter((l) => /(?:^|[-_ ])(?:med|medium)\b/i.test(l.font)).length >= ls.length * 0.5) return '500'
+      return 'normal'
+    }
     const sub1M = headingMargins('subhead')
     const sub2M = headingMargins('subhead2')
     // stacked chapter opener: chapter number sits on its own line above the chapter title on at least half of opener pages
@@ -584,6 +590,8 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       subhead2: lineAlignment(book.pages, (l) => roleOf(l) === 'subhead2'),
       subheadFont: stackOf(sub1Lines),
       subhead2Font: stackOf(sub2Lines),
+      subheadWeight: headingWeightOf(sub1Lines),
+      subhead2Weight: headingWeightOf(sub2Lines),
       subheadMarginTop: sub1M.top,
       subheadMarginBottom: sub1M.bottom,
       subhead2MarginTop: sub2M.top,
