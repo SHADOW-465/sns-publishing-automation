@@ -107,11 +107,22 @@ export interface Rule {
   p: number
 }
 
+export interface OrnamentBox {
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+  /** true when the ornament stood alone on its line (between paragraphs/sections or in TOC) */
+  solo: boolean
+}
+
 export interface PageLayout {
   /** the drawn lines of the page (table borders, rules) */
   rules?: { h: Rule[]; v: Rule[] }
   /** small tinted rectangles (a shaded table header cell) */
   shades?: FillBox[]
+  /** ornament-font glyphs dropped from text lines (kept for decorative rendering and paragraph breaks) */
+  ornaments?: OrnamentBox[]
   index: number // 0-based page (a spread counts as two pages)
   /** 0-based PDF page this page was read from, and which half of a spread it is */
   src?: number
@@ -427,6 +438,7 @@ export async function pageLayout(pdfjs: Any, page: Any, index: number, opts: { /
   } else items.push(...horizontal)
   items.sort((p, q) => p.base - q.base || p.x - q.x)
   const lines: Line[] = []
+  const ornaments: OrnamentBox[] = []
   const rows: Item[][] = []
   let row: Item[] = []
   const flushRow = () => {
@@ -470,16 +482,20 @@ export async function pageLayout(pdfjs: Any, page: Any, index: number, opts: { /
     emit()
   }
 
-  return { index, width: pageW, height: pageH, xOrigin: turned ? undefined : vx0, yOrigin: turned ? undefined : H, lines: markUnderlines(liftScripts(lines.filter((l) => l.text.trim() || l.marker)), rules.h), images, fills, ...(masks.length ? { masks } : {}), rules, shades, drawings, sideways: turned ? [] : sideways, scTokens: smallCapTokens(glyphChunks(ops, OPS)), scChunks: opts.glyphs ? glyphChunks(ops, OPS).map((c) => ({ ...c, font: c.font ? fontOf(c.font) : undefined })) : undefined }
+  return { index, width: pageW, height: pageH, xOrigin: turned ? undefined : vx0, yOrigin: turned ? undefined : H, lines: markUnderlines(liftScripts(lines.filter((l) => l.text.trim() || l.marker)), rules.h), images, fills, ...(masks.length ? { masks } : {}), ...(ornaments.length ? { ornaments } : {}), rules, shades, drawings, sideways: turned ? [] : sideways, scTokens: smallCapTokens(glyphChunks(ops, OPS)), scChunks: opts.glyphs ? glyphChunks(ops, OPS).map((c) => ({ ...c, font: c.font ? fontOf(c.font) : undefined })) : undefined }
 
   function makeLine(its: Item[]): Line {
     const runs: Run[] = []
     let marker = false
+    const ornHere: Item[] = []
     // letter-spaced display type: the spaces pdf.js put between the letters go, a word space is a much wider gap
     const spaced = letterSpaced(its)
     const wordGap = spaced ? 0.35 : 0.12
     for (const it of its) {
-      if (isOrnamentFont(it.font)) continue
+      if (isOrnamentFont(it.font)) {
+        if (it.str.trim()) ornHere.push(it)
+        continue
+      }
       if (DINGBAT.test(it.font)) {
         if (!runs.length) marker = true
         continue
@@ -497,6 +513,16 @@ export async function pageLayout(pdfjs: Any, page: Any, index: number, opts: { /
         if (last && it.x - last.x1 > it.size * wordGap && !/\s$/.test(last.text) && !/^\s/.test(text)) last.text += ' '
         runs.push({ text, x0: it.x, x1: it.x1, font: it.font, size: it.size, bold: isBoldFont(it.font), italic: isItalicFont(it.font), scFont: isSmallCapsFont(it.font) || undefined, base: it.base })
       }
+    }
+    if (ornHere.length) {
+      const solo = runs.length === 0
+      ornaments.push({
+        x0: Math.min(...ornHere.map((o) => o.x)),
+        y0: Math.min(...ornHere.map((o) => o.base - o.size)),
+        x1: Math.max(...ornHere.map((o) => o.x1)),
+        y1: Math.max(...ornHere.map((o) => o.base)),
+        solo,
+      })
     }
     // dominant font = most characters
     const weight = new Map<string, number>()

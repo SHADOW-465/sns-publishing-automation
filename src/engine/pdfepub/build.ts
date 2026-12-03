@@ -1211,7 +1211,59 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     const inTable = new Set<PLine>(tables.flatMap((t) => t.lines))
     const tableAt = new Map<PLine, PdfTable<PLine>>(tables.map((t) => [[...t.lines].sort((a, b) => a.y - b.y || a.x0 - b.x0)[0], t]))
     const capLines = new Set([...used].flatMap((g) => g.lines))
-    const flow = lines.filter((l) => !inBox.has(l) && (!inTable.has(l) || tableAt.has(l)) && !capLines.has(l))
+    // labelled figures: when >=2 non-body text lines lie inside a raster's bbox, bake the bbox (raster + labels + vectors) into the figure and omit those lines from flow
+    const inFigureLines = new Set<PLine>()
+    for (const im of pics) {
+      if (im.x1 - im.x0 < 60 || im.y1 - im.y0 < 60) continue
+      if ((im.x1 - im.x0) * (im.y1 - im.y0) > page.width * page.height * 0.75) continue
+      const inner = lines.filter((l) => {
+        if (capLines.has(l) || inBox.has(l) || inTable.has(l)) return false
+        if (roleOf(l) === 'body' && Math.abs(l.size - book.bodySize) < 0.5) return false
+        const cx = (l.x0 + l.x1) / 2
+        const cy = l.y + l.size / 2
+        return cx >= im.x0 - 2 && cx <= im.x1 + 2 && cy >= im.y0 - 2 && cy <= im.y1 + 2
+      })
+      if (inner.length < 2) continue
+      const vx0 = page.xOrigin ?? 0
+      const rect = { x0: Math.max(0, im.x0 - vx0 - 4), y0: Math.max(0, im.y0 - 4), x1: Math.min(page.width, im.x1 - vx0 + 4), y1: Math.min(page.height, im.y1 + 4) }
+      try {
+        const pdfPage = await book.doc.getPage((page.src ?? page.index) + 1)
+        const baked = await raster.page(pdfPage, Math.min(settings().imageMaxPx, Math.max(120, Math.round((rect.y1 - rect.y0) * settings().imageDpi / 72))), rect)
+        pdfPage.cleanup()
+        if (baked) {
+          im.jpeg = baked
+          for (const l of inner) {
+            inFigureLines.add(l)
+            dropped.push(l.text)
+            for (const r of l.runs) if (r.sc && r.text.trim()) smallCapsRuns = Math.max(0, smallCapsRuns - 1)
+          }
+          flagLines(inner, { inFigure: true })
+        }
+      } catch {
+        // keep original raster and live text if rasterisation is unavailable
+      }
+    }
+    const flow = lines.filter((l) => !inBox.has(l) && (!inTable.has(l) || tableAt.has(l)) && !capLines.has(l) && !inFigureLines.has(l))
+    // standalone ornament glyphs in the body band (e.g. decorative divider between bios or sections): rasterise as decorative img
+    const bodyOrns = (page.ornaments ?? []).filter((o) => o.solo && o.y0 > page.height * 0.13 && o.y1 < page.height * 0.87 && o.x1 - o.x0 >= 4 && o.y1 - o.y0 >= 4)
+    if (bodyOrns.length) {
+      const vx0 = page.xOrigin ?? 0
+      try {
+        const pdfPage = await book.doc.getPage((page.src ?? page.index) + 1)
+        for (const [oi, o] of bodyOrns.entries()) {
+          const pad = 2
+          const rect = { x0: Math.max(0, o.x0 - vx0 - pad), y0: Math.max(0, o.y0 - pad), x1: Math.min(page.width, o.x1 - vx0 + pad), y1: Math.min(page.height, o.y1 + pad) }
+          const png = await raster.page(pdfPage, Math.max(48, Math.round((rect.y1 - rect.y0) * 3)), rect, 'png').catch(() => null)
+          if (!png) continue
+          const path = `images/orn-${printNo(page.index)}${oi ? `-${oi + 1}` : ''}.png`
+          images.push({ path, data: png })
+          floats.push({ page: page.index, opener: false, anchorY: o.y0, html: `<p class="ornament"><img alt="" role="presentation" src="${path}"/></p>` })
+        }
+        pdfPage.cleanup()
+      } catch {
+        // skip ornament rasterisation if unavailable
+      }
+    }
     const hasText = flow.length > 0
 
     // page marker: goes with the first text of the page, or with its first picture/box
@@ -1258,16 +1310,25 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         page: { width: page.width, figures: onPage }, text: page.lines.some((l) => !capLines.has(l) && Math.min(l.x1, im.x1 + 2) - Math.max(l.x0, im.x0 - 2) >= (l.x1 - l.x0) * 0.5 && l.y >= im.y0 - 2 && l.y + l.size <= im.y1 + 2),
       })
       pictures.push({ path: name, alt: choice.alt, caption: capText, decorative: choice.decorative, longDesc: choice.longDesc, source: choice.source, approved: choice.approved })
-      const { img, extra } = pdfImgHtml(name, choice, '', meta.language, imageWidthPct(im.x1 - im.x0, bodyColWidth))
-      const f = figureWrap('img_cont')
+      const wPct = imageWidthPct(im.x1 - im.x0, bodyColWidth)
+      const besideLeft = flow.filter((l) => l.y + l.size > im.y0 && l.y < im.y1 && l.x1 <= im.x0 + 6)
+      const besideRight = flow.filter((l) => l.y + l.size > im.y0 && l.y < im.y1 && l.x0 >= im.x1 - 6)
+      const sideFloat: 'float-right' | 'float-left' | undefined =
+        !opener && im.x1 - im.x0 < bodyColWidth * 0.65
+          ? (besideLeft.length >= 2 ? 'float-right' : besideRight.length >= 2 ? 'float-left' : undefined)
+          : undefined
+      const { img, extra } = pdfImgHtml(name, choice, '', meta.language, sideFloat ? undefined : wPct)
+      const f = figureWrap(sideFloat ?? 'img_cont')
+      const openFig = sideFloat && wPct ? f.open.replace('<figure ', `<figure style="width:${wPct}%;" `) : f.open
       const chartCap = g ? CHART_CAP.test(g.lines.map((l) => l.text).join(' ')) : false
       const capHtml = caption ? f.caption('caption1', caption).replace(/^(<figcaption|<p)\b/, `$1${dataB(blockIds(g!.lines))}`) : ''
+      const sideAnchorY = sideFloat === 'float-right' ? besideLeft[0].y : sideFloat === 'float-left' ? besideRight[0].y : undefined
       floats.push({
         page: page.index,
         opener,
-        anchorY: opener ? undefined : chartCap && g ? g.y0 : im.y0,
+        anchorY: opener ? undefined : sideAnchorY ?? (chartCap && g ? g.y0 : im.y0),
         pic: { box: im, parts: partsOf.get(im) ?? [im] },
-        html: `${f.open}\n<p class="image_Container">${k === 0 ? pageMarker : ''}${img}</p>${capHtml ? `\n${capHtml}` : ''}${extra}\n${f.close}`,
+        html: `${openFig}\n<p class="image_Container">${k === 0 ? pageMarker : ''}${img}</p>${capHtml ? `\n${capHtml}` : ''}${extra}\n${f.close}`,
       })
     })
     if (pics.length) pageMarker = ''
@@ -1595,7 +1656,8 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       const next = ordered.slice(i + 1).find((x) => roleOf(x) === r)
       const nk = next && !/^[•▪●◦■·]\s*\S/.test(next.text.trim()) ? kindOf(next) : 'flush' // a list item is not the second line of an extract
       const sameFlow: boolean = !!prev && prev.page === l.page && prev.col === l.col
-      const gap = sameFlow && l.y - prev!.y > lead * 1.45
+      const ornBetween = sameFlow && bodyOrns.some((o) => o.y0 > prev!.y && o.y1 < l.y + l.size)
+      const gap = sameFlow && (l.y - prev!.y > lead * 1.45 || ornBetween)
       const kind: Para['kind'] = r === 'caption' ? 'caption' : cur!.type === 'bibliography' ? 'hang' : r === 'body' ? 'body' : 'text'
       let start = !para || gap || (kind === 'caption' && l.marker) || (para.kind !== kind && !(para.kind === 'extract' && (kind === 'body' || kind === 'text')))
       let asExtract = false
@@ -1748,9 +1810,16 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         const pageTextLower = p.lines.map((l) => l.text).join(' ').toLowerCase()
         const pubName = meta.publisher.trim()
         let pubLogoUsed = !pubName || pageTextLower.includes(pubName.toLowerCase())
+        let titleFramePath: string | undefined
         for (const [k, im] of p.images.filter((x) => x.jpeg).entries()) {
           const path = `images/${stem}-${k + 1}.jpg`
           images.push({ path, data: im.jpeg! })
+          // a full-page botanical/decorative frame on a text title page sits behind the text via CSS background-image
+          if (type === 'title' && !titleFramePath && (im.x1 - im.x0) * (im.y1 - im.y0) >= p.width * p.height * 0.65) {
+            titleFramePath = path
+            pictures.push({ path, alt: '', caption: '', decorative: true, longDesc: '', source: 'spec', approved: true })
+            continue
+          }
           const isVectorLogo = type === 'title' && im.id.startsWith('vector-') && im.y0 > p.height * 0.5 && !pubLogoUsed
           let choice: AltChoice
           if (isVectorLogo && !input.alt?.[path]) {
@@ -1819,7 +1888,11 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
             pdfPage.cleanup()
           }
         }
-        front.push({ type, stem, title: [], headRole: 'title', blocks: titleText(once(p.lines), mk, p.width, art).map((html) => ({ kind: 'raw' as const, html })), raw: [], nav: type === 'halftitle' ? L.halftitle : L.title })
+        const titleBlocks = titleText(once(p.lines), mk, p.width, art)
+        const wrappedTitle = titleFramePath
+          ? [`<div class="title-frame" style="background-image:url(${titleFramePath});">\n${titleBlocks.join('\n')}\n</div>`]
+          : titleBlocks
+        front.push({ type, stem, title: [], headRole: 'title', blocks: wrappedTitle.map((html) => ({ kind: 'raw' as const, html })), raw: [], nav: type === 'halftitle' ? L.halftitle : L.title })
         continue
       }
       flagLines(p.lines, { titlePicture: true })

@@ -149,6 +149,11 @@ p.verse.al-right, p.verse-end.al-right { text-align: right; }
 
 /* pictures */
 figure.img_cont { margin: 1em 0; text-align: center; page-break-inside: avoid; }
+figure.float-right { float: right; margin: 0.3em 0 0.6em 1em; text-align: center; page-break-inside: avoid; }
+figure.float-left { float: left; margin: 0.3em 1em 0.6em 0; text-align: center; page-break-inside: avoid; }
+p.ornament { text-align: center; margin: 0.8em 0; text-indent: 0; }
+p.ornament img { height: 1.1em; width: auto; }
+div.title-frame { background-size: contain; background-position: center; background-repeat: no-repeat; padding: 2.5em 1.5em; }
 p.image_Container { text-align: center; margin: 0.5em 0; text-indent: 0; }
 figcaption.caption1, p.caption1 { font-family: ${capFont}; font-size: 80%; margin: 0.5em 0 0 0; text-indent: 0; text-align: left; }
 
