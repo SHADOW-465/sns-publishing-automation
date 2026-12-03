@@ -179,6 +179,8 @@ const GONE: Record<string, (st: Structure, i: number, o: UaOptions) => boolean> 
   // image17, image19: the star ornament had no Figure; the client's layer asks for ornaments as figures and it is one, in the order
   'sacgeo p40': (st, i, o) => o.ornaments === 'figure' && st.figures.some((f) => f.page === i && f.ornament && !!f.node),
   'sacgeo p43': (st, i, o) => o.ornaments === 'figure' && st.figures.some((f) => f.page === i && f.ornament && !!f.node),
+  // image24: the chapter subheading in the notes was tagged P; the page now tags its title and two subheads (one of them this one) as headings
+  'sacgeo p274': (st, i) => st.headings.filter((h) => h.lines.some((l) => l.page === i)).length >= 3,
 }
 const evalSet = loadEvalSet()
 

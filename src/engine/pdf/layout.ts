@@ -462,8 +462,8 @@ export async function pageLayout(pdfjs: Any, page: Any, index: number, opts: { /
     for (const it of r) {
       const prev = cur[cur.length - 1]
       // a gap wider than one em is a column gutter (index columns sit ~1.2em apart), not a word space
-      // the gap a raised or lowered piece (M^pro) leaves is not a gutter: the line goes on past it
-      const scriptBetween = (a: Item, b: Item) => items.some((s) => s !== a && s !== b && s.str.trim().length <= SCRIPT_MAX && s.size <= Math.min(a.size, b.size) * 0.82 && s.x >= a.x1 - 1 && s.x1 <= b.x + 1 && Math.abs(s.base - a.base) <= a.size * 0.6 && Math.abs(s.base - a.base) >= Math.max(0.6, a.size * 0.08))
+      // the gap a raised or lowered piece (M^pro) leaves is not a gutter: the line goes on past it. A raised note call (digits, symbols) between sentences stays its own line.
+      const scriptBetween = (a: Item, b: Item) => items.some((s) => s !== a && s !== b && s.str.trim() && s.str.trim().length <= SCRIPT_MAX && s.size <= Math.min(a.size, b.size) * 0.82 && s.x >= a.x1 - 1 && s.x1 <= b.x + 1 && Math.abs(s.base - a.base) <= a.size * 0.6 && Math.abs(s.base - a.base) >= Math.max(0.6, a.size * 0.08) && !(s.base < a.base && /^[\d*†‡§]+$/.test(s.str.trim())))
       if (prev && (it.x - prev.x1 > Math.max(prev.size, it.size) * 1.0 || gutters.some((g) => prev.x1 <= g && it.x >= g)) && !scriptBetween(prev, it)) emit()
       // two strings drawn on the same spot (a later layer over an earlier one): keep the top layer
       const paintsOver = (a: Item, b: Item) => {

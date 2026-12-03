@@ -256,7 +256,13 @@ export async function analyzePdf(
     // a spread PDF (two printed pages side by side) is read as two pages, or the left page's text would be a "column" of the right one
     // a raised or lowered piece (CO₂) goes back into its line before the running-head and folio test sees it as a lone digit at the page top.
     // Copies: the evidence (and the PDF/UA tagger) keep the lines as drawn.
-    const joined = <T extends { lines: Line[] }>(l: T): T => (opts.structure === false ? l : { ...l, lines: joinRaisedLines(structuredClone(l.lines)) })
+    // A line the join leaves alone stays the shared object, so later in-place text repairs (letter-spaced heads) reach the evidence as on the PDF/UA path.
+    const joined = <T extends { lines: Line[] }>(l: T): T => {
+      if (opts.structure === false) return l
+      const copies = structuredClone(l.lines)
+      const origin = new Map(copies.map((c, k) => [c, l.lines[k]]))
+      return { ...l, lines: joinRaisedLines(copies.slice()).map((c) => { const o = origin.get(c); return o && o.text === c.text && o.runs.length === c.runs.length ? o : c }) }
+    }
     if (opts.splitSpreads && isTwoUpSpread(layout)) for (const half of splitSpread(layout, i - 1)) raw.push({ ...joined(half), index: raw.length })
     else raw.push({ ...joined(layout), src: i - 1, index: raw.length })
     page.cleanup()
