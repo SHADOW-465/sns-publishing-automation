@@ -111,6 +111,8 @@ interface Float {
   armed?: boolean
   armedPara?: unknown
   armedLines?: number
+  /** a shaded box: its bottom edge and width, so a paragraph that starts right under it can be told from one that runs on */
+  box?: { y1: number; w: number }
   /** a decision put the picture before this line (null: after the last line of the page); undefined: by its height */
   anchor?: PLine | null
   /** the picture's box and the pieces it was made of, for matching it to a decision */
@@ -1246,7 +1248,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       .map((b) => ({ b, col: columnOf(colStarts, b.rect.x0) }))
       .sort((a, b) => a.col - b.col || a.b.rect.y0 - b.b.rect.y0)
     for (const { b, col } of orderedBoxes) {
-      floats.push({ page: page.index, opener: false, anchorY: b.rect.y0, anchorCol: colStarts.length > 1 ? col : undefined, html: renderBox(b, pageMarker) })
+      floats.push({ page: page.index, opener: false, anchorY: b.rect.y0, anchorCol: colStarts.length > 1 ? col : undefined, box: { y1: b.rect.y1, w: b.rect.x1 - b.rect.x0 }, html: renderBox(b, pageMarker) })
       pageMarker = ''
     }
     // a chapter opener (the label, then the title) sits at the top. Its lines are centred and of different widths, so a
@@ -1471,7 +1473,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         continue
       }
       // ---- paragraph logic ----
-      const prev = para?.last
+      const prev: PLine | undefined = (para as Para | null)?.last
       const k = kindOf(l)
       // list items: a bullet starts an item, its wrapped lines are set deeper than the bullet; anything else ends the list
       if (r === 'body' && /^[•▪●◦■·]\s*\S/.test(l.text.trim())) {
@@ -1507,6 +1509,10 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       const prevAllIt = !!prev && prev.runs.length > 0 && prev.runs.every((x) => x.italic || !x.text.trim())
       const curAllIt = l.runs.length > 0 && l.runs.every((x) => x.italic || !x.text.trim())
       if (!start && para && prev && sameFlow && prevAllIt && !curAllIt && (Math.abs(l.size - prev.size) >= 0.6 || l.x0 - prev.x0 > l.size * 2)) start = true
+      // the first line of a page under a full-width box, after a paragraph that ended its sentence on the page before: a new paragraph (the box goes between)
+      let boxFirst = false
+      if (!start && para && prev && prev.page !== l.page && /[.!?…:]["”’»)]*$/u.test(prev.text.trim()) && /^[\p{Lu}“‘"(]/u.test(l.text.trim()) &&
+        floats.some((f) => f.page === page.index && f.box && f.box.y1 <= l.y + 2 && f.box.w >= measure * 0.6)) (start = true), (boxFirst = true)
       if (!start && para && shortEnd && (k === 'flush' || para.kind === 'extract') && para.kind !== 'hang') (start = true), (asExtract = para.kind === 'extract')
       else if (!start && para) {
         if (kind === 'hang') start = k === 'flush'
@@ -1546,6 +1552,12 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       }
       if (start) {
         closePara()
+        // the box that sits above this line goes in before the paragraph that starts under it
+        if (boxFirst && cur) {
+          const above = floats.filter((f) => f.page === page.index && f.box && f.box.y1 <= l.y + 2)
+          for (const f of above) cur.blocks.push({ kind: 'raw', html: f.html })
+          floats = floats.filter((f) => !above.includes(f))
+        }
         para = { kind: asExtract ? 'extract' : kind, first: k, segs: [], lastPage: l.page, cont }
       }
       appendLine(l, para!)
