@@ -76,10 +76,10 @@ const cluster = (xs: number[]) => {
 }
 
 export function detectTables<L extends Line>(page: { width: number; height: number; lines: L[]; rules?: { h: Rule[]; v: Rule[] }; shades?: FillBox[] }): PdfTable<L>[] {
-  const H = merge(page.rules?.h ?? [])
-  const V = merge(page.rules?.v ?? [])
+  const H = merge((page.rules?.h ?? []).filter((r) => r.p >= 0 && r.p <= page.height && r.b > 0 && r.a < page.width))
+  const V = merge((page.rules?.v ?? []).filter((r) => r.p >= 0 && r.p <= page.width && r.b > 0 && r.a < page.height))
   const out: PdfTable<L>[] = []
-  if (H.length >= 2 && V.length >= 2) {
+  if (H.length >= 2 && V.length >= 1) {
   // components of rules that touch each other
   const n = H.length + V.length
   const parent = Array.from({ length: n }, (_, i) => i)
@@ -93,8 +93,17 @@ export function detectTables<L extends Line>(page: { width: number; height: numb
 
   for (const { h, v } of comps.values()) {
     const rows = cluster(h.map((r) => r.p))
-    const cols = cluster(v.map((r) => r.p))
-    if (rows.length < 3 || cols.length < 3) continue // at least two rows and two columns
+    const innerCols = cluster(v.map((r) => r.p))
+    if (rows.length < 3 || innerCols.length < 1) continue // at least two rows and one internal vertical rule
+    // outer verticals are optional: when h rules extend past the outermost v rules, use h's ends as outer column bounds
+    const hx0 = Math.min(...h.map((r) => r.a))
+    const hx1 = Math.max(...h.map((r) => r.b))
+    const cols = cluster([
+      ...innerCols,
+      ...(innerCols[0] - hx0 > 15 ? [hx0] : []),
+      ...(hx1 - innerCols[innerCols.length - 1] > 15 ? [hx1] : []),
+    ])
+    if (cols.length < 3) continue // at least two columns
     const x0 = cols[0]
     const x1 = cols[cols.length - 1]
     const y0 = rows[0]
@@ -238,6 +247,75 @@ export function detectTables<L extends Line>(page: { width: number; height: numb
     const last = textOf(nC - 1).map(Number)
     if (!head && pageCols.includes(nC - 1) && pageCols.length < nC && last.every((n, i) => !i || n >= last[i - 1])) continue
     out.push({ x0, x1, y0, y1, cols, rows, cells, lines, head })
+  }
+  // borderless multi-column grids: >=3 consecutive rows with >=2 non-overlapping aligned columns (never 2-col prose, TOC, or index)
+  const taken2 = new Set(out.flatMap((t) => t.lines))
+  const free = page.lines.filter((l) => !taken2.has(l) && l.text.trim()).sort((a, b) => a.y - b.y || a.x0 - b.x0)
+  const yRows: L[][] = []
+  for (const l of free) {
+    const g = yRows[yRows.length - 1]
+    if (g && Math.abs(l.base - g[0].base) <= Math.min(l.size, g[0].size) * 0.5) g.push(l)
+    else yRows.push([l])
+  }
+  for (const g of yRows) g.sort((a, b) => a.x0 - b.x0)
+  // a full 2-column page (index or 2-col article) has many multi-item rows; only look for embedded borderless tables
+  const multiCount = yRows.filter((g) => g.length >= 2).length
+  if (multiCount >= 3 && multiCount <= 16) {
+    let i = 0
+    while (i < yRows.length) {
+      if (yRows[i].length < 2) { i++; continue }
+      const nC = yRows[i].length
+      const run: L[][] = [yRows[i]]
+      let j = i + 1
+      while (j < yRows.length && yRows[j].length === nC) {
+        const prevY = run[run.length - 1][0].y
+        const maxSz = Math.max(...yRows[j].map((l) => l.size))
+        if (yRows[j][0].y - prevY > maxSz * 2.5) break
+        run.push(yRows[j])
+        j++
+      }
+      i = j
+      if (run.length < 3) continue
+      // check non-overlapping column x-intervals and stable starts
+      let ok = true
+      const colMinX0: number[] = []
+      const colMaxX1: number[] = []
+      for (let c = 0; c < nC; c++) {
+        const xs0 = run.map((r) => r[c].x0)
+        const xs1 = run.map((r) => r[c].x1)
+        const min0 = Math.min(...xs0)
+        const max0 = Math.max(...xs0)
+        if (max0 - min0 > 24) { ok = false; break }
+        colMinX0.push(min0)
+        colMaxX1.push(Math.max(...xs1))
+      }
+      if (!ok) continue
+      for (let c = 0; c < nC - 1; c++) {
+        if (colMaxX1[c] + 6 >= colMinX0[c + 1]) { ok = false; break }
+      }
+      if (!ok) continue
+      const lines = run.flat()
+      // skip TOC (last column all bare page numbers) and index (lines ending in page numbers)
+      const lastCol = run.map((r) => r[nC - 1].text.trim())
+      if (lastCol.every((t) => /^\d{1,4}$|^[ivxlcdm]+$/i.test(t))) continue
+      if (lines.filter((l) => /,\s*\d{1,4}(?:\s*[-–]\s*\d{1,4})?\.?$/.test(l.text.trim())).length > lines.length / 2) continue
+      // require either full-width lines elsewhere on the page spanning the gutter, or tight column starts (<=3 pt jitter)
+      const gutterX = (colMaxX1[0] + colMinX0[1]) / 2
+      const hasFullWidth = free.some((l) => !lines.includes(l) && l.x0 < gutterX - 10 && l.x1 > gutterX + 10)
+      const tightStarts = Array.from({ length: nC }, (_, c) => Math.max(...run.map((r) => r[c].x0)) - colMinX0[c]).every((d) => d <= 3)
+      if (!hasFullWidth && !tightStarts) continue
+      const x0 = colMinX0[0]
+      const x1 = colMaxX1[nC - 1]
+      const cols = [...colMinX0, x1]
+      const rows = [...run.map((r) => Math.min(...r.map((l) => l.y))), Math.max(...run[run.length - 1].map((l) => l.y + l.size))]
+      const cells: TableCell<L>[] = []
+      for (let r = 0; r < run.length; r++)
+        for (let c = 0; c < nC; c++)
+          cells.push({ r, c, rowspan: 1, colspan: 1, lines: [run[r][c]], shaded: false })
+      const first = cells.filter((k) => k.r === 0)
+      const head = first.every((k) => k.lines.every((l) => l.runs.every((r) => r.bold)))
+      out.push({ x0, x1, y0: rows[0], y1: rows[rows.length - 1], cols, rows, cells, lines, head })
+    }
   }
   return out.sort((a, b) => a.y0 - b.y0)
 }
