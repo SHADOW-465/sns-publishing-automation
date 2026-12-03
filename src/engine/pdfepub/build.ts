@@ -1498,7 +1498,10 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       let asExtract = false
       let cont = false
       // a flush-left paragraph ends on a short line that closes a sentence (bios, lists)
-      const colRight = Math.max(...ordered.filter((x) => x.col === (prev?.col ?? l.col) && roleOf(x) === r).map((x) => x.x1))
+      // the right edge of the text here: beside a picture the measure is narrower than the column's widest line, so look at prev and the three lines above it (the line below may already be past the picture)
+      const colAll = ordered.filter((x) => x.col === (prev?.col ?? l.col) && roleOf(x) === r)
+      const nearPrev = prev ? colAll.filter((x) => x.page === prev.page && x.y <= prev.y && prev.y - x.y <= lead * 3) : []
+      const colRight = nearPrev.length ? Math.max(...nearPrev.map((x) => x.x1)) : Math.max(...colAll.map((x) => x.x1))
       const shortEnd = !!prev && prev.x1 - prev.col < (colRight - prev.col) * 0.72 && /[.!?:)’”]$/.test(prev.text.trim()) && /^[\p{Lu}‘“(]/u.test(l.text.trim())
       // epigraph + attribution: split when an all-italic line is followed by a non-italic line in a different size or shifted right
       const prevAllIt = !!prev && prev.runs.length > 0 && prev.runs.every((x) => x.italic || !x.text.trim())
