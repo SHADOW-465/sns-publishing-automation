@@ -5,7 +5,8 @@
 import { strFromU8 } from 'fflate'
 import type { Files } from '../zip.ts'
 import { parseXml, resolvePath } from '../xml.ts'
-import { lineTexts, type BBox, type EvidencePage, type PageEvidence } from '../pdf/evidence.ts'
+import type { BBox, EvidencePage, PageEvidence } from '../pdf/evidence.ts'
+import { joinRaisedLines, rowOrder } from '../pdf/layout.ts'
 import { centreIn, type PageDecision } from '../pdf/decision.ts'
 import type { PdfBook, PLine } from '../pdfepub/analyze.ts'
 import { sha256 } from './sha256.ts'
@@ -23,14 +24,23 @@ export function lockOf(ev: PageEvidence, lines: Map<string, string>): BlockLock 
   for (const b of ev.blocks) {
     if (b.kind !== 'text' || !b.lineIds?.length) continue
     const t = canon(b.lineIds.map((id) => lines.get(id) ?? '').join(' '))
+    if (!t) continue // every line of it was put back into another line
     out[b.id] = { n: t.length, h: sha256(t) }
   }
   return out
 }
 
+/** Line texts by evidence id as the EPUB reads them: a raised or lowered piece the build puts back into its line (CO₂) is part of that line, and its own line has no text. */
+function joinedLineTexts(p: EvidencePage, page: number): Map<string, string> {
+  const ordered = rowOrder(p.lines)
+  const clones = ordered.map((l) => structuredClone(l))
+  const kept = new Set(joinRaisedLines(clones.slice()))
+  return new Map(ordered.map((_, i) => [`p${page}.l${String(i + 1).padStart(2, '0')}`, kept.has(clones[i]) ? clones[i].text : '']))
+}
+
 export function lockOfBook(evs: PageEvidence[], pages: EvidencePage[]): BlockLock {
   const out: BlockLock = {}
-  evs.forEach((ev, i) => Object.assign(out, lockOf(ev, lineTexts(pages[i], ev.page))))
+  evs.forEach((ev, i) => Object.assign(out, lockOf(ev, joinedLineTexts(pages[i], ev.page))))
   return out
 }
 

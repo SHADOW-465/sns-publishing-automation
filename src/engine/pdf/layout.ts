@@ -55,6 +55,8 @@ export interface Run {
   sc?: boolean
   /** set in a dedicated small-caps font (e.g. *-SC700, *-SmCp): keep source letters, style with CSS font-variant: small-caps */
   scFont?: boolean
+  /** where each piece the renderer drew starts inside "text": lets a script that sits between two pieces be put back in place (joinRaisedLines) */
+  cuts?: { i: number; px: number; x: number; sp: boolean }[]
 }
 
 export interface Line {
@@ -446,7 +448,9 @@ export async function pageLayout(pdfjs: Any, page: Any, index: number, opts: { /
     for (const it of r) {
       const prev = cur[cur.length - 1]
       // a gap wider than one em is a column gutter (index columns sit ~1.2em apart), not a word space
-      if (prev && (it.x - prev.x1 > Math.max(prev.size, it.size) * 1.0 || gutters.some((g) => prev.x1 <= g && it.x >= g))) emit()
+      // the gap a raised or lowered piece (M^pro) leaves is not a gutter: the line goes on past it
+      const scriptBetween = (a: Item, b: Item) => items.some((s) => s !== a && s !== b && s.str.trim().length <= SCRIPT_MAX && s.size <= Math.min(a.size, b.size) * 0.82 && s.x >= a.x1 - 1 && s.x1 <= b.x + 1 && Math.abs(s.base - a.base) <= a.size * 0.6 && Math.abs(s.base - a.base) >= Math.max(0.6, a.size * 0.08))
+      if (prev && (it.x - prev.x1 > Math.max(prev.size, it.size) * 1.0 || gutters.some((g) => prev.x1 <= g && it.x >= g)) && !scriptBetween(prev, it)) emit()
       // two strings drawn on the same spot (a later layer over an earlier one): keep the top layer
       const paintsOver = (a: Item, b: Item) => {
         const ov = Math.min(a.x1, b.x1) - Math.max(a.x, b.x)
@@ -482,7 +486,9 @@ export async function pageLayout(pdfjs: Any, page: Any, index: number, opts: { /
       if (!text) continue
       const last = runs[runs.length - 1]
       if (last && last.font === it.font && Math.abs(last.size - it.size) < 0.2) {
-        if (it.x - last.x1 > it.size * wordGap && !/\s$/.test(last.text) && !/^\s/.test(text)) last.text += ' '
+        const sp = it.x - last.x1 > it.size * wordGap && !/\s$/.test(last.text) && !/^\s/.test(text)
+        if (sp) last.text += ' '
+        ;(last.cuts ??= []).push({ i: last.text.length, px: last.x1, x: it.x, sp })
         last.text += text
         last.x1 = it.x1
       } else {
@@ -534,6 +540,49 @@ function liftScripts(lines: Line[]): Line[] {
     }
   }
   return lines
+}
+
+/** the longest piece (M^pro, CO₂, ®) taken for a script: a longer small line (a subtitle between title halves) stays its own line */
+const SCRIPT_MAX = 6
+
+/** put the pieces of the lone line l into host at their x position, as sup (raised) or sub (lowered) */
+function insertScript(host: Line, l: Line, lowered: boolean) {
+  const eps = 1.5
+  // pdf.js puts the word space that follows a script on the script's own piece ("2 "): it moves behind the script
+  const trail = /\s$/.test(l.runs[l.runs.length - 1].text)
+  const add = l.runs.map((r, i) => ({ ...r, text: i === l.runs.length - 1 ? r.text.replace(/\s+$/, '') : r.text, cuts: undefined, sup: !lowered, sub: lowered }))
+  const at = add[0].x0
+  let k = host.runs.findIndex((r) => at < r.x1 - eps && at >= r.x0 - eps)
+  if (k >= 0) {
+    const r = host.runs[k]
+    const cut = (r.cuts ?? []).filter((c) => c.px <= at + eps && c.x >= l.x1 - eps).sort((a, b) => a.x - a.px - (b.x - b.px))[0]
+    if (cut) {
+      const head = r.text.slice(0, cut.sp ? cut.i - 1 : cut.i)
+      // the gap the script filled held the word space only when the next piece starts clear of the script
+      const tail = (trail || (cut.sp && cut.x - l.x1 > host.size * 0.12) ? ' ' : '') + r.text.slice(cut.i)
+      const rest = (r.cuts ?? []).filter((c) => c.i > cut.i).map((c) => ({ ...c, i: c.i - cut.i }))
+      const left = { ...r, text: head, x1: cut.px, cuts: (r.cuts ?? []).filter((c) => c.i < cut.i) }
+      const right = { ...r, text: tail, x0: cut.x, cuts: rest }
+      host.runs.splice(k, 1, ...[left, ...add, right].filter((x) => x.text.length))
+    } else {
+      // no piece boundary here (script drawn over the run): split by average letter width
+      const avg = (r.x1 - r.x0) / Math.max(1, r.text.length)
+      const i = Math.max(0, Math.min(r.text.length, Math.round((at - r.x0) / avg)))
+      host.runs.splice(k, 1, ...[{ ...r, text: r.text.slice(0, i), x1: at, cuts: undefined }, ...add, { ...r, text: r.text.slice(i), x0: l.x1, cuts: undefined }].filter((x) => x.text.length))
+    }
+  } else {
+    // between two runs or past the end: by x, dropping a word space that was only the gap the script filled
+    k = host.runs.findIndex((r) => r.x0 > at)
+    if (k < 0) k = host.runs.length
+    const prev = host.runs[k - 1]
+    if (prev && /\s$/.test(prev.text) && at - prev.x1 < host.size * 0.35) prev.text = prev.text.replace(/\s+$/, '')
+    host.runs.splice(k, 0, ...add)
+  }
+  const after = host.runs[host.runs.indexOf(add[add.length - 1]) + 1]
+  if (trail && after && !/^\s/.test(after.text)) after.text = ' ' + after.text
+  host.text = host.runs.map((run) => run.text).join('').replace(/\s+/g, ' ')
+  host.x0 = Math.min(host.x0, l.x0)
+  host.x1 = Math.max(host.x1, l.x1)
 }
 
 /**
@@ -605,6 +654,18 @@ export function joinRaisedLines<L extends Line>(lines: L[]): L[] {
       rs.splice(i, 3, { ...a, text: a.text + c.text, x1: c.x1 }, b)
       l.text = rs.map((run) => run.text).join('').replace(/\s+/g, ' ')
     }
+  }
+  // a small piece drawn raised or lowered inside or at the end of a line (CO₂, M^pro, Pycnogenol®): pdf.js read it as its own line.
+  // It goes back into the host line at its x position, marked sup or sub by the side of the baseline it sits on.
+  for (const l of lines) {
+    if (drop.has(l) || !l.text.trim() || l.text.trim().length > SCRIPT_MAX) continue
+    const host = lines.find((h) => h !== l && !drop.has(h) && h.runs.length && l.size <= h.size * 0.82 && Math.abs(h.base - l.base) <= h.size * 0.6 && Math.abs(h.base - l.base) >= Math.max(0.6, h.size * 0.08) && l.x0 >= h.x0 - 1 && l.x0 <= h.x1 + h.size * 0.35)
+    if (!host) continue
+    const lowered = l.base > host.base
+    // a raised piece at the very end that is a note call (a digit or symbol) is left to the step below and to extractFootnotes
+    if (!lowered && l.x0 >= host.x1 - host.size * 0.2 && /^[\d*†‡§]+$/.test(l.text.trim())) continue
+    insertScript(host, l, lowered)
+    drop.add(l)
   }
   // a note call pdf.js lifted onto its own line: a short raised digit at the end of the line it belongs to.
   // EPUB only (this function is not used by the PDF/UA tagger, which matches each glyph to its own line).

@@ -1,4 +1,4 @@
-import { addLetterWidths, smallCapPhrases, type LetterWidths, pageLayout, splitSpread, isTwoUpSpread, isBoldFont, type Line, type PageLayout } from '../pdf/layout.ts'
+import { joinRaisedLines, addLetterWidths, smallCapPhrases, type LetterWidths, pageLayout, splitSpread, isTwoUpSpread, isBoldFont, type Line, type PageLayout } from '../pdf/layout.ts'
 import { clusterDrawings } from '../pdf/drawings.ts'
 import { decodeFrameMask } from '../pdf/decor.ts'
 import { isPrintStamp } from '../pdf/slug.ts'
@@ -254,8 +254,11 @@ export async function analyzePdf(
       })
     }
     // a spread PDF (two printed pages side by side) is read as two pages, or the left page's text would be a "column" of the right one
-    if (opts.splitSpreads && isTwoUpSpread(layout)) for (const half of splitSpread(layout, i - 1)) raw.push({ ...half, index: raw.length })
-    else raw.push({ ...layout, src: i - 1, index: raw.length })
+    // a raised or lowered piece (CO₂) goes back into its line before the running-head and folio test sees it as a lone digit at the page top.
+    // Copies: the evidence (and the PDF/UA tagger) keep the lines as drawn.
+    const joined = <T extends { lines: Line[] }>(l: T): T => (opts.structure === false ? l : { ...l, lines: joinRaisedLines(structuredClone(l.lines)) })
+    if (opts.splitSpreads && isTwoUpSpread(layout)) for (const half of splitSpread(layout, i - 1)) raw.push({ ...joined(half), index: raw.length })
+    else raw.push({ ...joined(layout), src: i - 1, index: raw.length })
     page.cleanup()
     onProgress?.(i, doc.numPages)
   }
