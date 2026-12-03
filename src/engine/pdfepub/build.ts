@@ -651,6 +651,9 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     return hyphenated.has(`${x}-${y}`) || (known.has(x) && known.has(y) && !known.has(x + y) && x.length > 1 && y.length > 1)
   }
 
+  /** a line ending in an em/en dash runs straight into a word or number on the next line (the print has no space there) */
+  const dashJoin = (prev: string, next: Seg[]) => /[–—]$/.test(prev) && /^[\p{L}\p{N}]/u.test(next.find((x) => x.t.trim())?.t.trim() ?? '')
+
   /** Printed lines of one paragraph as html: a line-end hyphen is joined unless the book writes that word hyphenated. */
   const joinLines = (ls: PLine[]): string => {
     const segs: Seg[] = []
@@ -664,7 +667,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
           const last = [...segs].reverse().find((x) => !x.raw && x.t.trim())!
           last.t = last.t.replace(/[-‐‑­]\s*$/, '')
         }
-      } else if (segs.length) segs.push({ t: ' ' })
+      } else if (segs.length && !dashJoin(plain(segs), now)) segs.push({ t: ' ' })
       segs.push(...now)
     }
     return segHtml(segs)
@@ -921,7 +924,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
           const last = [...into.segs].reverse().find((s) => !s.raw && s.t.trim())!
           last.t = last.t.replace(/[-\u2010\u2011\u00AD]\s*$/, '')
         }
-      } else if (!/\s$/.test(into.segs[into.segs.length - 1].t)) into.segs.push({ t: ' ' })
+      } else if (!/\s$/.test(into.segs[into.segs.length - 1].t) && !dashJoin(prevText, segs)) into.segs.push({ t: ' ' })
     }
     if (pending) {
       into.segs.push({ t: pending, raw: true })
