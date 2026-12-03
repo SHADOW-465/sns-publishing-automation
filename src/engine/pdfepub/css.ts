@@ -70,6 +70,7 @@ sup { font-size: 70%; vertical-align: super; line-height: 0; }
 sub { font-size: 70%; vertical-align: sub; line-height: 0; }
 span.small-caps { font-variant: small-caps; }
 span.sc { font-variant: small-caps; }
+span.ul { text-decoration: underline; }
 em { font-style: italic; }
 strong { font-weight: bold; }
 

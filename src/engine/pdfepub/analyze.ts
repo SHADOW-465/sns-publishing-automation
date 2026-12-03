@@ -435,6 +435,23 @@ export async function analyzePdf(
     : c === 'h2' ? 'subhead' : c === 'h3' || c === 'h4' || c === 'h5' ? 'subhead2'
     : c === 'caption' || c === 'dropcap' || c === 'drop' ? c : 'text'
   const feats = pdfFeatures(pages, numbers, { bodyKey, bodySize, imageLines })
+  // the space above each line (the line above it that overlaps it in x), and the book's line spacing from the body text
+  const gapAbove = new Map<PLine, number>()
+  const bodyGaps: number[] = []
+  for (const p of pages) {
+    const sorted = [...p.lines].sort((a, b) => a.y - b.y)
+    sorted.forEach((l, i) => {
+      for (let j = i - 1; j >= 0; j--) {
+        const q = sorted[j]
+        if (Math.min(q.x1, l.x1) - Math.max(q.x0, l.x0) <= 0) continue
+        gapAbove.set(l, l.y - q.y)
+        if (l.key === bodyKey && q.key === bodyKey && l.y - q.y < bodySize * 2) bodyGaps.push(l.y - q.y)
+        break
+      }
+    })
+  }
+  const leadEst = bodyGaps.sort((a, b) => a - b)[Math.floor(bodyGaps.length / 2)] ?? bodySize * 1.2
+  const bodyFamily = family(stats.get(bodyKey)?.lines[0]?.font ?? '')
   const statsOf = new Map<string, StyleStats>()
   for (const info of infos) {
     const ls = stats.get(info.key)!.lines
@@ -442,7 +459,11 @@ export async function analyzePdf(
     // short lines in capitals, a little larger than the text ("DOCTOR EXPERIENCE" in a medium-weight sans) are headings whatever the font weight is called
     const capsLine = (l: PLine) => { const t = l.text.replace(/[^\p{L}]/gu, ''); return t.length >= 4 && t === t.toLocaleUpperCase() }
     const look = info.key !== bodyKey && ((opts.structure !== false && ls.filter((l) => !!l.sc).length / ls.length >= 0.7 && avg < 90 && ls.length >= 2) || (/Bold/.test(info.key) && avg < 60)
-      || (ls.length >= 3 && avg < 60 && ls.filter(capsLine).length / ls.length >= 0.8 && ls[0].size >= bodySize * 1.05))
+      || (ls.length >= 3 && avg < 60 && ls.filter(capsLine).length / ls.length >= 0.8 && ls[0].size >= bodySize * 1.05)
+      // a face of its own (not the body's family), only ever short single lines that end no sentence, with more than a line and a half of space above:
+      // a subhead even when it is no bigger and no bolder than the text ("Antiviral" in a medium-weight sans)
+      || (opts.structure !== false && ls.length >= 3 && avg < 60 && family(ls[0].font) !== bodyFamily && ls.filter((l) => !/[.!?…]["”’)]*$/.test(l.text.trim()) && (gapAbove.get(l) ?? 0) > leadEst * 1.45).length / ls.length >= 0.8
+        && ls.filter((l) => ls.some((m) => m !== l && m.page === l.page && m.y > l.y && m.y - l.y < leadEst * 1.45)).length <= ls.length * 0.1))
     statsOf.set(info.key, styleStats(info.key, ls.map((l) => Object.assign(feats.get(l)!, { headingLook: look }))))
   }
   const scoreCtx = {

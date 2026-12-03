@@ -8,13 +8,13 @@ import { rulesFor } from '../src/engine/epub/imprint.ts'
 import { nodeRaster } from './raster-node.ts'
 
 const COVER = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0))
-export interface F { serif: PDFFont; bold: PDFFont; italic: PDFFont }
+export interface F { serif: PDFFont; bold: PDFFont; italic: PDFFont; sans: PDFFont }
 const WORDS = 'the work of the field and the people who lived there shaped the history of the place for many years'.split(' ')
 
 /** filler body pages 1..n (60 pt margin, 11 pt, 13 pt lead, 30 lines), then the pages `draw` adds; returns every xhtml joined */
 export async function htmlOf(draw: (add: () => PDFPage, f: F) => void, filler = 6): Promise<string> {
   const doc = await PDFDocument.create()
-  const f: F = { serif: await doc.embedFont(StandardFonts.TimesRoman), bold: await doc.embedFont(StandardFonts.HelveticaBold), italic: await doc.embedFont(StandardFonts.TimesRomanItalic) }
+  const f: F = { serif: await doc.embedFont(StandardFonts.TimesRoman), bold: await doc.embedFont(StandardFonts.HelveticaBold), italic: await doc.embedFont(StandardFonts.TimesRomanItalic), sans: await doc.embedFont(StandardFonts.Helvetica) }
   for (let i = 0; i < filler; i++) {
     const p = doc.addPage([400, 600])
     if (i === 0) p.drawText('Chapter One', { x: 60, y: 520, size: 24, font: f.bold })

@@ -55,6 +55,8 @@ export interface Run {
   sc?: boolean
   /** set in a dedicated small-caps font (e.g. *-SC700, *-SmCp): keep source letters, style with CSS font-variant: small-caps */
   scFont?: boolean
+  /** underlined: a thin rule is drawn under the run, as wide as the run (markUnderlines) */
+  ul?: boolean
   /** where each piece the renderer drew starts inside "text": lets a script that sits between two pieces be put back in place (joinRaisedLines) */
   cuts?: { i: number; px: number; x: number; sp: boolean }[]
 }
@@ -468,7 +470,7 @@ export async function pageLayout(pdfjs: Any, page: Any, index: number, opts: { /
     emit()
   }
 
-  return { index, width: pageW, height: pageH, xOrigin: turned ? undefined : vx0, yOrigin: turned ? undefined : H, lines: liftScripts(lines.filter((l) => l.text.trim() || l.marker)), images, fills, ...(masks.length ? { masks } : {}), rules, shades, drawings, sideways: turned ? [] : sideways, scTokens: smallCapTokens(glyphChunks(ops, OPS)), scChunks: opts.glyphs ? glyphChunks(ops, OPS).map((c) => ({ ...c, font: c.font ? fontOf(c.font) : undefined })) : undefined }
+  return { index, width: pageW, height: pageH, xOrigin: turned ? undefined : vx0, yOrigin: turned ? undefined : H, lines: markUnderlines(liftScripts(lines.filter((l) => l.text.trim() || l.marker)), rules.h), images, fills, ...(masks.length ? { masks } : {}), rules, shades, drawings, sideways: turned ? [] : sideways, scTokens: smallCapTokens(glyphChunks(ops, OPS)), scChunks: opts.glyphs ? glyphChunks(ops, OPS).map((c) => ({ ...c, font: c.font ? fontOf(c.font) : undefined })) : undefined }
 
   function makeLine(its: Item[]): Line {
     const runs: Run[] = []
@@ -526,6 +528,62 @@ export async function pageLayout(pdfjs: Any, page: Any, index: number, opts: { /
       sc: sc || undefined,
     }
   }
+}
+
+/**
+ * A thin horizontal rule 0–0.5 em under a line's baseline whose ends are the ends of one run (±2 pt, and a word space at the end) underlines that run.
+ * The rule stays in the page's rules (the PDF/UA tagger and the table finder read them); only the run is marked.
+ */
+function markUnderlines(lines: Line[], rules: Rule[]): Line[] {
+  if (!rules.length) return lines
+  for (const l of lines) {
+    const out: Run[] = []
+    for (const r of l.runs) {
+      const base = r.base ?? l.base
+      const mine = rules.filter((u) => u.p > base + 0.3 && u.p <= base + r.size * 0.5 && u.b > r.x0 - 2 && u.a < r.x1 + 2)
+      if (!mine.length || r.sup || r.sub) { out.push(r); continue }
+      // the pieces the renderer drew: [first character, left edge, right edge]; a rule underlines the pieces whose ends are its ends
+      const cuts = r.cuts ?? []
+      const piece = [{ i: 0, x0: r.x0, x1: cuts[0]?.px ?? r.x1 }, ...cuts.map((c, k) => ({ i: c.i, x0: c.x, x1: cuts[k + 1]?.px ?? r.x1 }))]
+      let rest = r
+      let done = 0
+      for (const u of mine) {
+        const a = piece.findIndex((q) => Math.abs(q.x0 - u.a) <= 2)
+        let b = -1
+        piece.forEach((q, k) => { if (k >= a && Math.abs(q.x1 - u.b) <= 2) b = k })
+        let from: number
+        let to: number
+        let x0 = u.a
+        let x1 = u.b
+        if (a >= 0 && b >= 0) {
+          from = piece[a].i
+          to = b + 1 < piece.length ? piece[b + 1].i - (cuts[b].sp ? 1 : 0) : r.text.length
+          ;[x0, x1] = [piece[a].x0, piece[b].x1]
+        } else {
+          // the renderer drew the line as one piece: the characters under the rule, by the average letter width, taken out to whole words
+          const avg = (r.x1 - r.x0) / Math.max(1, r.text.length)
+          const idx = (x: number) => Math.max(0, Math.min(r.text.length, Math.round((x - r.x0) / avg)))
+          from = idx(u.a)
+          to = idx(u.b)
+          while (from > 0 && /\S/.test(r.text[from - 1]) && /\S/.test(r.text[from] ?? ' ')) from--
+          while (to < r.text.length && /\S/.test(r.text[to - 1] ?? ' ') && /\S/.test(r.text[to])) to++
+          while (from < to && /\s/.test(r.text[from])) from++
+          while (to > from && /\s/.test(r.text[to - 1])) to--
+          if (from < done || Math.abs(to - from - (u.b - u.a) / avg) > Math.max(3, ((u.b - u.a) / avg) * 0.35)) continue
+          ;[x0, x1] = [r.x0 + from * avg, r.x0 + to * avg]
+        }
+        if (r.text.slice(from, to).trim().length < 2) continue
+        if (from > done) out.push({ ...r, text: r.text.slice(done, from), x1: x0, cuts: undefined })
+        out.push({ ...r, text: r.text.slice(from, to), x0, x1, ul: true, cuts: undefined })
+        done = to
+        rest = { ...r, text: r.text.slice(to), x0: x1, cuts: undefined }
+      }
+      if (!done) out.push(r)
+      else if (done < r.text.length) out.push(rest)
+    }
+    if (out.length !== l.runs.length || out.some((x, k) => x !== l.runs[k])) l.runs = out
+  }
+  return lines
 }
 
 /** Mark raised and lowered runs that already share a line. A lone raised line stays a line: PDF/UA matches each glyph to it. */
