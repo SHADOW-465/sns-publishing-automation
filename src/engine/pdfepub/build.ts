@@ -70,7 +70,7 @@ export interface PdfBuildResult {
 }
 
 export type Seg = { t: string; b?: boolean; i?: boolean; raw?: boolean }
-type Block = { kind: 'p' | 'extract' | 'raw' | 'li' | 'verse'; cls?: string; align?: 'center' | 'right' | 'justify'; html: string; /** the text blocks it is made of (ai/lock.ts), when the page reader touched one of them */ b?: string }
+type Block = { kind: 'p' | 'extract' | 'raw' | 'li' | 'verse'; cls?: string; align?: 'center' | 'right' | 'justify'; insetL?: number; insetR?: number; html: string; /** the text blocks it is made of (ai/lock.ts), when the page reader touched one of them */ b?: string }
 interface PSec {
   type: SectionType
   stem: string
@@ -879,6 +879,8 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     for (const f of due.filter(early)) sec.blocks.push({ kind: 'raw', html: f.html })
     if (p.kind === 'extract' || block) {
       let exAlign: 'center' | 'right' | 'justify' | undefined
+      let insetL: number | undefined
+      let insetR: number | undefined
       if (p.ls?.length) {
         const L = Math.min(...p.ls.map((x) => x.x0))
         const R = Math.max(...p.ls.map((x) => x.x1))
@@ -888,6 +890,13 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
           const ownMeas = paragraphAlign(p.ls, L, R, p.ls[0].size)
           if (ownMeas === 'justify') exAlign = 'justify'
         }
+        const col = pageCol.get(p.ls[0].page)
+        if (col && exAlign !== 'center' && exAlign !== 'right') {
+          const emL = Math.round(((L - col.L) / Math.max(1, book.bodySize)) * 10) / 10
+          const emR = Math.round(((col.R - R) / Math.max(1, book.bodySize)) * 10) / 10
+          if (emL >= 2.2) insetL = Math.min(8, emL)
+          if (emR >= 1.5 && emL >= 2.2) insetR = Math.min(6, emR)
+        }
         lastExtractBox = {
           sec,
           page: p.ls[p.ls.length - 1].page,
@@ -895,7 +904,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
           R,
         }
       }
-      sec.blocks.push({ kind: 'extract', html, cls: p.cont ? 'cont' : 'start', b: blockIds(p.ls), ...(exAlign ? { align: exAlign } : {}) })
+      sec.blocks.push({ kind: 'extract', html, cls: p.cont ? 'cont' : 'start', b: blockIds(p.ls), ...(exAlign ? { align: exAlign } : {}), ...(insetL ? { insetL } : {}), ...(insetR ? { insetR } : {}) })
     }
     else if (p.kind === 'li') (sec.blocks.push({ kind: 'li', html, b: blockIds(p.ls) }), (lastExtractBox = undefined))
     else if (p.kind === 'verse') {
@@ -910,7 +919,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     else {
       const cls =
         p.kind === 'caption' ? 'caption1'
-        : p.kind === 'hang' ? 'hang'
+        : p.kind === 'hang' || p.hang ? 'hang'
         : sec.type === 'dedication' ? 'ded-1'
         : sec.type === 'acknowledgments' ? 'ack1'
         : p.first === 'step' && !p.dropcap ? 'indent' : 'noindent'
@@ -1547,7 +1556,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       const sameFlow: boolean = !!prev && prev.page === l.page && prev.col === l.col
       const gap = sameFlow && l.y - prev!.y > lead * 1.45
       const kind: Para['kind'] = r === 'caption' ? 'caption' : cur!.type === 'bibliography' ? 'hang' : r === 'body' ? 'body' : 'text'
-      let start = !para || gap || (kind === 'caption' && l.marker) || (para.kind !== kind && !(para.kind === 'extract' && kind === 'body'))
+      let start = !para || gap || (kind === 'caption' && l.marker) || (para.kind !== kind && !(para.kind === 'extract' && (kind === 'body' || kind === 'text')))
       let asExtract = false
       let cont = false
       // a flush-left paragraph ends on a short line that closes a sentence (bios, lists)
@@ -1556,6 +1565,17 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       const nearPrev = prev ? colAll.filter((x) => x.page === prev.page && x.y <= prev.y && prev.y - x.y <= lead * 3) : []
       const colRight = nearPrev.length ? Math.max(...nearPrev.map((x) => x.x1)) : Math.max(...colAll.map((x) => x.x1))
       const shortEnd = !!prev && prev.x1 - prev.col < (colRight - prev.col) * 0.72 && /[.!?:)’”]$/.test(prev.text.trim()) && /^[\p{Lu}‘“(]/u.test(l.text.trim())
+      // inset block (quote/epigraph): smaller than body while inset from left, or inset from both left and right by >=1 em
+      const isInsetLine = (x: PLine): boolean => {
+        const col = pageCol.get(x.page)
+        const cR = col?.R ?? colRight
+        const offL = x.x0 - x.col
+        if (offL < step * 0.5) return false
+        return x.size <= book.bodySize - 0.5 || cR - x.x1 >= x.size
+      }
+      const sameInsetPair = (a: PLine, b: PLine | undefined): boolean =>
+        !!b && isInsetLine(a) && isInsetLine(b) && b.page === a.page && b.y - a.y <= lead * 1.6 &&
+        (Math.abs(a.x0 - b.x0) < 2 || (a.x0 > b.x0 && a.x0 - b.x0 <= a.size * 2))
       // epigraph + attribution: split when an all-italic line is followed by a non-italic line in a different size or shifted right
       const prevAllIt = !!prev && prev.runs.length > 0 && prev.runs.every((x) => x.italic || !x.text.trim())
       const curAllIt = l.runs.length > 0 && l.runs.every((x) => x.italic || !x.text.trim())
@@ -1564,7 +1584,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       let boxFirst = false
       if (!start && para && prev && prev.page !== l.page && /[.!?…:]["”’»)]*$/u.test(prev.text.trim()) && /^[\p{Lu}“‘"(]/u.test(l.text.trim()) &&
         floats.some((f) => f.page === page.index && f.box && f.box.y1 <= l.y + 2 && f.box.w >= measure * 0.6)) (start = true), (boxFirst = true)
-      if (!start && para && shortEnd && (k === 'flush' || para.kind === 'extract') && para.kind !== 'hang') (start = true), (asExtract = para.kind === 'extract')
+      if (!start && para && shortEnd && (k === 'flush' || para.kind === 'extract') && para.kind !== 'hang') (start = true), (asExtract = para.kind === 'extract'), (cont = para.kind === 'extract')
       else if (!start && para) {
         if (kind === 'hang') start = k === 'flush'
         else if ((para.kind === 'body' || para.kind === 'text') && prev && Math.abs(l.x0 - prev.x0) < 2 && k !== 'flush') {
@@ -1577,20 +1597,26 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
           const ends = (x: PLine) => /[.!?…)\]]["”’»]*$/u.test(x.text.trim()) || url(x)
           const below = ordered.slice(i + 1).find((x) => x.col === l.col && roleOf(x) === r && x.y - l.y > 0 && x.y - l.y <= lead * 1.45)
           const backFlush = !!below && !!prev && Math.abs(below.x0 - prev.x0) < 2 && Math.abs(below.x0 - l.x0) >= 2
-          const turnover = para.first === 'flush' && !!prev && sameFlow && prev.x1 - prev.col >= (colRight - prev.col) * 0.85 && !/[.!?…:]["”’»)\]]*$/u.test(prev.text.trim()) &&
+          const boldLead = !!para.ls?.[0]?.runs[0]?.bold
+          const turnover = para.first === 'flush' && !!prev && sameFlow && prev.x1 - prev.col >= (colRight - prev.col) * (boldLead ? 0.72 : 0.85) && !/[.!?…:]["”’»)\]]*$/u.test(prev.text.trim()) &&
             (!backFlush || (ends(l) && /^[\p{Lu}(“‘"]/u.test(below!.text.trim())))
+          const hangBase = para.ls && para.ls.length > 1 ? Math.min(...para.ls.slice(1).map((x) => x.x0)) : l.col + step
           // a new entry never starts in the middle of a word
           if (para.hang && k === 'flush') start = !!prev && (url(prev) || !/\p{L}[-‐\u00AD]$/u.test(prev.text.trim())) && !/^\p{Ll}/u.test(l.text.trim())
+          else if (para.hang && !!prev && /[.!?…:]["”’»)\]]*$/u.test(prev.text.trim()) && l.x0 >= hangBase + l.size * 0.75) (start = true), (asExtract = true), (cont = true)
           else if ((k === 'step' || k === 'step2') && (para.hang || turnover)) para.hang = true
           else if (k === 'step' || k === 'step2') {
             start = true
-            asExtract = k === 'step' && nk !== 'flush'
+            asExtract = (k === 'step' && nk !== 'flush') || sameInsetPair(l, next)
           }
         } else if (para.kind === 'extract') {
-          if (k === 'flush') start = true
-          else if (k === 'step2') (start = true), (asExtract = true), (cont = true)
+          const exBase = para.ls?.length ? Math.min(...para.ls.map((x) => x.x0)) : l.col
+          if (k === 'flush' && !isInsetLine(l)) start = true
+          else if (l.x0 >= exBase + l.size * 0.75 && (!prev || /[.!?…:]["”’»)\]]*$/u.test(prev.text.trim()) || k === 'step2')) (start = true), (asExtract = true), (cont = true)
         } else if (para.kind === 'text' && k === 'step') start = true
-      } else if (start && kind === 'body') asExtract = k === 'step' && nk === 'step'
+      } else if (start && (kind === 'body' || kind === 'text')) {
+        asExtract = (k === 'step' && nk === 'step') || sameInsetPair(l, next)
+      }
       // a decision: the second part of a split starts a block of its own, a merged part goes on with the paragraph, a continued block with the one it continues
       const goesOn = dec.from.get(l)
       if (dec.start.has(l)) start = true
@@ -2239,7 +2265,10 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         k++
         quote.push(`<p class="${cls}${x.align ? ` al-${x.align}` : ''}"${dataB(x.b)}>${x.html}</p>`)
       }
-      out.push(`<blockquote class="extract">\n${quote.join('\n')}\n</blockquote>`)
+      const exInL = paras.find((x) => x.insetL)?.insetL
+      const exInR = paras.find((x) => x.insetR)?.insetR
+      const exSt = exInL ? ` style="margin-left:${exInL}em;${exInR ? `margin-right:${exInR}em;` : ''}"` : ''
+      out.push(`<blockquote class="extract"${exSt}>\n${quote.join('\n')}\n</blockquote>`)
     }
     return out.join('\n')
   }
