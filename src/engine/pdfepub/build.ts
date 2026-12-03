@@ -205,7 +205,12 @@ const segsOf = (l: PLine, bodyItalic = false): Seg[] => l.replaceWith && canon(l
   if (bit && r.sup) return { t: `<sup>${esc(bit)}</sup>`, raw: true }
   if (bit && r.sub) return { t: `<sub>${esc(bit)}</sub>`, raw: true }
   // the PDF's own letters; small caps is font-variant only (span.small-caps), never a case change
-  if (bit && r.sc) return { t: `<span class="small-caps">${esc(r.text)}</span>`, raw: true }
+  if (bit && r.sc) {
+    let h = `<span class="small-caps">${esc(r.text)}</span>`
+    if (r.italic !== bodyItalic && r.italic) h = `<em>${h}</em>`
+    if (r.bold) h = `<strong>${h}</strong>`
+    return { t: h, raw: true }
+  }
   if (bit && r.scFont && /\p{Ll}/u.test(r.text)) {
     let h = `<span class="sc">${esc(r.text)}</span>`
     if (r.italic !== bodyItalic && r.italic) h = `<em>${h}</em>`

@@ -725,7 +725,18 @@ export function smallCapTokens(chunks: GlyphChunk[]): string[] {
   if (body.length < 2) return []
   const avgs = body.map((c) => c.avg).sort((a, b) => a - b)
   const med = avgs[Math.floor(avgs.length / 2)]
-  const wide = (c: GlyphChunk) => c.avg >= med * 1.22 && c.avg >= med + 70
+  // the page's own width of each lowercase letter, from its running text: a word of naturally wide letters (m, w, a) is not small caps, a word whose letters are each wider than usual is
+  const perLetter = new Map<string, number[]>()
+  for (const c of body) for (const [u, w] of c.lowers ?? []) (perLetter.get(u) ?? perLetter.set(u, []).get(u)!).push(w)
+  const letterMed = (u: string) => {
+    const a = (perLetter.get(u) ?? []).sort((x, y) => x - y)
+    return a.length >= 3 ? a[Math.floor(a.length / 2)] : 0
+  }
+  const lettersWide = (c: GlyphChunk) => {
+    const known = (c.lowers ?? []).filter(([u]) => letterMed(u))
+    return known.length < 2 || known.filter(([u, w]) => w >= letterMed(u) * 1.12).length >= known.length * 0.75
+  }
+  const wide = (c: GlyphChunk) => c.avg >= med * 1.22 && c.avg >= med + 70 && lettersWide(c)
   // A small-cap word is its own showText ("uaem"). A last letter sometimes shares a showText with the
   // punctuation ("q)."). Dots in "no.uaemex.mx" are not letters of a small-cap word, and two whole words
   // ("abc", "ufabc") stay two tokens.
@@ -792,7 +803,8 @@ export function smallCapPhrases(chunks: GlyphChunk[], table: LetterWidths): stri
     const a = [...(table.get(`${f}|${u}`) ?? [])].sort((x, y) => x - y)
     return a.length >= 3 ? a[Math.floor(a.length / 2)] : 0
   }
-  const out = new Set<string>()
+  // one entry per string drawn in small caps (a name can be drawn in small caps once and plainly elsewhere on the page)
+  const out: string[] = []
   for (const c of chunks) {
     const t = c.text.trim()
     if (!c.font || !c.lowers || c.lowers.length < 3 || t.length > 60 || !/\p{Lu}/u.test(t)) continue
@@ -803,23 +815,26 @@ export function smallCapPhrases(chunks: GlyphChunk[], table: LetterWidths): stri
       if (n) (got += w), (norm += n)
     }
     // at least 3 known letters, drawn wider than that font draws them in running text (the same glyph has the same width, so plain text scores 1.0, small caps 1.15 or more)
-    if (norm >= 3 * 250 && got >= norm * 1.1) out.add(t)
+    if (norm >= 3 * 250 && got >= norm * 1.1) out.push(t)
   }
-  return [...out]
+  return out
 }
 
 const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /** Mark mixed-case small-cap strings (smallCapPhrases) on the runs: the run is split around the string and the string gets scFont, which the e-book sets with font-variant small-caps. */
 export function markSmallCapPhrases<L extends Line>(lines: L[], phrases: string[]): L[] {
-  const list = [...new Set(phrases)].sort((a, b) => b.length - a.length)
+  const left = new Map<string, number>()
+  for (const p of phrases) left.set(p, (left.get(p) ?? 0) + 1)
+  const list = [...left.keys()].sort((a, b) => b.length - a.length)
   if (!list.length) return lines
   for (const l of lines) {
     const next: Run[] = []
     let changed = false
     for (const r of l.runs) {
-      const hit = r.sup || r.sub || r.sc || r.noteId || r.scFont ? undefined : list.find((p) => r.text.includes(p))
+      const hit = r.sup || r.sub || r.sc || r.noteId || r.scFont ? undefined : list.find((p) => left.get(p)! > 0 && r.text.includes(p))
       if (!hit) { next.push(r); continue }
+      left.set(hit, left.get(hit)! - 1)
       const at = r.text.indexOf(hit)
       changed = true
       if (at > 0) next.push({ ...r, text: r.text.slice(0, at) })
