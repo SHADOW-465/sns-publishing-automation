@@ -607,7 +607,10 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   }
   const blockAlignOf = (ls: PLine[] | undefined, fullWidth = false): 'left' | 'center' | 'right' | 'justify' | undefined => {
     if (!ls?.length) return undefined
-    const col = pageCol.get(ls[0].page)
+    const pg = book.pages[ls[0].page]
+    const col = fullWidth && pg?.lines.length
+      ? { L: Math.min(...pg.lines.map((x) => x.x0)), R: Math.max(...pg.lines.map((x) => x.x1)) }
+      : pageCol.get(ls[0].page)
     if (!col || col.R - col.L < 50) return undefined
     // only measure single-column paragraphs on one page (full-width headings span the page column regardless of col assignment)
     if (ls.some((l) => l.page !== ls[0].page || (!fullWidth && l.col !== ls[0].col))) return undefined
@@ -2152,9 +2155,9 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
             : `<${h} class="${cls}" id="${headId}"${extra}${hb(headLs)}>${s.openerOrnament ? `<span class="opener-orn-bar ${s.openerOrnament}"${bareOrnStyle} aria-hidden="true"></span>` : ''}${t}</${h}>`
       if (s.subtitle?.length) heading += `\n<p class="ch-subtitle" role="doc-subtitle"${hb(s.subtitleLines)}>${joinHtml(s.subtitle)}</p>`
     }
-    // omit a standalone page marker directly preceding a chapter/front-body first heading (unless a standard EPUB places anchors inside the heading)
+    // move a chapter/section opener's page marker inside its heading (instead of dropping it) so index links to opener pages resolve
     const dropLead = !!heading && !!s.lead && skipLeadHeading(s.type) && !((meta.profile ?? settings().defaultProfile) === 'standard' && settings().pageAnchorPlace === 'inside')
-    if (dropLead && s.lead) for (const m of s.lead.matchAll(/id="page-([^"]+)"/g)) omittedPages.add(m[1])
+    if (dropLead && s.lead && heading) heading = heading.replace(/(<\/h[1-6]>|<\/p>)/, `${s.lead}$1`)
     let body = (!dropLead && s.lead ? `${s.lead}\n` : '') + (heading ? `${heading}\n` : '')
     if (s.type === 'toc' || s.type === 'list') body += renderToc(s)
     else if (s.type === 'index') body += renderIndex(s)
@@ -2683,15 +2686,20 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     type Entry = { level: 1 | 2; text: string; segs: Seg[]; groupStart: boolean; ls: PLine[] }
     const entries: Entry[] = []
     let prev: PLine | undefined
+    const LOCATOR_ONLY = /^[\d–—\-,\s]+(?:ff?\.?)?$/
     for (const l of s.raw) {
       const t = l.text.trim()
-      if (continuesIndexLine(t) && entries.length) {
-        const e = entries[entries.length - 1]
-        // a page-number line of another text block stays its own element, so the lock can cut the entry back apart
-        const sameBlock = !lockOn || blockAt(l) === blockAt(e.ls[e.ls.length - 1])
-        if (sameBlock) {
-          e.segs.push({ t: ' ' }, ...markOf(l), ...segsOf(l))
-          e.ls.push(l)
+      const prevEntry = entries[entries.length - 1]
+      const prevEndsOpen = !!prevEntry && /[,(–—-]\s*$/.test(prevEntry.text.trim())
+      if (prevEntry && (LOCATOR_ONLY.test(t) || continuesIndexLine(t) || (prevEndsOpen && l.x0 - l.col > 3))) {
+        // allow merging consecutive blocks (A-A or A-B), never interleaving A-B-A
+        const bId = blockAt(l)
+        const lastId = blockAt(prevEntry.ls[prevEntry.ls.length - 1])
+        const canMerge = !lockOn || !bId || bId === lastId || !prevEntry.ls.some((x) => blockAt(x) === bId)
+        if (canMerge) {
+          prevEntry.segs.push({ t: ' ' }, ...markOf(l), ...segsOf(l))
+          prevEntry.text += ' ' + t
+          prevEntry.ls.push(l)
           prev = l
           continue
         }
@@ -2702,8 +2710,31 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     }
     return entries
       .map((e) => {
+        const cls = e.level === 2 ? 'Index2' : e.groupStart ? 'Index1-t' : 'Index1'
+        const bIds = blockIds(e.ls)
+        // when a merged entry spans multiple text blocks (e.g. a turnover line from a separate block),
+        // wrap each block's lines in its own data-b span so partial multi-line blocks aren't mis-sliced by verifyAiLock
+        if (bIds && bIds.includes(' ')) {
+          const runs: { id: string | undefined; ls: PLine[] }[] = []
+          for (const l of e.ls) {
+            const id = blockAt(l)
+            const last = runs[runs.length - 1]
+            if (last && last.id === id) last.ls.push(l)
+            else runs.push({ id, ls: [l] })
+          }
+          const inner = runs
+            .map((r) => {
+              const sgs: Seg[] = []
+              r.ls.forEach((l, k) => { if (k) sgs.push({ t: ' ' }); sgs.push(...markOf(l), ...segsOf(l)) })
+              const h = linkIndexLocators(segHtml(sgs))
+              const db = dataB(r.id && (input.lockAll || aiBlocks.touched.has(r.id)) ? r.id : undefined)
+              return db ? `<span${db}>${h}</span>` : h
+            })
+            .join(' ')
+          return `<p class="${cls}">${inner}</p>`
+        }
         const html = linkIndexLocators(segHtml(e.segs))
-        return `<p class="${e.level === 2 ? 'Index2' : e.groupStart ? 'Index1-t' : 'Index1'}"${dataB(blockIds(e.ls))}>${html}</p>`
+        return `<p class="${cls}"${dataB(bIds)}>${html}</p>`
       })
       .join('\n')
   }
