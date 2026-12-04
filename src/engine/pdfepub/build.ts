@@ -2090,7 +2090,8 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   const omittedPages = new Set<string>()
   const skipLeadHeading = (type: SectionType) => !['halftitle', 'title', 'copyright', 'toc', 'list'].includes(type)
   let pdfNoteNo = 0
-  for (const s of all) {
+  // contents and list pages go first: they give ids to the subheads they link to, and a section rendered before them would miss the id
+  for (const s of [...all.filter((x) => x.type === 'toc' || x.type === 'list'), ...all.filter((x) => x.type !== 'toc' && x.type !== 'list')]) {
     const meta0 = SECTION_META[s.type]
     const headId = s.type === 'chapter' ? `chap${chapterIndex(s)}` : s.stem
     let heading = ''
