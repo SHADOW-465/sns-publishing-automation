@@ -137,6 +137,7 @@ p.ded-1, p.ack1 { font-family: ${bodyFont}; font-size: 90%; margin: 0.2em 0 0 0;
 p.noindent { font-family: ${bodyFont}; font-size: 1em; text-align: ${bodyAlign}; margin: 0; text-indent: 0;${hyph} }
 p.indent { font-family: ${bodyFont}; font-size: 1em; text-align: ${bodyAlign}; margin: 0; text-indent: 1.5em;${hyph} }
 p.hang { font-family: ${bodyFont}; font-size: 1em; text-align: left; margin: 0 0 0 1.5em; text-indent: -1.5em; }
+p.hang-cont { font-family: ${bodyFont}; font-size: 1em; text-align: left; margin: 0 0 0 1.5em; text-indent: 1.5em; }
 p.space-before { margin-top: 1em; }
 span.dropcap { font-family: sans-serif; font-size: 400%; float: left; margin: -0.15em 0.05em -0.31em 0; font-weight: normal; line-height: 1; color: #999693; }
 p.extract1 { margin: 1em 1.5em; text-indent: 0; text-align: left;${t.extractSizePct < 100 ? ` font-size: ${t.extractSizePct}%;` : ''} }

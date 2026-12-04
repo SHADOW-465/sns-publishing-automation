@@ -876,7 +876,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   }
 
   // ---------------------------------------------------------------- paragraphs
-  type Para = { kind: 'body' | 'extract' | 'text' | 'caption' | 'hang' | 'li' | 'verse'; first: string; segs: Seg[]; last?: PLine; lastPage: number; dropcap?: string; cont?: boolean; /** a hanging-indent entry: flush first line, turnovers set in */ hang?: boolean; /** blank line above this paragraph in print */ spaceBefore?: boolean; listKind?: 'bull' | 'ol' | 'outline'; level?: number; bx?: number; n?: number; ls?: PLine[] }
+  type Para = { kind: 'body' | 'extract' | 'text' | 'caption' | 'hang' | 'li' | 'verse'; first: string; segs: Seg[]; last?: PLine; lastPage: number; dropcap?: string; cont?: boolean; /** a hanging-indent entry: flush first line, turnovers set in */ hang?: boolean; /** a further paragraph of a hanging-indent block: set in like its turnovers, first line indented */ hangCont?: boolean; /** blank line above this paragraph in print */ spaceBefore?: boolean; listKind?: 'bull' | 'ol' | 'outline'; level?: number; bx?: number; n?: number; ls?: PLine[] }
   let para: Para | null = null
   let pending = '' // page marker waiting for the next text
   let tableCount = 0
@@ -946,6 +946,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     else {
       const cls =
         p.kind === 'caption' ? 'caption1'
+        : p.hangCont ? 'hang-cont'
         : p.kind === 'hang' || p.hang ? 'hang'
         : sec.type === 'dedication' ? 'ded-1'
         : sec.type === 'acknowledgments' ? 'ack1'
@@ -1405,7 +1406,9 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     }
     // a chapter opener (the label, then the title) sits at the top. Its lines are centred and of different widths, so a
     // column split invented from those widths would read the title before the label. They stay in vertical order.
-    const openerLine = (l: PLine) => l.y < page.height * 0.45 && (roleOf(l) === 'title' || roleOf(l) === 'chapter-number' || isLabelLine(l.text.trim()))
+    // A bare label ("2") counts only above the page's text: a locator line ("34") inside an index column is not a chapter label.
+    const textTop = Math.min(...flow.filter((l) => (roleOf(l) === 'body' || roleOf(l) === 'text') && !isLabelLine(l.text.trim())).map((l) => l.y))
+    const openerLine = (l: PLine) => l.y < page.height * 0.45 && (roleOf(l) === 'title' || roleOf(l) === 'chapter-number' || (isLabelLine(l.text.trim()) && l.y < textTop))
     const isFull = (l: PLine) => openerLine(l) || colStarts.some((s) => s > l.x0 + 20 && l.x1 > s + 10)
     const fulls = flow.filter(isFull).sort((a, b) => a.y - b.y)
     const ordered: PLine[] = []
@@ -1690,6 +1693,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       let start = !para || gap || (kind === 'caption' && l.marker) || (para.kind !== kind && !(para.kind === 'extract' && (kind === 'body' || kind === 'text')))
       let asExtract = false
       let cont = false
+      let hangCont = false
       // a flush-left paragraph ends on a short line that closes a sentence (bios, lists)
       // the right edge of the text here: beside a picture the measure is narrower than the column's widest line, so look at prev and the three lines above it (the line below may already be past the picture)
       const colAll = ordered.filter((x) => x.col === (prev?.col ?? l.col) && roleOf(x) === r)
@@ -1734,7 +1738,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
           const hangBase = para.ls && para.ls.length > 1 ? Math.min(...para.ls.slice(1).map((x) => x.x0)) : l.col + step
           // a new entry never starts in the middle of a word
           if (para.hang && k === 'flush') start = !!prev && (url(prev) || !/\p{L}[-‐\u00AD]$/u.test(prev.text.trim())) && !/^\p{Ll}/u.test(l.text.trim())
-          else if (para.hang && !!prev && /[.!?…:]["”’»)\]]*$/u.test(prev.text.trim()) && l.x0 >= hangBase + l.size * 0.75) (start = true), (asExtract = true), (cont = true)
+          else if (para.hang && !!prev && /[.!?…:]["”’»)\]]*$/u.test(prev.text.trim()) && l.x0 >= hangBase + l.size * 0.75) (start = true), (hangCont = true)
           else if ((k === 'step' || k === 'step2') && (para.hang || turnover)) para.hang = true
           else if (k === 'step' || k === 'step2') {
             start = true
@@ -1767,7 +1771,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
           for (const f of above) cur.blocks.push({ kind: 'raw', html: f.html })
           floats = floats.filter((f) => !above.includes(f))
         }
-        para = { kind: asExtract ? 'extract' : kind, first: k, segs: [], lastPage: l.page, cont, ...(spaceBefore ? { spaceBefore: true } : {}) }
+        para = { kind: asExtract ? 'extract' : kind, first: k, segs: [], lastPage: l.page, cont, ...(spaceBefore ? { spaceBefore: true } : {}), ...(hangCont ? { hang: true, hangCont: true } : {}) }
       }
       appendLine(l, para!)
     }
