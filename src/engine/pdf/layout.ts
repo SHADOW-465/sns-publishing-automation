@@ -891,15 +891,18 @@ export function smallCapPhrases(chunks: GlyphChunk[], table: LetterWidths): stri
   const out: string[] = []
   for (const c of chunks) {
     const t = c.text.trim()
-    if (!c.font || !c.lowers || c.lowers.length < 3 || t.length > 60 || !/\p{Lu}/u.test(t)) continue
+    // an all-lowercase string ("and author of" under a small-cap name) has no capital to go by: it needs more letters and a clearer margin
+    const lower = !/\p{Lu}/u.test(t)
+    if (!c.font || !c.lowers || c.lowers.length < (lower ? 6 : 3) || t.length > 60 || (lower && !/\s/u.test(t))) continue
     let got = 0
     let norm = 0
+    let known = 0
     for (const [u, w] of c.lowers) {
       const n = typical(c.font, u)
-      if (n) (got += w), (norm += n)
+      if (n) (got += w), (norm += n), (known += 1)
     }
     // at least 3 known letters, drawn wider than that font draws them in running text (the same glyph has the same width, so plain text scores 1.0, small caps 1.15 or more)
-    if (norm >= 3 * 250 && got >= norm * 1.1) out.push(t)
+    if (lower ? known >= 6 && got >= norm * 1.15 : norm >= 3 * 250 && got >= norm * 1.1) out.push(t)
   }
   return out
 }

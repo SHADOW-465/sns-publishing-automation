@@ -17,6 +17,11 @@ test('small-caps credits: capitals + lowercase drawn wide in the font, found aga
   const italicTitle = chunk('An Immune', 'Garamond', normal) // wide letters (m) but ordinary widths
   const otherFont = chunk('Andrew Lange', 'Sans', small) // no running text of that font: nothing to compare with
   assert.deepEqual(smallCapPhrases([...body, credit, italicTitle, otherFont], table), ['Andrew Lange, ND,'])
+  // an all-lowercase credit line ("and author of") is found by its widths alone; a plain lowercase phrase or a short wide one is not
+  const lower = chunk('and author of', 'Garamond', small)
+  const plain = chunk('and author of', 'Garamond', normal)
+  const short = chunk('of it', 'Garamond', small)
+  assert.deepEqual(smallCapPhrases([...body, lower, plain, short], table), ['and author of'])
 })
 
 test('a small-caps string splits its run and keeps the text', () => {
