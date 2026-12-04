@@ -6,6 +6,7 @@
 //   LOCK_ALL=1 also marks every paragraph with data-b and verifies the block lock against the PDF (counts and ids only are printed)
 //   node --import ./test/setup.ts test/ai-checks.ts --epub <outDir>   (re-count an earlier build from its checks-input.json)
 //   SNS_AI_DUMP=1 also writes evidence.json (page evidence + the rules' role per block) and open.json (the open items, for test/ai-eval.ts)
+//   SNS_AI_BOXES=<file> (test/ai-boxes.ts) builds with the hybrid structure; SNS_STRUCTURE=rules keeps it rules-only
 //   SNS_AI_DECISIONS=<file> lays page-reader decisions on the build; SNS_AI_RESOLVED=<file> closes the items it names (as PdfFlow does)
 import { resolve } from 'node:path'
 import { writeFileSync, readFileSync, mkdirSync } from 'node:fs'
@@ -91,8 +92,13 @@ else {
     mkdirSync(out, { recursive: true })
     writeFileSync(resolve(out, 'evidence.json'), JSON.stringify({ evidence: book.evidence, rules }))
   }
+  const boxes = process.env.SNS_AI_BOXES ? JSON.parse(readFileSync(process.env.SNS_AI_BOXES, 'utf8')) : undefined
   const decisions = process.env.SNS_AI_DECISIONS ? JSON.parse(readFileSync(process.env.SNS_AI_DECISIONS, 'utf8')) : undefined
-  const r = await buildPdfEpub(book, { styles: book.styles, meta: book.meta, rules: rulesFor(book.meta.language), cover: { name: 'cover.jpg', data: read(resolve(cover)) }, alt: {}, ai: {}, sectionNav: {}, lockAll: !!process.env.LOCK_ALL, decisions }, nodeRaster)
+  const r = await buildPdfEpub(book, { styles: book.styles, meta: book.meta, rules: rulesFor(book.meta.language), cover: { name: 'cover.jpg', data: read(resolve(cover)) }, alt: {}, ai: {}, sectionNav: {}, lockAll: !!process.env.LOCK_ALL, decisions, boxes, structure: process.env.SNS_STRUCTURE === 'rules' ? 'rules' : 'hybrid' }, nodeRaster)
+  if (r.structure) {
+    writeFileSync(resolve(out, 'structure.json'), JSON.stringify({ tier: r.structure.tier, summary: r.structure.summary, disagree: r.structure.rows.filter((x) => x.why) }))
+    console.log(`structure (hybrid, ${r.structure.tier}): ${JSON.stringify(r.structure.summary)}`)
+  }
   if (decisions && r.lockStats) console.log(`ai lock: mismatches ${r.lockStats.mismatches.length}, missing ${r.lockStats.missing.length}`)
   if (r.lockStats) {
     const left = r.lockStats.leftOut.map((g) => `${g.ids.length} ${g.reason}`).join(', ') || '0'

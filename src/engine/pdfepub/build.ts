@@ -22,6 +22,8 @@ import { settings } from '../settings.ts'
 import { languageTag } from '../lang.ts'
 import { continuesIndexLine, linkIndexLocators, resolvePageLinks } from '../pdfua/indexlinks.ts'
 import { centreIn, decideBook, pdfRoleOf, type PageDecision } from '../pdf/decision.ts'
+import { hybridBook, hybridSummary, rulesOfBlocks, type HybridRow } from '../ai/hybrid.ts'
+import type { DetBox } from '../ai/protocol.ts'
 import { canon, leaderOnly, lineBlocks, omissionFor, retargetLeaders, stripDataB, touchedBlocks, verifyAiLock, type BlockLock, type LeaveReason } from '../ai/lock.ts'
 import { zipEpub } from '../zip.ts'
 import { listCore, looksLikeList } from './lists.ts'
@@ -50,6 +52,10 @@ export interface PdfBuildInput {
   decisions?: PageDecision[]
   /** mark every text block's element with data-b and verify it (the block lock on a rules-only build: tests and the command line) */
   lockAll?: boolean
+  /** the page reader's boxes per PDF page (numbers only), for the hybrid structure */
+  boxes?: { tier: 'egret' | 'ppv3'; pages: Record<number, DetBox[]> }
+  /** 'hybrid' (when boxes are given): the page reader names the blocks, the rules back it up. 'rules': rules only. */
+  structure?: 'hybrid' | 'rules'
 }
 
 export interface PdfBuildResult {
@@ -67,6 +73,8 @@ export interface PdfBuildResult {
   /** the letters of every text block (ai/lock.ts) when the block lock was on: what a download checks again */
   aiLock?: BlockLock
   lockStats?: { checked: number; matched: number; mismatches: string[]; missing: string[]; leftOut: { reason: LeaveReason; ids: string[] }[] }
+  /** the hybrid structure: every block's rule role, AI label and who decided, and the counts (ids and roles only, no text) */
+  structure?: { tier: 'egret' | 'ppv3'; rows: HybridRow[]; summary: ReturnType<typeof hybridSummary> }
 }
 
 export type Seg = { t: string; b?: boolean; i?: boolean; raw?: boolean }
@@ -441,10 +449,17 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   let smallCapsRuns = 0
   for (const p of book.pages) for (const l of p.lines) for (const r of l.runs) if (r.sc && r.text.trim()) smallCapsRuns += 1
   const footnotes = (book.footnotes ??= extractFootnotes(book.pages, book.bodySize))
-  const dec = decideBook(book, input.decisions)
+  // hybrid structure (ai/hybrid.ts): the page reader's labels decide each block's role where it is sure, the rules are the backup.
+  // A person's decision still wins; the page reader's older advice ops are replaced by these.
+  const styleRole = new Map<string, PdfRole>(input.styles.map((s) => [s.key, s.role]))
+  const hy = input.boxes && input.structure !== 'rules' && book.evidence
+    ? hybridBook({ evidence: book.evidence, boxes: input.boxes.pages, tier: input.boxes.tier, rules: rulesOfBlocks(lineBlocks(book), (l) => l.forced ?? styleRole.get(l.key) ?? 'text') })
+    : undefined
+  const decisions = hy ? [...(input.decisions ?? []).filter((d) => d.by === 'person'), ...hy.decisions] : input.decisions
+  const dec = decideBook(book, decisions)
   // the block lock: the elements made from a block the page reader touched carry data-b, and are checked against the letters read from the PDF
   const lock = book.lock ?? {}
-  const aiBlocks = touchedBlocks(input.decisions, lock)
+  const aiBlocks = touchedBlocks(decisions, lock)
   const lockOn = !!input.lockAll || aiBlocks.touched.size > 0
   const blockOfLine = lockOn ? lineBlocks(book) : new Map<PLine, string>()
   const areaOf = (b: { bbox: [number, number, number, number] }) => (b.bbox[2] - b.bbox[0]) * (b.bbox[3] - b.bbox[1])
@@ -2317,7 +2332,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   const source: CheckSource = { words: wordsOf(srcText), dropped, printIsbn: book.meta.printIsbn, printPages: book.numbers.map((_, i) => printNo(i)).filter((n, i) => (book.pages[i].lines.length || book.pages[i].images.length) && !omittedPages.has(n)), pendingAi }
   const moved = new Map(renames)
   for (const p of pictures) p.path = moved.get(p.path) ?? p.path
-  return { epub, files, sections: planned, review, pictures: pictures.filter((p) => files.has(`OEBPS/${p.path}`)), source, fonts: fontPkg.rows, fontsReport: fontsSection(fontPkg.rows), ...(lockOn ? { aiLock: lock, lockStats } : {}) }
+  return { epub, files, sections: planned, review, pictures: pictures.filter((p) => files.has(`OEBPS/${p.path}`)), source, fonts: fontPkg.rows, fontsReport: fontsSection(fontPkg.rows), ...(lockOn ? { aiLock: lock, lockStats } : {}), ...(hy ? { structure: { tier: input.boxes!.tier, rows: hy.rows, summary: hybridSummary(hy.rows) } } : {}) }
 
   // ================================================================ helpers (need closure state)
   /** A table as the InDesign workflow writes it: colgroup widths that add up to 100%, header row as <thead><th> (Settings can keep plain cells). */
