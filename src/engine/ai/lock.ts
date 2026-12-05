@@ -35,7 +35,10 @@ function joinedLineTexts(p: EvidencePage, page: number): Map<string, string> {
   const ordered = rowOrder(p.lines)
   const clones = ordered.map((l) => structuredClone(l))
   const kept = new Set(joinRaisedLines(clones.slice()))
-  return new Map(ordered.map((_, i) => [`p${page}.l${String(i + 1).padStart(2, '0')}`, kept.has(clones[i]) ? clones[i].text : '']))
+  // the join may only move letters between lines: if the page's letters differ, the lock keeps the lines as read, so the loss shows as a mismatch
+  const letters = (ts: string[]) => [...canon(ts.join(''))].sort().join('')
+  const moved = letters(clones.filter((c) => kept.has(c)).map((c) => c.text)) === letters(ordered.map((l) => l.text))
+  return new Map(ordered.map((l, i) => [`p${page}.l${String(i + 1).padStart(2, '0')}`, !moved ? l.text : kept.has(clones[i]) ? clones[i].text : '']))
 }
 
 export function lockOfBook(evs: PageEvidence[], pages: EvidencePage[]): BlockLock {

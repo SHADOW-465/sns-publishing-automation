@@ -644,7 +644,9 @@ function insertScript(host: Line, l: Line, lowered: boolean) {
       const head = r.text.slice(0, cut.sp ? cut.i - 1 : cut.i)
       // the gap the script filled held the word space only when the next piece starts clear of the script
       const tail = (trail || (cut.sp && cut.x - l.x1 > host.size * 0.12) ? ' ' : '') + r.text.slice(cut.i)
-      const rest = (r.cuts ?? []).filter((c) => c.i > cut.i).map((c) => ({ ...c, i: c.i - cut.i }))
+      // the later cuts count from the start of `tail`, which may have gained a leading space
+      const lead = tail.length - (r.text.length - cut.i)
+      const rest = (r.cuts ?? []).filter((c) => c.i > cut.i).map((c) => ({ ...c, i: c.i - cut.i + lead }))
       const left = { ...r, text: head, x1: cut.px, cuts: (r.cuts ?? []).filter((c) => c.i < cut.i) }
       const right = { ...r, text: tail, x0: cut.x, cuts: rest }
       host.runs.splice(k, 1, ...[left, ...add, right].filter((x) => x.text.length))
