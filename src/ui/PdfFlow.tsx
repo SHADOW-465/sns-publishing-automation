@@ -36,7 +36,7 @@ import { settings, setSettings, houseSettings } from '../engine/settings.ts'
 import { ReviewBoard } from './ReviewBoard.tsx'
 import { buildQc, type Resolution } from '../engine/review/qc.ts'
 import type { PageDecision } from '../engine/pdf/decision.ts'
-import { changingOps, layoutItemsByPage, resolvePage, rulesOfBook } from '../engine/ai/resolve.ts'
+import { layoutItemsByPage, resolvePage, rulesOfBook } from '../engine/ai/resolve.ts'
 import type { DetBox } from '../engine/ai/protocol.ts'
 import { buildFixItems } from './fix-items.ts'
 import { applyHtmlFix, bookMetaPatch, headingRoleFor, matchStyleKey, repackEpub, samePicture, sectionIndexFor, stampSectionTypes, type FixAction } from './fix-actions.ts'
@@ -145,6 +145,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
   /** checks the page reader closed, by qcKey; each can be undone from the Review board */
   const [resolved, setResolved] = useState<Record<string, Resolution>>({})
   const aiDecisions = useRef<PageDecision[]>([])
+  const hybridBoxes = useRef<{ tier: 'egret' | 'ppv3'; pages: Record<number, DetBox[]> } | undefined>(undefined)
   const resolvedMap = useMemo(() => new Map(Object.entries(resolved)), [resolved])
   const [jumpToId, setJumpToId] = useState<{ id: string; seq: number }>()
   const [decideReq, setDecideReq] = useState(0)
@@ -245,6 +246,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
         const savedRules = remember<CopyrightRules>('copyright', chosenClient())
         const rulesNow = savedRules ?? rulesFor(wb.language)
         setWordBook(wb)
+        hybridBoxes.current = undefined
         setBook(undefined)
         setStyles([])
         setRules(rulesNow)
@@ -276,6 +278,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
       setStyles(stylesNow)
       setRules(rulesNow)
       setNotice(saved ? `Applied the settings saved for “${clientName}”.` : undefined)
+      hybridBoxes.current = undefined
       setBook(b)
       const nextMeta = { ...b.meta }
       if (jobChoice()?.client?.trim() && !b.meta.publisher.trim()) nextMeta.publisher = clientName
@@ -396,7 +399,12 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
     } else {
       const { buildPdfEpub } = await import('../engine/pdfepub/build.ts')
       ctx?.check()
-      r = await buildPdfEpub(bookNow!, { styles: stylesNow, meta: metaNow, rules: rulesNow, cover: coverImg, alt: altNow, pictures: picsNow, ai: aiNow, sectionNav: navsNow, decisions: aiDecisions.current }, browserRaster)
+      const hybrid = houseSettings().pageReader
+      r = await buildPdfEpub(bookNow!, {
+        styles: stylesNow, meta: metaNow, rules: rulesNow, cover: coverImg, alt: altNow, pictures: picsNow, ai: aiNow, sectionNav: navsNow,
+        decisions: aiDecisions.current,
+        ...(hybrid && hybridBoxes.current ? { boxes: hybridBoxes.current, structure: 'hybrid' as const } : { structure: 'rules' as const }),
+      }, browserRaster)
       ctx?.check()
     }
     const typeNow = over?.types ?? types
@@ -474,22 +482,21 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
   const applyReader = (tier: 'egret' | 'ppv3') => {
     const r = readerItems()
     if (!r || !book?.evidence) return
-    const decisions: PageDecision[] = []
+    const pages: Record<number, DetBox[]> = {}
     const closed: Record<string, Resolution> = {}
     for (const e of book.evidence) {
       const boxes = readerBoxes.current[e.page]
       if (!boxes) continue
+      pages[e.page] = boxes
       const out = resolvePage({ ev: e, boxes, tier, rules: r.rules, items: r.byPage.get(e.page) })
-      const ops = changingOps(out.decision.ops, r.rules)
-      if (ops.length) decisions.push({ ...out.decision, ops })
       for (const x of out.resolutions) closed[x.key] = x.resolution
       rn.add(out.notes)
     }
     readerBoxes.current = {}
     if (Object.keys(closed).length) (pushUndo('Page reader'), setResolved((o) => ({ ...o, ...closed })))
-    if (decisions.length) {
-      aiDecisions.current = decisions
-      buildAnd() // the build checks the text lock; a mismatch is a red item and blocks the export
+    if (Object.keys(pages).length) {
+      hybridBoxes.current = { tier, pages }
+      buildAnd() // hybrid structure: AI labels decide block roles, rules back up, text lock verifies every block
     }
   }
   const buildAnd = (then?: number, over?: Over) => run('Building the e-book', (ctx) => rebuild(then, over, ctx), { step: 1, totalSteps: 4, done: 0, total: 4 })
