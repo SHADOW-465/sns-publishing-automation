@@ -462,102 +462,6 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
   const house = useHouseSettings()
   /** The page reader (off by default): layout-check pages first, then the rest. Boxes come back here; agreed roles close checks and anything that changes a role is rebuilt and gated. */
   const readerBoxes = useRef<Record<number, DetBox[]>>({})
-  const readerItems = () => {
-    if (!result || !report || !book?.evidence) return undefined
-    const sections = buildQc({ files: result.files, base: 'OEBPS/', report, review: result.review, ec, a11y, left: leftNow() })
-    const rules = rulesOfBook(book.evidence, styles)
-    const open = sections.flatMap((s) => s.items).map((i) => ({ rule: i.rule ?? '', kind: i.kind, file: i.file ?? '', page: i.page, msg: i.msg }))
-    return { rules, byPage: layoutItemsByPage(open, book.evidence, rules) }
-  }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const readerPages = useMemo(() => {
-    if (!(pdf && house.pageReader && book?.evidence && result && report)) return undefined
-    const sharedDoc = book.doc
-    return {
-      list: (() => {
-        const first = [...(readerItems()?.byPage.keys() ?? [])].sort((a, b) => a - b)
-        return [...first, ...book.evidence.map((e) => e.page).filter((p) => !first.includes(p))]
-      })(),
-      bitmap: async (n: number) => {
-        let tmpDoc: { getPage(n: number): Promise<any>; destroy?(): Promise<void> } | undefined
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        let page: any
-        try {
-          let doc = sharedDoc
-          if (!doc) {
-            const { pdfjs } = await import('./pdf.ts')
-            tmpDoc = await pdfjs.getDocument({ data: pdf.data.slice() }).promise
-            doc = tmpDoc
-          }
-          page = await doc.getPage(n)
-          const v1 = page.getViewport({ scale: 1 })
-          const k = 800 / Math.max(v1.width, v1.height)
-          const c = new OffscreenCanvas(Math.round(v1.width * k), Math.round(v1.height * k))
-          await page.render({ canvasContext: c.getContext('2d') as never, viewport: page.getViewport({ scale: k }), canvas: c as never }).promise
-          const img = await createImageBitmap(c)
-          return { img, ptPerPx: 1 / k }
-        } finally {
-          try { page?.cleanup?.() } catch { /* ignore */ }
-          try { await tmpDoc?.destroy?.() } catch { /* ignore */ }
-        }
-      },
-    }
-  }, [house.pageReader, pdf, book, result, report, ec, a11y, styles])
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const hardPages = useMemo(() => {
-    if (!(house.pageReader && book?.evidence && book.doc && result && report)) return undefined
-    const list = [...(readerItems()?.byPage.keys() ?? [])].sort((a, b) => a - b)
-    const evidenceByPage = new Map(book.evidence.map((e) => [e.page, e]))
-    const sharedDoc = book.doc
-    return {
-      list,
-      evOf: (n: number) => evidenceByPage.get(n),
-      pngOf: async (n: number) => {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        let page: any
-        try {
-          page = await sharedDoc.getPage(n)
-          const v1 = page.getViewport({ scale: 1 })
-          const k = 800 / Math.max(v1.width, v1.height)
-          const c = new OffscreenCanvas(Math.max(1, Math.round(v1.width * k)), Math.max(1, Math.round(v1.height * k)))
-          const ctx = c.getContext('2d')
-          if (!ctx) throw new Error('2d context unavailable')
-          ctx.fillStyle = '#fff'
-          ctx.fillRect(0, 0, c.width, c.height)
-          await page.render({ canvasContext: ctx as never, viewport: page.getViewport({ scale: k }), canvas: c as never, intent: 'print' }).promise
-          const blob = await c.convertToBlob({ type: 'image/png' })
-          const bytes = new Uint8Array(await blob.arrayBuffer())
-          const parts: string[] = []
-          for (let i = 0; i < bytes.length; i += 0x8000) {
-            parts.push(String.fromCharCode(...bytes.subarray(i, Math.min(i + 0x8000, bytes.length))))
-          }
-          return btoa(parts.join(''))
-        } finally {
-          try { page?.cleanup?.() } catch { /* ignore */ }
-        }
-      },
-    }
-  }, [house.pageReader, book, result, report, ec, a11y, styles])
-  const applyReader = (tier: 'egret' | 'ppv3') => {
-    const r = readerItems()
-    if (!r || !book?.evidence) return
-    const pages: Record<number, DetBox[]> = {}
-    const closed: Record<string, Resolution> = {}
-    for (const e of book.evidence) {
-      const boxes = readerBoxes.current[e.page]
-      if (!boxes) continue
-      pages[e.page] = boxes
-      const out = resolvePage({ ev: e, boxes, tier, rules: r.rules, items: r.byPage.get(e.page) })
-      for (const x of out.resolutions) closed[x.key] = x.resolution
-      rn.add(out.notes)
-    }
-    readerBoxes.current = {}
-    if (Object.keys(closed).length) (pushUndo('Page reader'), setResolved((o) => ({ ...o, ...closed })))
-    if (Object.keys(pages).length) {
-      hybridBoxes.current = { tier, pages }
-      buildAnd() // hybrid structure: AI labels decide block roles, rules back up, text lock verifies every block
-    }
-  }
   const buildAnd = (then?: number, over?: Over) => run('Building the e-book', (ctx) => rebuild(then, over, ctx), { step: 1, totalSteps: 4, done: 0, total: 4 })
   const setRole = (key: string, role: PdfRole) => (pushUndo('Changed heading'), setStyles((s) => s.map((x) => (x.key === key ? { ...x, role, unsure: false } : x))), setStale(true))
 
@@ -674,6 +578,102 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
     ...outputErrors.map((p, i) => leftNote('Book details', outputNeed(p, i))),
     ...(cover ? [] : [{ step: 'Book details', item: coverNeed.label, chosen: 'A plain placeholder cover was used. Add the real cover before publishing.', how: 'left' as const, where: coverNeed.where }]),
   ]
+  const readerItems = () => {
+    if (!result || !report || !book?.evidence) return undefined
+    const sections = buildQc({ files: result.files, base: 'OEBPS/', report, review: result.review, ec, a11y, left: leftNow() })
+    const rules = rulesOfBook(book.evidence, styles)
+    const open = sections.flatMap((s) => s.items).map((i) => ({ rule: i.rule ?? '', kind: i.kind, file: i.file ?? '', page: i.page, msg: i.msg }))
+    return { rules, byPage: layoutItemsByPage(open, book.evidence, rules) }
+  }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const readerPages = useMemo(() => {
+    if (!(pdf && house.pageReader && book?.evidence && result && report)) return undefined
+    const sharedDoc = book.doc
+    return {
+      list: (() => {
+        const first = [...(readerItems()?.byPage.keys() ?? [])].sort((a, b) => a - b)
+        return [...first, ...book.evidence.map((e) => e.page).filter((p) => !first.includes(p))]
+      })(),
+      bitmap: async (n: number) => {
+        let tmpDoc: { getPage(n: number): Promise<any>; destroy?(): Promise<void> } | undefined
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        let page: any
+        try {
+          let doc = sharedDoc
+          if (!doc) {
+            const { pdfjs } = await import('./pdf.ts')
+            tmpDoc = await pdfjs.getDocument({ data: pdf.data.slice() }).promise
+            doc = tmpDoc
+          }
+          page = await doc.getPage(n)
+          const v1 = page.getViewport({ scale: 1 })
+          const k = 800 / Math.max(v1.width, v1.height)
+          const c = new OffscreenCanvas(Math.round(v1.width * k), Math.round(v1.height * k))
+          await page.render({ canvasContext: c.getContext('2d') as never, viewport: page.getViewport({ scale: k }), canvas: c as never }).promise
+          const img = await createImageBitmap(c)
+          return { img, ptPerPx: 1 / k }
+        } finally {
+          try { page?.cleanup?.() } catch { /* ignore */ }
+          try { await tmpDoc?.destroy?.() } catch { /* ignore */ }
+        }
+      },
+    }
+  }, [house.pageReader, pdf, book, result, report, ec, a11y, styles])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const hardPages = useMemo(() => {
+    if (!(house.pageReader && book?.evidence && book.doc && result && report)) return undefined
+    const list = [...(readerItems()?.byPage.keys() ?? [])].sort((a, b) => a - b)
+    const evidenceByPage = new Map(book.evidence.map((e) => [e.page, e]))
+    const sharedDoc = book.doc
+    return {
+      list,
+      evOf: (n: number) => evidenceByPage.get(n),
+      pngOf: async (n: number) => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        let page: any
+        try {
+          page = await sharedDoc.getPage(n)
+          const v1 = page.getViewport({ scale: 1 })
+          const k = 800 / Math.max(v1.width, v1.height)
+          const c = new OffscreenCanvas(Math.max(1, Math.round(v1.width * k)), Math.max(1, Math.round(v1.height * k)))
+          const ctx = c.getContext('2d')
+          if (!ctx) throw new Error('2d context unavailable')
+          ctx.fillStyle = '#fff'
+          ctx.fillRect(0, 0, c.width, c.height)
+          await page.render({ canvasContext: ctx as never, viewport: page.getViewport({ scale: k }), canvas: c as never, intent: 'print' }).promise
+          const blob = await c.convertToBlob({ type: 'image/png' })
+          const bytes = new Uint8Array(await blob.arrayBuffer())
+          const parts: string[] = []
+          for (let i = 0; i < bytes.length; i += 0x8000) {
+            parts.push(String.fromCharCode(...bytes.subarray(i, Math.min(i + 0x8000, bytes.length))))
+          }
+          return btoa(parts.join(''))
+        } finally {
+          try { page?.cleanup?.() } catch { /* ignore */ }
+        }
+      },
+    }
+  }, [house.pageReader, book, result, report, ec, a11y, styles])
+  const applyReader = (tier: 'egret' | 'ppv3') => {
+    const r = readerItems()
+    if (!r || !book?.evidence) return
+    const pages: Record<number, DetBox[]> = {}
+    const closed: Record<string, Resolution> = {}
+    for (const e of book.evidence) {
+      const boxes = readerBoxes.current[e.page]
+      if (!boxes) continue
+      pages[e.page] = boxes
+      const out = resolvePage({ ev: e, boxes, tier, rules: r.rules, items: r.byPage.get(e.page) })
+      for (const x of out.resolutions) closed[x.key] = x.resolution
+      rn.add(out.notes)
+    }
+    readerBoxes.current = {}
+    if (Object.keys(closed).length) (pushUndo('Page reader'), setResolved((o) => ({ ...o, ...closed })))
+    if (Object.keys(pages).length) {
+      hybridBoxes.current = { tier, pages }
+      buildAnd() // hybrid structure: AI labels decide block roles, rules back up, text lock verifies every block
+    }
+  }
   const notesText = (o?: GateOverride) => reviewNotes({ file: epubFileName(meta!), kind: outputKind === 'standard-epub' ? 'Standard EPUB' : 'Accessible EPUB', notes: withLeft(rn.notes, leftNow()), missing: missingDetails(meta!), gate, override: o })
   /** Fix with AI at the end: the structure and the pictures are decided, then the file is built and checked again */
   const onFixAction = (action: FixAction) => {
@@ -845,6 +845,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
     const ok = await onAnalyse(src)
     if (ok) await buildAnd(1)
   }
+  const timer = useBookTimer({ active: step === 1 && !!result, bookKey: timerKey })
   const draft = useRef<() => { session: SavedSession; files: Map<string, Uint8Array> } | null>(() => null)
   draft.current = () => {
     if ((!docx && !pdf) || !bookGen.current || bookGen.current !== bookGeneration()) return null
@@ -880,7 +881,6 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
     }
     return { session, files: bundle.files }
   }
-  const timer = useBookTimer({ active: step === 1 && !!result, bookKey: timerKey })
   const applySaved = (session: SavedSession) => {
     const edits = session.edits
     if (isPlain(edits.meta)) setMeta(edits.meta as unknown as BookMeta)

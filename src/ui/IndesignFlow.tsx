@@ -677,6 +677,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
     const ok = await onAnalyse(src)
     if (ok) await rebuild(1)
   }
+  const timer = useBookTimer({ active: step === 1 && !!result, bookKey: timerKey })
   const draft = useRef<() => { session: SavedSession; files: Map<string, Uint8Array> } | null>(() => null)
   draft.current = () => {
     if (!exp || !bookGen.current || bookGen.current !== bookGeneration()) return null
@@ -711,7 +712,6 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
     }
     return { session, files: bundle.files }
   }
-  const timer = useBookTimer({ active: step === 1 && !!result, bookKey: timerKey })
   const applySaved = (session: SavedSession) => {
     const edits = session.edits
     if (isPlain(edits.meta)) setMeta(edits.meta as unknown as BookMeta)
