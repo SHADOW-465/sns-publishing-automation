@@ -7,6 +7,7 @@ import { textProblemLine, type TextLockResult, type TextProblem } from '../engin
 import { EDITOR_TARGET } from './EditablePreview.tsx'
 import { reviewNotesName } from '../engine/review/decisions.ts'
 import { continueAnyway, draftFileName, gateReport, MIN_REASON, type ExportGate, type GateIssue, type GateOverride } from '../engine/check/exportgate.ts'
+import { formatDurationWords } from './book-timer.ts'
 import { plainCard } from './plain-cards.ts'
 
 // Step 3 download. A clean file is the final book. Anything still open downloads a _DRAFT copy.
@@ -28,7 +29,7 @@ function forVerdict(gate: ExportGate, clientWritesAlt?: boolean): ExportGate {
   return { ...gate, fixes, checks, blocked: fixes.length > 0 }
 }
 
-export function GatedDownload({ textLock, gate, data, name, type, ctx, notes, onFix, onBackToFix, busy, clientWritesAlt }: {
+export function GatedDownload({ textLock, gate, data, name, type, ctx, notes, onFix, onBackToFix, busy, clientWritesAlt, editSeconds }: {
   /** the word lock: the letters of the pages against the book as loaded. A difference refuses the download (no override: the words are the book's). */
   textLock?: () => TextLockResult
   /** undefined while the checks are still running */
@@ -47,6 +48,8 @@ export function GatedDownload({ textLock, gate, data, name, type, ctx, notes, on
   busy?: boolean
   /** when set, missing picture words do not by themselves make this a draft; technical errors still do */
   clientWritesAlt?: boolean
+  /** Total active editing seconds recorded for this book session. */
+  editSeconds?: number
 }) {
   const [actor, setActor] = useState(actorName())
   const [reason, setReason] = useState('')
@@ -106,7 +109,11 @@ export function GatedDownload({ textLock, gate, data, name, type, ctx, notes, on
     if (o) setOverride(o)
     out(o)
   }
-  const report = () => download(gateReport(view, override, fileName), reportName, 'text/markdown')
+  const report = () => {
+    const base = gateReport(view, override, fileName)
+    const timeNote = editSeconds && editSeconds > 0 ? `\n- **Editing time:** ${formatDurationWords(editSeconds)}\n` : ''
+    download(base + timeNote, reportName, 'text/markdown')
+  }
   void onFix
   const myself = () => highlightNeeds([{ id: 'gate', label: '', group: 'problem', kind: 'choice', target: GATE_TARGET }])
   const tone = isGreen ? 'final' : 'draft'
@@ -115,6 +122,11 @@ export function GatedDownload({ textLock, gate, data, name, type, ctx, notes, on
       <div className={`verdict ${isGreen ? 'good' : isRed ? 'bad' : 'meh'}`} role="status" id={isRed ? GATE_TARGET : undefined}>
         <strong>{headline}</strong>
         <span>{detail}</span>
+        {editSeconds && editSeconds > 0 ? (
+          <p className="download-time muted small">
+            <Icon name="clock" size={14} /> Editing time for this book: <strong>{formatDurationWords(editSeconds)}</strong>
+          </p>
+        ) : null}
         {!isGreen && onBackToFix && (
           <div className="verdict-actions">
             <button type="button" onClick={onBackToFix}>← Back to Check &amp; fix</button>

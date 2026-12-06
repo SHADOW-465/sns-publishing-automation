@@ -1,7 +1,7 @@
 // Runs W3C EPUBCheck from tools/ (portable JRE + epubcheck.jar, see README). Returns null when
 // the tools are not installed, so tests can skip instead of failing.
 import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync, writeFileSync, mkdtempSync } from 'node:fs'
+import { existsSync, readdirSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { join, resolve, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -19,17 +19,26 @@ function paths() {
 export function epubcheck(epub: Uint8Array | string): { errors: string[]; warnings: string[]; output: string } | null {
   const p = paths()
   if (!p) return null
+  let tmpDir: string | undefined
   let file = epub as string
-  if (typeof epub !== 'string') writeFileSync((file = join(mkdtempSync(join(tmpdir(), 'epc-')), 'book.epub')), epub)
-  let output: string
   try {
-    output = execFileSync(p.java, [...JVM_ARGS, '-jar', p.jar, file], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
-  } catch (e) {
-    const x = e as { stdout?: string; stderr?: string }
-    output = (x.stdout ?? '') + (x.stderr ?? '')
+    if (typeof epub !== 'string') {
+      tmpDir = mkdtempSync(join(tmpdir(), 'epc-'))
+      file = join(tmpDir, 'book.epub')
+      writeFileSync(file, epub)
+    }
+    let output: string
+    try {
+      output = execFileSync(p.java, [...JVM_ARGS, '-jar', p.jar, file], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    } catch (e) {
+      const x = e as { stdout?: string; stderr?: string }
+      output = (x.stdout ?? '') + (x.stderr ?? '')
+    }
+    const lines = output.split(/\r?\n/)
+    return { errors: lines.filter((l) => /^(ERROR|FATAL)/.test(l)), warnings: lines.filter((l) => /^WARNING/.test(l)), output }
+  } finally {
+    if (tmpDir) rmSync(tmpDir, { recursive: true, force: true })
   }
-  const lines = output.split(/\r?\n/)
-  return { errors: lines.filter((l) => /^(ERROR|FATAL)/.test(l)), warnings: lines.filter((l) => /^WARNING/.test(l)), output }
 }
 
 // CLI: node test/epubcheck.ts book.epub

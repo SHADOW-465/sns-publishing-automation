@@ -84,11 +84,17 @@ export function frontParas(input: PLine[]): FrontPara[] {
   let prev: PLine | undefined
   for (const l of lines) {
     const gap = prev ? l.base - prev.base : 0
+    const bothRight =
+      !!prev &&
+      Math.abs(l.x1 - R) <= Math.max(3, l.size * 0.4) &&
+      Math.abs(prev.x1 - R) <= Math.max(3, prev.size * 0.4) &&
+      prev.x0 > L + l.size * 2 &&
+      l.x0 > L + l.size * 2
     const split =
       !prev ||
       Math.abs(l.size - prev.size) > 0.6 ||
       gap > Math.max(pitch * 1.35, l.size * 1.6) ||
-      (!centred && (l.x0 - prev.x0 > l.size * 0.8 || prev.x1 < R - l.size * 3))
+      (!centred && !bothRight && (l.x0 - prev.x0 > l.size * 0.8 || prev.x1 < R - l.size * 3))
     if (split) out.push([l])
     else out[out.length - 1].push(l)
     prev = l

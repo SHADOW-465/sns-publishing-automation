@@ -578,7 +578,7 @@ export function writeUa(
       if (k.tag === 'LI') return k.kids.some((c) => c.tag === 'LBody' && hasLBodyContent(c))
       if (k.tag === 'L') return k.kids.some((c) => c.tag === 'LI')
       // an empty header or cell stays, so a table keeps its columns
-      const structural = (k.tag === 'TR' || k.tag === 'TD' || k.tag === 'TH') && hasContent(n)
+      const structural = (k.tag === 'THead' || k.tag === 'TBody' || k.tag === 'TFoot' || k.tag === 'TR' || k.tag === 'TD' || k.tag === 'TH') && hasContent(n)
       const keep = hasContent(k) || structural
       if (!keep && k.tag === 'Figure') dropped++
       return keep
@@ -619,11 +619,13 @@ export function writeUa(
       const page = n.lines[0]?.page ?? 0
       if (id) dict.ID = PDFString.of(`note-${page}-${id}`)
     }
+    if (n.cellId && !dict.ID) dict.ID = PDFString.of(n.cellId)
     if (n.tag === 'TH' || n.tag === 'TD') {
       const attrs: Record<string, PDFObject> = {}
       if (n.tag === 'TH') attrs.Scope = PDFName.of(n.scope ?? 'Column')
       if ((n.rowSpan ?? 0) > 1) attrs.RowSpan = PDFNumber.of(n.rowSpan!)
       if ((n.colSpan ?? 0) > 1) attrs.ColSpan = PDFNumber.of(n.colSpan!)
+      if (n.headers?.length) attrs.Headers = ctx.obj(n.headers.map((h) => PDFString.of(h)))
       if (Object.keys(attrs).length) dict.A = ctx.obj({ O: 'Table', ...attrs })
     }
     const ownText = n.lines.map((l) => l.text).join(' ').replace(/\s+/g, ' ').trim()

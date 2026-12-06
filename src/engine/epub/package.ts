@@ -305,6 +305,8 @@ export function packageEpub(p: {
   smallCapsRuns?: number
   /** font files for OEBPS/fonts/ (fonts/embed.ts): listed in the manifest with their media type */
   fonts?: { path: string; data: Uint8Array; mime: string }[]
+  /** sections already hold clean Standard EPUB 3 XHTML (e.g. rendered from IrBook), skipping toStandard() */
+  preRenderedStandard?: boolean
 }): { epub: Uint8Array; files: Files; sections: Section[]; renames: [string, string][] } {
   const { review } = p
   // FIL-001 / SEM-001: the client's Book_Details file (a book-layer setting) names the files and gives each its epub:type and role
@@ -342,11 +344,33 @@ export function packageEpub(p: {
   const standard = (meta.profile ?? settings().defaultProfile) === 'standard'
   const rtl = isRtl(meta.language)
   const L = labelsFor(meta.language)
-  const sections = standard ? sectionsIn.map((x) => ({ ...x, body: toStandard(x.body, L, settings()) })) : sectionsIn.map((x) => ({ ...x }))
+  const sections = standard && !p.preRenderedStandard
+    ? sectionsIn.map((x) => ({ ...x, body: toStandard(x.body, L, settings()) }))
+    : sectionsIn.map((x) => ({ ...x }))
   dropMissingPageAnchors(sections)
   const pageTarget = (n: string) => (standard ? pageAnchorId(n, settings().pageAnchorId) : `page-${n}`)
   const writtenIds = new Map(sections.map((s) => [s.file, idsIn(s.body)]))
-  const pageList = sectionsIn.flatMap((s) => [...s.body.matchAll(/id="page-([^"]+)"/g)].map((m) => ({ n: m[1], file: s.file }))).filter((pg) => {
+  const [anchorPre, anchorPost] = settings().pageAnchorId.split('{n}')
+  const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const targetRe = anchorPre !== undefined && anchorPost !== undefined
+    ? new RegExp(`id="${escRe(anchorPre)}([^"]+)${escRe(anchorPost)}"`, 'g')
+    : null
+  const extractPageMarkers = (s: Section) => {
+    if (!(standard && p.preRenderedStandard)) {
+      return [...s.body.matchAll(/id="page-([^"]+)"/g)].map((m) => ({ n: m[1], file: s.file }))
+    }
+    const seen = new Set<string>()
+    const matches: { index: number; n: string }[] = []
+    for (const m of s.body.matchAll(/id="page-([^"]+)"/g)) matches.push({ index: m.index ?? 0, n: m[1] })
+    if (targetRe && settings().pageAnchorId !== 'page-{n}') {
+      for (const m of s.body.matchAll(targetRe)) matches.push({ index: m.index ?? 0, n: m[1] })
+    }
+    matches.sort((a, b) => a.index - b.index)
+    return matches
+      .filter((m) => !seen.has(m.n) && (seen.add(m.n), true))
+      .map((m) => ({ n: m.n, file: s.file }))
+  }
+  const pageList = sectionsIn.flatMap(extractPageMarkers).filter((pg) => {
     const ids = writtenIds.get(pg.file)
     return !!ids && (ids.has(pageTarget(pg.n)) || ids.has(`page-${pg.n}`))
   })
@@ -376,7 +400,7 @@ export function packageEpub(p: {
     : lang.startsWith('en') ? `Cover of ${title.trim() || 'the book'}` : `${L.cover}${title.trim() ? `: ${title.trim()}` : ''}`
   // house style: the content of every page sits in <div xml:lang="…"> inside its section
   const langDiv = (body: string) =>
-    !settings().langWrapper || (standard && settings().stdWrappers === 'none') ? body :
+    !settings().langWrapper || (standard && settings().stdWrappers === 'none') || /^\s*(?:<section\b[^>]*>\s*)?<div\b[^>]*\bxml:lang=/.test(body) ? body :
     /^<section[^>]*>/.test(body) && body.trimEnd().endsWith('</section>')
       ? body.replace(/^(<section[^>]*>)/, `$1\n<div xml:lang="${lang}">`).replace(/<\/section>\s*$/, '</div>\n</section>')
       : `<div xml:lang="${lang}">\n${body}\n</div>`

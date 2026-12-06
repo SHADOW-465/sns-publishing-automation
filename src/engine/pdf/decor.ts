@@ -16,6 +16,9 @@ export interface MaskBox {
   png?: Uint8Array
   /** The same frame cut into top / repeatable middle / bottom bands, so it fits any page height without stretching */
   slices?: FrameSlices
+  /** Paint transform mirrored horizontally (negative CTM a) or vertically (negative CTM d). */
+  flipX?: boolean
+  flipY?: boolean
 }
 
 /** A page frame cut into three bands (PNG each) at the frame's own width; heights in pixels. */
@@ -126,6 +129,7 @@ export function maskToTransparentRgba(
   maxSide: number,
   hexColor: string,
   alpha: number,
+  flip?: { flipX?: boolean; flipY?: boolean },
 ): { rgba: Uint8Array; width: number; height: number } {
   const scale = Math.min(1, maxSide / Math.max(srcW, srcH))
   const dstW = Math.max(1, Math.round(srcW * scale))
@@ -160,7 +164,9 @@ export function maskToTransparentRgba(
         const cov = Math.min(1, (painted / total) * 1.35)
         const a = Math.round(cov * clampedA * 255)
         if (a > 0) {
-          const i = (dy * dstW + dx) * 4
+          const outX = flip?.flipX ? dstW - 1 - dx : dx
+          const outY = flip?.flipY ? dstH - 1 - dy : dy
+          const i = (outY * dstW + outX) * 4
           rgba[i] = r
           rgba[i + 1] = g
           rgba[i + 2] = b
@@ -176,18 +182,31 @@ export function maskToTransparentRgba(
  * Tint mask pixels that a browser pdf.js build hands over as an ImageBitmap (painted = opaque, unpainted = transparent),
  * already scaled down: the source alpha is the coverage, boosted like the 1-bit path so thin strokes stay visible.
  */
-export function tintMaskRgba(src: Uint8ClampedArray | Uint8Array, width: number, height: number, hexColor: string, alpha: number): Uint8Array {
+export function tintMaskRgba(
+  src: Uint8ClampedArray | Uint8Array,
+  width: number,
+  height: number,
+  hexColor: string,
+  alpha: number,
+  flip?: { flipX?: boolean; flipY?: boolean },
+): Uint8Array {
   const [r, g, b] = parseHexRgb(hexColor)
   const k = Math.max(0, Math.min(1, Number.isFinite(alpha) ? alpha : 1))
   const out = new Uint8Array(width * height * 4)
-  for (let i = 0; i < width * height; i++) {
-    const cov = Math.min(1, (src[i * 4 + 3] / 255) * 1.35)
-    const a = Math.round(cov * k * 255)
-    if (a > 0) {
-      out[i * 4] = r
-      out[i * 4 + 1] = g
-      out[i * 4 + 2] = b
-      out[i * 4 + 3] = a
+  for (let dy = 0; dy < height; dy++) {
+    for (let dx = 0; dx < width; dx++) {
+      const i = dy * width + dx
+      const cov = Math.min(1, (src[i * 4 + 3] / 255) * 1.35)
+      const a = Math.round(cov * k * 255)
+      if (a > 0) {
+        const outX = flip?.flipX ? width - 1 - dx : dx
+        const outY = flip?.flipY ? height - 1 - dy : dy
+        const o = (outY * width + outX) * 4
+        out[o] = r
+        out[o + 1] = g
+        out[o + 2] = b
+        out[o + 3] = a
+      }
     }
   }
   return out
@@ -234,16 +253,17 @@ export function frameSlices(rgba: Uint8Array, width: number, height: number): Fr
  */
 export async function decodeFrameMask(
   obj: { width?: number; height?: number; data?: Uint8Array | null; bitmap?: unknown } | null,
-  m: { color: string; alpha: number },
+  m: { color: string; alpha: number; flipX?: boolean; flipY?: boolean },
   raster: Raster,
   maxSide = 900,
 ): Promise<{ png: Uint8Array; slices: FrameSlices | null } | null> {
   if (!obj?.width || !obj.height) return null
+  const flip = m.flipX || m.flipY ? { flipX: m.flipX, flipY: m.flipY } : undefined
   let px: { rgba: Uint8Array; width: number; height: number } | null = null
-  if (obj.data) px = maskToTransparentRgba(obj.data, obj.width, obj.height, maxSide, m.color, m.alpha)
+  if (obj.data) px = maskToTransparentRgba(obj.data, obj.width, obj.height, maxSide, m.color, m.alpha, flip)
   else if (obj.bitmap && raster.pixels) {
     const p = await raster.pixels(obj, maxSide).catch(() => null)
-    if (p) px = { rgba: tintMaskRgba(p.data, p.width, p.height, m.color, m.alpha), width: p.width, height: p.height }
+    if (p) px = { rgba: tintMaskRgba(p.data, p.width, p.height, m.color, m.alpha, flip), width: p.width, height: p.height }
   }
   if (!px) return null
   return { png: encodeRgbaPng(px.rgba, px.width, px.height), slices: frameSlices(px.rgba, px.width, px.height) }

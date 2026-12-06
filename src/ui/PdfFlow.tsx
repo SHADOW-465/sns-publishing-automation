@@ -6,6 +6,7 @@ import { StepNav, Help, Status, Outline, runEpubcheck, runAccessibility, type A1
 import { SimpleSteps } from './SimpleSteps.tsx'
 import { ProgressCard } from './ProgressCard.tsx'
 import { CANCEL_MESSAGE, useJob, type JobPatch } from './use-job.ts'
+import { withHeavyUiJob } from './heavy-lock.ts'
 import { useUndo } from './use-undo.ts'
 import { useHouseSettings } from './use-settings.ts'
 const PageReaderCard = lazy(() => import('./ai/PageReaderCard.tsx'))
@@ -55,6 +56,8 @@ import { placeholderCover } from '../engine/epub/placeholder-cover.ts'
 import { ruleById } from '../engine/spec/rules.ts'
 import type { GateOverride } from '../engine/check/exportgate.ts'
 import { flowUiState } from './ui-state.ts'
+import { useBookTimer } from './book-timer.ts'
+import { BookTimer } from './BookTimer.tsx'
 
 // Print PDF, or a Word manuscript read from its heading styles, → EPUB 3. A .docx is the source when
 // one is attached; otherwise the print PDF is. The cover is a JPG or PNG. The vision key stays in Settings.
@@ -115,6 +118,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
   const saveTimer = useRef(0)
   const [savedAt, setSavedAt] = useState<string>()
   const [saveTick, setSaveTick] = useState(0)
+  const [timerKey, setTimerKey] = useState(0)
   const [pdf, setPdf] = useState<Picked>()
   const [docx, setDocx] = useState<Picked>()
   const [cover, setCover] = useState<Picked>()
@@ -206,10 +210,12 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
     const update = (patch: JobPatch) => jobCtrl.update(runId, patch)
     await new Promise((r) => setTimeout(r, 30))
     try {
-      check()
-      const res = await fn({ runId, signal, update, check })
-      check()
-      return res
+      return await withHeavyUiJob(label, async () => {
+        check()
+        const res = await fn({ runId, signal, update, check })
+        check()
+        return res
+      })
     } catch (e) {
       if (!jobCtrl.isCurrent(runId) || signal.aborted || (e instanceof Error && e.name === 'AbortError')) return undefined
       console.error(label, e)
@@ -235,6 +241,9 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
       setNavs({})
       setTypes({})
       setIgnoredIds(new Set())
+      setResolved({})
+      readerBoxes.current = {}
+      hybridBoxes.current = undefined
       setAcked(new Set())
       setFixedSettings({})
       rn.clear()
@@ -450,6 +459,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
     remember('copyright', chosenClient(), rulesNow)
     if (then === 1 || then === 2) setStep(then)
   }
+  const house = useHouseSettings()
   /** The page reader (off by default): layout-check pages first, then the rest. Boxes come back here; agreed roles close checks and anything that changes a role is rebuilt and gated. */
   const readerBoxes = useRef<Record<number, DetBox[]>>({})
   const readerItems = () => {
@@ -460,25 +470,74 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
     return { rules, byPage: layoutItemsByPage(open, book.evidence, rules) }
   }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const readerPages = useMemo(() => pdf && houseSettings().pageReader && book?.evidence && result && report
-    ? {
-        list: (() => {
-          const first = [...(readerItems()?.byPage.keys() ?? [])].sort((a, b) => a - b)
-          return [...first, ...book.evidence.map((e) => e.page).filter((p) => !first.includes(p))]
-        })(),
-        bitmap: async (n: number) => {
-          const { pdfjs } = await import('./pdf.ts')
-          const doc = await pdfjs.getDocument({ data: pdf.data.slice() }).promise
-          const page = await doc.getPage(n)
+  const readerPages = useMemo(() => {
+    if (!(pdf && house.pageReader && book?.evidence && result && report)) return undefined
+    const sharedDoc = book.doc
+    return {
+      list: (() => {
+        const first = [...(readerItems()?.byPage.keys() ?? [])].sort((a, b) => a - b)
+        return [...first, ...book.evidence.map((e) => e.page).filter((p) => !first.includes(p))]
+      })(),
+      bitmap: async (n: number) => {
+        let tmpDoc: { getPage(n: number): Promise<any>; destroy?(): Promise<void> } | undefined
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        let page: any
+        try {
+          let doc = sharedDoc
+          if (!doc) {
+            const { pdfjs } = await import('./pdf.ts')
+            tmpDoc = await pdfjs.getDocument({ data: pdf.data.slice() }).promise
+            doc = tmpDoc
+          }
+          page = await doc.getPage(n)
           const v1 = page.getViewport({ scale: 1 })
           const k = 800 / Math.max(v1.width, v1.height)
           const c = new OffscreenCanvas(Math.round(v1.width * k), Math.round(v1.height * k))
           await page.render({ canvasContext: c.getContext('2d') as never, viewport: page.getViewport({ scale: k }), canvas: c as never }).promise
           const img = await createImageBitmap(c)
           return { img, ptPerPx: 1 / k }
-        },
-      }
-    : undefined, [pdf, book, result, report, ec, a11y, styles])
+        } finally {
+          try { page?.cleanup?.() } catch { /* ignore */ }
+          try { await tmpDoc?.destroy?.() } catch { /* ignore */ }
+        }
+      },
+    }
+  }, [house.pageReader, pdf, book, result, report, ec, a11y, styles])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const hardPages = useMemo(() => {
+    if (!(house.pageReader && book?.evidence && book.doc && result && report)) return undefined
+    const list = [...(readerItems()?.byPage.keys() ?? [])].sort((a, b) => a - b)
+    const evidenceByPage = new Map(book.evidence.map((e) => [e.page, e]))
+    const sharedDoc = book.doc
+    return {
+      list,
+      evOf: (n: number) => evidenceByPage.get(n),
+      pngOf: async (n: number) => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        let page: any
+        try {
+          page = await sharedDoc.getPage(n)
+          const v1 = page.getViewport({ scale: 1 })
+          const k = 800 / Math.max(v1.width, v1.height)
+          const c = new OffscreenCanvas(Math.max(1, Math.round(v1.width * k)), Math.max(1, Math.round(v1.height * k)))
+          const ctx = c.getContext('2d')
+          if (!ctx) throw new Error('2d context unavailable')
+          ctx.fillStyle = '#fff'
+          ctx.fillRect(0, 0, c.width, c.height)
+          await page.render({ canvasContext: ctx as never, viewport: page.getViewport({ scale: k }), canvas: c as never, intent: 'print' }).promise
+          const blob = await c.convertToBlob({ type: 'image/png' })
+          const bytes = new Uint8Array(await blob.arrayBuffer())
+          const parts: string[] = []
+          for (let i = 0; i < bytes.length; i += 0x8000) {
+            parts.push(String.fromCharCode(...bytes.subarray(i, Math.min(i + 0x8000, bytes.length))))
+          }
+          return btoa(parts.join(''))
+        } finally {
+          try { page?.cleanup?.() } catch { /* ignore */ }
+        }
+      },
+    }
+  }, [house.pageReader, book, result, report, ec, a11y, styles])
   const applyReader = (tier: 'egret' | 'ppv3') => {
     const r = readerItems()
     if (!r || !book?.evidence) return
@@ -526,7 +585,6 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
   const todo = result ? result.pictures.filter((p) => needsPictureDescription(p, alt)) : []
   const pendingAi = result ? result.pictures.filter((p) => p.source === 'ai' && !p.approved && (p.decorative || (!!p.alt.trim() && !isPlaceholderAlt(p.alt)))) : []
   // picture drafting uses the same switch as the online fix. A saved key does not turn it on.
-  useHouseSettings()
   const visionOn = settings().cloudFix
   const outputProblems = meta ? outputViolations(outputKind, { ...settings(), ...fixedSettings }) : []
   const outputErrors = outputProblems.filter((p) => p.level === 'error')
@@ -818,9 +876,11 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
       },
       ignoredIds: [...ignoredIds],
       notes: rn.notes,
+      ...(timer.elapsedSec > 0 ? { editSeconds: timer.elapsedSec } : {}),
     }
     return { session, files: bundle.files }
   }
+  const timer = useBookTimer({ active: step === 1 && !!result, bookKey: timerKey })
   const applySaved = (session: SavedSession) => {
     const edits = session.edits
     if (isPlain(edits.meta)) setMeta(edits.meta as unknown as BookMeta)
@@ -856,6 +916,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
     setStep(session.step)
     setStale(true)
     setSavedAt(session.savedAt)
+    timer.setElapsedSec(session.editSeconds ?? 0)
   }
   useEffect(() => {
     if (!launch || seenLaunch.current === launch.id) return
@@ -863,6 +924,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
     seenRestore.current = `launch:${launch.id}`
     holdSave.current = false
     bookGen.current = beginBook()
+    setTimerKey((k) => k + 1)
     void clearSession()
     undo.clear()
     burst.current = undefined
@@ -897,6 +959,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
     seenRestore.current = token
     holdSave.current = true
     bookGen.current = beginBook()
+    setTimerKey((k) => k + 1)
     undo.clear()
     burst.current = undefined
     const docxNow = filesForRole(restore.session, restore.files, 'word')[0]
@@ -950,7 +1013,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
       })
     }, AUTOSAVE_MS)
     return () => window.clearTimeout(saveTimer.current)
-  }, [step, docx, pdf, cover, bookDetails, meta, styles, alt, ai, navs, types, rules, fixedSettings, specPictures, ignoredIds, resolved, acked, rn.notes, undo.entries, saveTick])
+  }, [step, timer.pausedByUser, docx, pdf, cover, bookDetails, meta, styles, alt, ai, navs, types, rules, fixedSettings, specPictures, ignoredIds, resolved, acked, rn.notes, undo.entries, saveTick])
   const onSaveClose = () => {
     window.clearTimeout(saveTimer.current)
     const built = draft.current()
@@ -990,16 +1053,33 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
 
   return (
     <div className="flow" data-ui-state={flowUiState({ busy: !!busy, error: !!error, ready: !!result })} data-step={step}>
-      <SimpleSteps at={step} canCheck={!!ready} canDownload={!!ready} onGo={onGo} undoCount={undo.count} undoLabel={undo.lastLabel} onUndo={onUndo} savedAt={savedAt} onSaveClose={docx || pdf ? onSaveClose : undefined} />
+      <SimpleSteps
+        at={step}
+        canCheck={!!ready}
+        canDownload={!!ready}
+        onGo={onGo}
+        timer={result ? <BookTimer elapsedSec={timer.elapsedSec} running={timer.running} onTogglePause={timer.togglePause} onReset={() => { timer.reset(); setSaveTick((n) => n + 1) }} /> : undefined}
+        undoCount={undo.count}
+        undoLabel={undo.lastLabel}
+        onUndo={onUndo}
+        savedAt={savedAt}
+        onSaveClose={docx || pdf ? onSaveClose : undefined}
+      />
       <Status busy={showInlineProgress ? undefined : busy} error={error} notice={notice} progress={jobProgress} step={jobStep} detail={jobCtrl.job.detail} onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined} />
       {meta && <PublisherSuggestion texts={[meta.publisher, ...(book?.imprintPage === undefined ? [] : book.pages[book.imprintPage]?.lines.filter((l) => l.imprint).map((l) => l.text) ?? [])]} onConfirm={() => setStale(true)} />}
 
       {step === 1 && (
         <section className="card">
           <h2>2. Check and fix</h2>
-          {houseSettings().pageReader && <Suspense fallback={null}><PageReaderCard pages={readerPages} onBoxes={(p, b) => (readerBoxes.current[p] = b)} onDone={applyReader} /></Suspense>}
+          {house.pageReader && (readerPages || hardPages) && <Suspense fallback={null}><PageReaderCard key={pdf ? `${pdf.name}:${pdf.data.byteLength}` : 'none'} pages={readerPages} hardPages={hardPages} onBoxes={(p, b) => (readerBoxes.current[p] = b)} onDone={applyReader} onVlmDecisions={(ds) => { aiDecisions.current = ds; buildAnd() }} onCancel={() => { readerBoxes.current = {} }} /></Suspense>}
           {result && report ? (
-            <ReviewBoard onFilesChange={onLayoutEdit} files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={sectionsNow} printPdf={pdf?.data} printPages={layout} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} resolved={resolvedMap} onUndoResolved={(key) => setResolved(({ [key]: _gone, ...rest }) => rest)} onFixAction={onFixAction} jumpToId={jumpToId} onOpenDecide={() => setDecideReq((n) => n + 1)} />
+            <>
+              {result.structure && (() => {
+                const s = result.structure.summary
+                return <p className="muted">Page reader checked {s.blocks} blocks: {s.agreed} matched, {s.aiChanged} refined, {s.rulesKept} kept by rules.</p>
+              })()}
+              <ReviewBoard onFilesChange={onLayoutEdit} files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={sectionsNow} printPdf={pdf?.data} printPages={layout} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} resolved={resolvedMap} onUndoResolved={(key) => setResolved(({ [key]: _gone, ...rest }) => rest)} onFixAction={onFixAction} jumpToId={jumpToId} onOpenDecide={() => setDecideReq((n) => n + 1)} />
+            </>
           ) : busy ? (
             <ProgressCard title={jobCtrl.job.title} detail={jobCtrl.job.detail} step={jobCtrl.job.step} totalSteps={jobCtrl.job.totalSteps} done={jobCtrl.job.done} total={jobCtrl.job.total} onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined} />
           ) : (
@@ -1210,7 +1290,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
             </p>
           )}
           <div className="row">
-            <GatedDownload textLock={() => lockFor(result.files)} gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} onBackToFix={() => setStep(1)} busy={!!busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} ctx={{ client: chosenClient(), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
+            <GatedDownload textLock={() => lockFor(result.files)} gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} onBackToFix={() => setStep(1)} busy={!!busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} editSeconds={timer.elapsedSec} ctx={{ client: chosenClient(), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
           </div>
           {gate && gate.fixes.length + gate.checks.length > 0 && (
             <details className="flow-fold">

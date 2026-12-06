@@ -63,7 +63,10 @@
         "to": "tools",
         "filter": [
           "jdk-*/**",
-          "epubcheck-*/**"
+          "epubcheck-*/**",
+          "ort/**",
+          "llama/**",
+          "verapdf-*/**"
         ]
       }
     ],

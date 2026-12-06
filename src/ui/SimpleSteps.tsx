@@ -11,12 +11,13 @@ function savedClock(iso: string): string {
   return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
 }
 
-export function SimpleSteps({ at, canCheck, canDownload, onGo, right, undoCount = 0, undoLabel, onUndo, savedAt, onSaveClose }: {
+export function SimpleSteps({ at, canCheck, canDownload, onGo, right, timer, undoCount = 0, undoLabel, onUndo, savedAt, onSaveClose }: {
   at: 0 | 1 | 2
   canCheck: boolean
   canDownload: boolean
   onGo: (step: 0 | 1 | 2) => void
   right?: ReactNode
+  timer?: ReactNode
   undoCount?: number
   undoLabel?: string
   onUndo?: () => void
@@ -68,6 +69,7 @@ export function SimpleSteps({ at, canCheck, canDownload, onGo, right, undoCount 
             )
           })}
         </ol>
+        {timer ? <div className="simple-steps-timer">{timer}</div> : null}
         <div className="simple-steps-right">
           {savedLabel ? <span className="save-indicator">{savedLabel}</span> : null}
           <button type="button" className="ghost undo-btn" onClick={handleUndo} title={undoLabel ? `Undo: ${undoLabel}` : 'Undo last change'}><Icon name="undo" size={16} /> Undo{undoCount ? ` (${undoCount})` : ''}</button>

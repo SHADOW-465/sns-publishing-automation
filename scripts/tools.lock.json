@@ -2,5 +2,50 @@
   "note": "Pinned downloads for tools/ (Windows x64). scripts/fetch-tools.mjs checks every archive against sha256 before it unpacks, and the jar after. The jar hash is the one inside the release zip.",
   "jre": { "dir": "jdk-17.0.20.1+1-jre", "url": "https://api.adoptium.net/v3/binary/version/jdk-17.0.20.1%2B1/windows/x64/jre/hotspot/normal/eclipse", "sha256": "bc21a93923103cdaac93ee337b0ae4365e739fde36df823dd456bc67c8a9d352" },
   "epubcheck": { "dir": "epubcheck-5.4.0", "url": "https://github.com/w3c/epubcheck/releases/download/v5.4.0/epubcheck-5.4.0.zip", "sha256": "33350c61038e71dfb3d45a76aed04bf5481e6d5500cb780f6e98db8bbd15a28c", "jarSha256": "2146665a124998dc6c908010ffe0d09dc4f4c8014f2c8fd6a1aa11f64c40ac93" },
-  "ace": { "dir": "ace", "package": "@daisy/ace@1.4.6", "note": "optional (--ace): npm installs it into tools/ace with puppeteer's headless Chrome, about 450 MB; npm checks the package integrity" }
+  "ace": { "dir": "ace", "package": "@daisy/ace@1.4.6", "note": "optional (--ace): npm installs it into tools/ace with puppeteer's headless Chrome, about 450 MB; npm checks the package integrity" },
+  "ort": { "dir": "ort", "package": "onnxruntime-node@1.21.0", "note": "optional (--ort): npm installs onnxruntime-node into tools/ort" },
+  "models": {
+    "dir": "models",
+    "items": {
+      "egret": {
+        "file": "egret.onnx",
+        "url": "https://huggingface.co/ningpp/docling-layout-egret-medium-ONNX/resolve/06b27d85c5a004eb024ca82f78e094fb7bf47e47/model.onnx",
+        "sha256": "e64ebaa061f6f8b4c049fa109590876532a67b77a4f6c00508a7def24844757b",
+        "bytes": 78481216
+      },
+      "ppv3": {
+        "file": "PP-DocLayoutV3.onnx",
+        "url": "https://huggingface.co/alex-dinh/PP-DocLayoutV3-ONNX/resolve/7952bce3e684c7aa90aa7bf47798e8efae3c0921/PP-DocLayoutV3.onnx",
+        "sha256": "d24809294b2f9f1a9a2767043a64df2714b66e5be056887be2233d1117d784f6",
+        "bytes": 130502049
+      },
+      "qwen-gguf": {
+        "file": "Qwen3.5-0.8B-Q4_K_M.gguf",
+        "url": "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/Qwen3.5-0.8B-Q4_K_M.gguf",
+        "sha256": "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517",
+        "bytes": 532517120
+      },
+      "qwen-mmproj": {
+        "file": "mmproj-F16.gguf",
+        "url": "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/mmproj-F16.gguf",
+        "sha256": "56e4c6cfe73b0c82e3e82bc518d7591997e61d81f723fc41a586f4fa69ea2453",
+        "bytes": 204987232
+      }
+    }
+  },
+  "llama": {
+    "dir": "llama",
+    "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12177/llama-b12177-bin-win-cpu-x64.zip",
+    "sha256": "2d53212b57ccfc50128ec2e704c8ae44fb12df5206a731eef7be63f7669ebc74",
+    "bytes": 24745639,
+    "note": "optional (--llama): prebuilt llama.cpp CPU server for Windows x64"
+  },
+  "verapdf": {
+    "dir": "verapdf-1.28.2",
+    "file": "greenfield-apps-1.28.2.jar",
+    "url": "https://repo1.maven.org/maven2/org/verapdf/apps/greenfield-apps/1.28.2/greenfield-apps-1.28.2.jar",
+    "sha256": "687d4d8bcfec48c9f7e931cf78ed061f1eeccfba55d4cdc000ba9b4d8aa46ce6",
+    "bytes": 9485057,
+    "note": "optional (--verapdf): veraPDF Greenfield CLI uber-jar"
+  }
 }

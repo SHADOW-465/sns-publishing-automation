@@ -22,6 +22,8 @@ export const SUBSTITUTES: { match: RegExp; family?: string; category: FontCatego
   { match: /gill\s?sans/i, family: 'Cabin', category: 'sans', why: 'a free humanist sans close to Gill Sans' },
   // Angie Sans is a calligraphic humanist sans (pen-written stroke contrast, open shapes); Alegreya Sans has the same calligraphic skeleton, Cabin is too geometric
   { match: /angie\s?sans/i, family: 'Alegreya Sans', category: 'sans', why: 'a calligraphic humanist sans like Angie Sans' },
+  { match: /zeitung/i, family: 'Cabin', category: 'sans', why: 'a clean humanist sans close to Zeitung Micro Pro' },
+  { match: /optima/i, family: 'Alegreya Sans', category: 'sans', why: 'a flared humanist sans close to Optima' },
   { match: /helvetica|arial|univers|frutiger|myriad/i, category: 'sans', why: 'the reader’s own sans-serif is a close grotesque' },
   { match: /times/i, category: 'serif', why: 'the reader’s own serif is Times-like' },
   { match: /courier/i, category: 'mono', why: 'the reader’s own monospace' },
@@ -29,7 +31,7 @@ export const SUBSTITUTES: { match: RegExp; family?: string; category: FontCatego
 /** no table match: serif books get EB Garamond, the rest the generic family */
 const BY_CATEGORY: Partial<Record<FontCategory, string>> = { serif: 'EB Garamond' }
 
-const SANS = /sans|arial|helvetica|gothic|grotesk|myriad|frutiger|futura|calibri|verdana|univers|gill|avenir|segoe|tahoma|trebuchet|optima|din\b|roboto|angie|lato|cabin/i
+const SANS = /sans|arial|helvetica|gothic|grotesk|myriad|frutiger|futura|calibri|verdana|univers|gill|avenir|segoe|tahoma|trebuchet|optima|din\b|roboto|angie|zeitung|lato|cabin/i
 const MONO = /courier|mono|consolas|typewriter|\bcode\b|menlo/i
 const SCRIPT = /script|brush|handwrit|calligraph|zapfino|chancery/i
 const DISPLAY = /display|poster|headline|titling/i

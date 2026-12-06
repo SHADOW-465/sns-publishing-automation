@@ -9,6 +9,7 @@ export interface PdfTypography {
   /** a font-family value: the print's own names, a free fallback, the generic family */
   bodyFont?: string
   titleFont?: string
+  titleDemi?: boolean
   chapterTitle: Align
   chapterTitleFont: string
   chapterTitleWeight?: 'normal' | 'bold'
@@ -19,6 +20,7 @@ export interface PdfTypography {
   /** the print's font stack and weight for contents entries (not the heading); links and page numbers inherit */
   contentsEntryFont?: string
   contentsEntryWeight?: 'normal' | 'bold'
+  contentsDemi?: boolean
   /** the print's font stacks for the copyright page, captions and the index */
   copyrightFont?: string
   captionFont?: string
@@ -86,6 +88,7 @@ sup { font-size: 70%; vertical-align: super; line-height: 0; }
 sub { font-size: 70%; vertical-align: sub; line-height: 0; }
 span.small-caps { font-variant: small-caps; }
 span.sc { font-variant: small-caps; }
+span.sc-cap { text-transform: uppercase; }
 span.ul { text-decoration: underline; }
 em { font-style: italic; }
 strong { font-weight: bold; }
@@ -109,12 +112,12 @@ span.space-toc-11 { margin-left: -2em; float: left; }
 /* title and half-title pages rebuilt as text */
 h1.title_1 { font-family: ${titleFont}; font-size: 200%; font-weight: bold; margin: 3em 0 0.5em 0; text-align: center; }
 p.title-2 { font-family: ${titleFont}; font-size: 110%; margin: 1.5em 0 0 0; text-indent: 0; text-align: center; }
-p.title-3 { font-family: ${titleFont}; font-size: 150%; margin: 1em 0 0 0; text-indent: 0; text-align: center; }
+p.title-3 { font-family: ${titleFont}; font-size: 150%; margin: 1em 0 0 0; text-indent: 0; text-align: center; }${t.titleDemi ? `\nh1.title_1, h1.title_1 strong, p.title-2 strong, p.title-3 strong { font-weight: 500; }` : ''}
 /* the print sets a title line off the middle: the class says where */
 h1.al-left, p.al-left { text-align: left; }
 h1.al-right, p.al-right { text-align: right; }
 /* other front pages (blurbs, dedications): each paragraph aligned as the print sets it */
-p.fm-left, p.fm-center, p.fm-right, p.fm-justify { font-family: serif; margin: 0.8em 0 0 0; text-indent: 0; }
+p.fm-left, p.fm-center, p.fm-right, p.fm-justify { font-family: ${bodyFont}; margin: 0.8em 0 0 0; text-indent: 0; }
 p.fm-left { text-align: left; }
 p.fm-center { text-align: center; }
 p.fm-right { text-align: right; }
@@ -162,16 +165,19 @@ figure.float-left { float: left; margin: 0.3em 1em 0.6em 0; text-align: center; 
 p.ornament { text-align: center; margin: 0.8em 0; text-indent: 0; }
 p.ornament img { height: 1.1em; width: auto; }
 div.title-frame { background-size: contain; background-position: center; background-repeat: no-repeat; padding: 2.5em 1.5em; }
+figure.copyr-img { width: 5.5em; margin: 0.2em 1em 0.5em 0; }
 p.image_Container { text-align: center; margin: 0.5em 0; text-indent: 0; }
 figcaption.caption1, p.caption1 { font-family: ${capFont}; font-size: 80%; margin: 0.5em 0 0 0; text-indent: 0; text-align: left; }
 
 /* tip boxes */
-aside.box { margin: 2em 0 1em 0; page-break-inside: avoid; }
+aside.box { margin: 2em 0 1em 0; clear: both; page-break-inside: avoid; }
 div.brownbox { background-color: ${brand}; color: #ffffff; padding: 0.5em; }
 h2.box-head { font-family: sans-serif; font-size: 90%; margin: 0; text-align: left; }
-div.brownbox_1 { background-color: ${box.panel}; padding: 1em; }
+div.brownbox_1 { background-color: ${box.panel}; padding: 0.75em 1em; }
 h3.box-subhead { font-family: sans-serif; font-size: 85%; font-weight: bold; margin: 0 0 1em 0; }
 h3.box-subhead1 { font-family: sans-serif; font-size: 85%; font-weight: bold; margin: 1.5em 0 1em 0; }
+h3.box-subhead + h3.box-subhead1 { margin-top: 0.35em; }
+div.brownbox_1 > :last-child { margin-bottom: 0; }
 p.box-noindent { font-family: sans-serif; font-size: 85%; margin: 1em 0 0 0; text-indent: 0; text-align: left; }
 
 /* contents of a book with parts and chapters, lists */
@@ -183,7 +189,7 @@ p.toc_2 { font-family: ${t.contentsEntryFont ?? 'sans-serif'}; font-size: 85%; t
 p.toc_3 { margin: 1em 0 0.5em 0; }
 span.toc_2a { display: block; font-size: 110%; margin: 0.5em 0 1.5em 0; }
 p.toc_1 a, p.toc_1t a, p.toc_1a a, p.toc_2 a, p.toc_3 a, p.toc_c a { text-decoration: none; color: inherit; }
-p.toc_c { font-family: ${entryFont}; font-weight: ${entryWeight}; text-align: center; text-indent: 0; margin: 1em 0 0 0; }
+p.toc_c { font-family: ${entryFont}; font-weight: ${entryWeight}; text-align: center; text-indent: 0; margin: 1em 0 0 0; }${t.contentsDemi ? `\np.toc_c strong { font-weight: 500; }` : ''}
 span.toc_pg { font-weight: inherit; }
 ul.bull { font-family: serif; text-align: left; margin: 1em 0; }
 ul.outline { list-style: none; margin: 0.8em 0; padding-left: 1.5em; text-align: left; }
@@ -195,6 +201,7 @@ ol.num li { text-indent: -1.5em; margin: 0.25em 0; }
 table.tbl { border-collapse: collapse; width: 100%; margin: 1em 0; font-family: sans-serif; font-size: 90%; }
 table.tbl th, table.tbl td { border: 1px solid #000000; padding: 4px; vertical-align: top; text-align: left; }
 table.tbl th, table.tbl td.tbl-h { background-color: #e2e3e4; font-weight: bold; }
+table.tbl-plain th, table.tbl-plain td { border: none; }
 table.tbl .tbl-r { text-align: right; }
 table.tbl .tbl-c { text-align: center; }
 

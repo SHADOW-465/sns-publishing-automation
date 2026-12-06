@@ -3,8 +3,8 @@ import { type Picked } from './FileDrop.tsx'
 import { remember, useObjectUrls } from './shared.tsx'
 import { GatedDownload } from './GatedDownload.tsx'
 import { plainCard } from './plain-cards.ts'
-import { collectPdfGate, type ExportGate } from '../engine/check/exportgate.ts'
-import { Help, Status, StepNav } from './wizard.tsx'
+import { collectPdfGate, type ExportGate, type VerapdfResult } from '../engine/check/exportgate.ts'
+import { Help, Status, StepNav, VerapdfBox, runVerapdf } from './wizard.tsx'
 import { SimpleSteps } from './SimpleSteps.tsx'
 import { ProgressCard } from './ProgressCard.tsx'
 import { CANCEL_MESSAGE, useJob, type JobPatch } from './use-job.ts'
@@ -37,6 +37,8 @@ import { conflictNotes } from '../engine/spec/precedence.ts'
 import { instructionNotes, knobsOf, type AppliedInstruction } from '../engine/spec/instruction.ts'
 import type { ReviewItem } from '../engine/epub/package.ts'
 import { flowUiState } from './ui-state.ts'
+import { useBookTimer } from './book-timer.ts'
+import { BookTimer } from './BookTimer.tsx'
 
 // Print PDF → accessible PDF (PDF/UA-1). The PDF is re-tagged from scratch; the reviewer checks
 // text styles and picture descriptions, then runs PAC on the download as the final check.
@@ -80,6 +82,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
   const saveTimer = useRef(0)
   const [savedAt, setSavedAt] = useState<string>()
   const [saveTick, setSaveTick] = useState(0)
+  const [timerKey, setTimerKey] = useState(0)
   const [houseSpec, setHouseSpec] = useState<Spec>()
   const [pdf, setPdf] = useState<Picked>()
   const [cover, setCover] = useState<Picked>()
@@ -101,6 +104,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
   const [decideReq, setDecideReq] = useState(0)
   const [crop, setCrop] = useState(true)
   const [result, setResult] = useState<Built>()
+  const [verapdf, setVerapdf] = useState<VerapdfResult | null | undefined>(undefined)
   const [notice, setNotice] = useState<string>()
   const [stale, setStale] = useState(false)
   const rn = useReviewNotes()
@@ -129,6 +133,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
     setAi(s.ai)
     setIgnoredIds(new Set(s.ignored))
     setResult(s.result)
+    setVerapdf(undefined)
     setNotice('Undid: ' + entry.label)
     setStale(true)
   }
@@ -213,6 +218,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
       rn.clear()
       setA(r)
       setResult(undefined)
+      setVerapdf(undefined)
       pending.current = { a: r, styles: stylesNow, meta: r.meta, pdf: pdfNow, cover: coverNow, altDocx: altDocxNow, plates: platesNow, extras: extrasNow, alt: altNow, decorative: {}, spec: {}, ai: {} }
       return true
     }, { step: 1, totalSteps: 3 })
@@ -279,7 +285,15 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
       update({ step: 3, totalSteps: 3, title: 'Checking the PDF', detail: undefined, done: undefined, total: undefined })
       const checked = await checkUa(built.pdf)
       check()
-      setResult({ ...built, gate: collectPdfGate(checked, built.review), client: clientName })
+      let vp: VerapdfResult | null = null
+      try {
+        vp = await runVerapdf(built.pdf)
+      } catch {
+        vp = null
+      }
+      check()
+      setVerapdf(vp)
+      setResult({ ...built, gate: collectPdfGate(checked, built.review, vp), client: clientName })
       setStale(false)
       if (clientName) remember('uaprofile', clientName, Object.fromEntries(styles.map((s) => [s.key, s.role])))
       if (then === 2) setStep(2)
@@ -550,9 +564,11 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
       },
       ignoredIds: [...ignoredIds],
       notes: rn.notes,
+      ...(timer.elapsedSec > 0 ? { editSeconds: timer.elapsedSec } : {}),
     }
     return { session, files: bundle.files }
   }
+  const timer = useBookTimer({ active: step === 1 && !!result, bookKey: timerKey })
   const applySaved = (session: SavedSession) => {
     const edits = session.edits
     if (isPlain(edits.meta)) setMeta(edits.meta as unknown as UaAnalysis['meta'])
@@ -583,6 +599,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
     setStep(session.step)
     setStale(true)
     setSavedAt(session.savedAt)
+    timer.setElapsedSec(session.editSeconds ?? 0)
   }
   useEffect(() => {
     if (!launch || seenLaunch.current === launch.id) return
@@ -590,6 +607,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
     seenRestore.current = `launch:${launch.id}`
     holdSave.current = false
     bookGen.current = beginBook()
+    setTimerKey((k) => k + 1)
     void clearSession()
     undo.clear()
     burst.current = undefined
@@ -608,6 +626,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
     setA(undefined)
     setMeta(undefined)
     setResult(undefined)
+    setVerapdf(undefined)
     setError(undefined)
     setNotice(undefined)
     setIgnoredIds(new Set())
@@ -622,6 +641,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
     seenRestore.current = token
     holdSave.current = true
     bookGen.current = beginBook()
+    setTimerKey((k) => k + 1)
     undo.clear()
     burst.current = undefined
     const pdfNow = filesForRole(restore.session, restore.files, 'pdf')[0]
@@ -639,6 +659,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
     setA(undefined)
     setMeta(undefined)
     setResult(undefined)
+    setVerapdf(undefined)
     setError(undefined)
     setStale(true)
     setIgnoredIds(new Set())
@@ -673,7 +694,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
       })
     }, AUTOSAVE_MS)
     return () => window.clearTimeout(saveTimer.current)
-  }, [step, pdf, cover, plates, altDocx, extras, meta, styles, alt, decorative, spec, ai, crop, ignoredIds, rn.notes, undo.entries, saveTick])
+  }, [step, timer.pausedByUser, pdf, cover, plates, altDocx, extras, meta, styles, alt, decorative, spec, ai, crop, ignoredIds, rn.notes, undo.entries, saveTick])
   const onSaveClose = () => {
     window.clearTimeout(saveTimer.current)
     const built = draft.current()
@@ -711,7 +732,18 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
 
   return (
     <div className="flow" data-ui-state={flowUiState({ busy: !!busy, error: !!error, ready: !!result })} data-step={step}>
-      <SimpleSteps at={step} canCheck={!!ready} canDownload={!!ready} onGo={onGo} undoCount={undo.count} undoLabel={undo.lastLabel} onUndo={onUndo} savedAt={savedAt} onSaveClose={pdf ? onSaveClose : undefined} />
+      <SimpleSteps
+        at={step}
+        canCheck={!!ready}
+        canDownload={!!ready}
+        onGo={onGo}
+        timer={result ? <BookTimer elapsedSec={timer.elapsedSec} running={timer.running} onTogglePause={timer.togglePause} onReset={() => { timer.reset(); setSaveTick((n) => n + 1) }} /> : undefined}
+        undoCount={undo.count}
+        undoLabel={undo.lastLabel}
+        onUndo={onUndo}
+        savedAt={savedAt}
+        onSaveClose={pdf ? onSaveClose : undefined}
+      />
       <Status busy={showInlineProgress ? undefined : busy} error={error} notice={notice} progress={jobProgress} step={jobStep} detail={jobCtrl.job.detail} onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined} />
       {a && <PublisherSuggestion texts={[a.book.meta.publisher, ...(a.book.imprintPage === undefined ? [] : a.book.pages[a.book.imprintPage]?.lines.filter((l) => l.imprint).map((l) => l.text) ?? [])]} onConfirm={() => setStale(true)} />}
 
@@ -722,7 +754,10 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
             Makes your print PDF easy for screen readers to read aloud in order, with chapter bookmarks, picture words, and hidden decorations.
           </p>
           {result ? (
-            <ReviewBoard pdf={{ stats: result.stats, review: result.review, left: leftNow(), pdfData: result.pdf, totalPages: a?.book.pages.length, pageLabels: a?.book.numbers, figures: a?.figures.map((f) => ({ key: f.key, page: f.page, box: f.box })) }} ignoredIds={ignoredIds} onFixAction={onFixAction} jumpToId={jumpToId} onOpenDecide={() => setDecideReq((n) => n + 1)} />
+            <>
+              <VerapdfBox result={verapdf} />
+              <ReviewBoard pdf={{ stats: result.stats, review: result.review, left: leftNow(), pdfData: result.pdf, totalPages: a?.book.pages.length, pageLabels: a?.book.numbers, figures: a?.figures.map((f) => ({ key: f.key, page: f.page, box: f.box })) }} ignoredIds={ignoredIds} onFixAction={onFixAction} jumpToId={jumpToId} onOpenDecide={() => setDecideReq((n) => n + 1)} />
+            </>
           ) : busy ? (
             <ProgressCard title={jobCtrl.job.title} detail={jobCtrl.job.detail} step={jobCtrl.job.step} totalSteps={jobCtrl.job.totalSteps} done={jobCtrl.job.done} total={jobCtrl.job.total} onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined} />
           ) : (
@@ -891,7 +926,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
         </div>
       )}
 
-      {step === 2 && result && <UaResult result={result} notes={notesText} onFix={fixAll} onBackToFix={() => setStep(1)} busy={!!busy} stale={stale} onRebuild={() => void onBuild()} summary={<ReviewSummary defaultOpen={false} notes={withLeft(rn.notes, leftNow())} build={{ file: result.fileName, kind: 'PDF' }} />} />}
+      {step === 2 && result && <UaResult result={result} verapdf={verapdf} notes={notesText} onFix={fixAll} onBackToFix={() => setStep(1)} busy={!!busy} stale={stale} editSeconds={timer.elapsedSec} onRebuild={() => void onBuild()} summary={<ReviewSummary defaultOpen={false} notes={withLeft(rn.notes, leftNow())} build={{ file: result.fileName, kind: 'PDF' }} />} />}
     </div>
   )
 }
@@ -992,7 +1027,7 @@ function Figures({ a, alt, setAlt, decorative, setDecorative, ai, busy, visionOn
   )
 }
 
-function UaResult({ result, notes, onFix, onBackToFix, busy, summary, stale, onRebuild }: { result: Built; notes: (o?: GateOverride) => string; onFix: () => Promise<void>; onBackToFix: () => void; busy: boolean; summary: ReactNode; stale?: boolean; onRebuild?: () => void }) {
+function UaResult({ result, verapdf, notes, onFix, onBackToFix, busy, summary, stale, onRebuild, editSeconds }: { result: Built; verapdf?: VerapdfResult | null; notes: (o?: GateOverride) => string; onFix: () => Promise<void>; onBackToFix: () => void; busy: boolean; summary: ReactNode; stale?: boolean; onRebuild?: () => void; editSeconds?: number }) {
   const openCount = result.gate.fixes.length + result.gate.checks.length
   return (
     <section className="card">
@@ -1002,7 +1037,8 @@ function UaResult({ result, notes, onFix, onBackToFix, busy, summary, stale, onR
           Settings changed since this check. <button type="button" onClick={onRebuild}>Build and check again</button>
         </p>
       ) : null}
-      <GatedDownload gate={stale ? undefined : result.gate} data={result.pdf} name={result.fileName} type="application/pdf" label={`Download ${result.fileName}`} notes={notes} onFix={onFix} onBackToFix={onBackToFix} busy={busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} ctx={{ client: result.client, book: result.fileName }} />
+      <VerapdfBox result={stale ? undefined : verapdf} />
+      <GatedDownload gate={stale ? undefined : result.gate} data={result.pdf} name={result.fileName} type="application/pdf" label={`Download ${result.fileName}`} notes={notes} onFix={onFix} onBackToFix={onBackToFix} busy={busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} editSeconds={editSeconds} ctx={{ client: result.client, book: result.fileName }} />
       {openCount > 0 && (
         <details className="flow-fold">
           <summary>Open issues summary ({openCount})</summary>

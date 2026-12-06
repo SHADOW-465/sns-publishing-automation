@@ -69,7 +69,10 @@ export function FixList({ sections, bookSections, clientWritesAlt, ignoredIds, r
     <li key={item.id}>
       <article id={fixCardId(item.id)} className={`fix-card ${item.severity}${selectedId === item.id ? ' on' : ''}`}>
         <button type="button" className="fix-open" aria-pressed={selectedId === item.id} onClick={() => onSelect(item)}>
-          <strong>{item.title}</strong>
+          <span className="fix-title-row">
+            <span className={`fix-sev ${item.severity}`} aria-hidden="true" />
+            <strong>{item.title}</strong>
+          </span>
           {item.where && <span className="fix-where">{item.where}</span>}
           {item.detail && item.detail !== item.title && <span className="fix-detail">{item.detail}</span>}
         </button>

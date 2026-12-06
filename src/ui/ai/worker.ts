@@ -80,12 +80,16 @@ async function load(tier: 'egret' | 'ppv3') {
   const model = detectorFile(use)
   if (p.free < needBytes(model.bytes)) throw new Fail('space')
   let lib: unknown
+  let blobUrl: string | undefined
   try {
     const js = await bytesOf(RUNTIME[0])
-    lib = await import(/* @vite-ignore */ URL.createObjectURL(new Blob([js as BlobPart], { type: 'text/javascript' })))
+    blobUrl = URL.createObjectURL(new Blob([js as BlobPart], { type: 'text/javascript' }))
+    lib = await import(/* @vite-ignore */ blobUrl)
   } catch (e) {
     if (e instanceof Fail || (e as Error).name === 'AbortError') throw e
     throw new Fail('runtime')
+  } finally {
+    if (blobUrl) URL.revokeObjectURL(blobUrl)
   }
   const onnx = lib as {
     env: { wasm: { numThreads: number; wasmPaths: string } }

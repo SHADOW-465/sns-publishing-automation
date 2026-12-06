@@ -22,3 +22,16 @@ cache/
 # JVM crash logs from EPUBCheck (T29)
 hs_err_*
 replay_*
+
+# client outputs, corrections, and local tooling artifacts: never in git
+out/
+corrections/
+.impeccable/
+graphify-out/
+
+# local-only planning docs & hardware benchmarks (stay on laptop, not deployed)
+PRODUCT.md
+DESIGN.md
+docs/V2_ARCHITECTURE_BLUEPRINT.md
+docs/V2_EXECUTION_CHECKLIST.md
+scripts/benchmark-ai.ts

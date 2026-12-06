@@ -26,6 +26,8 @@ export interface PdfTable<L extends Line = Line> {
   lines: L[]
   /** first row is a header: its cells are shaded or all bold */
   head: boolean
+  /** borderless multi-column grid rather than a ruled table */
+  borderless?: boolean
 }
 
 const TOL = 2.5
@@ -314,9 +316,9 @@ export function detectTables<L extends Line>(page: { width: number; height: numb
       for (let r = 0; r < run.length; r++)
         for (let c = 0; c < nC; c++)
           cells.push({ r, c, rowspan: 1, colspan: 1, lines: [run[r][c]], shaded: false })
-      const first = cells.filter((k) => k.r === 0)
-      const head = first.every((k) => k.lines.every((l) => l.runs.every((r) => r.bold)))
-      out.push({ x0, x1, y0: rows[0], y1: rows[rows.length - 1], cols, rows, cells, lines, head })
+      const allBoldRow = (r: number) => cells.filter((k) => k.r === r).every((k) => k.lines.every((l) => l.runs.every((u) => u.bold)))
+      const head = allBoldRow(0) && !Array.from({ length: run.length - 1 }, (_, k) => k + 1).some(allBoldRow)
+      out.push({ x0, x1, y0: rows[0], y1: rows[rows.length - 1], cols, rows, cells, lines, head, borderless: true })
     }
   }
   return out.sort((a, b) => a.y0 - b.y0)

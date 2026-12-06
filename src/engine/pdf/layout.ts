@@ -140,6 +140,8 @@ export interface PageLayout {
   fills: FillBox[]
   /** full-page / border decorative image masks (paintImageMaskXObject) */
   masks?: MaskBox[]
+  /** non-full-page 1-bit graphic masks (e.g. QR codes, logos painted via paintImageMaskXObject) */
+  maskGraphics?: MaskBox[]
   /** path boxes that are neither hairlines nor a page tint (a chart drawn as vectors) */
   drawings?: { x0: number; y0: number; x1: number; y1: number }[]
   /** boxes of text turned a quarter on an upright page (the state names under a bar chart's axis), which are not lines */
@@ -237,6 +239,7 @@ export async function pageLayout(pdfjs: Any, page: Any, index: number, opts: { /
   // ---- images and filled boxes from the operator list ----
   const images: ImgBox[] = []
   const masks: MaskBox[] = []
+  const maskGraphics: MaskBox[] = []
   const drawings: { x0: number; y0: number; x1: number; y1: number }[] = []
   const fills: FillBox[] = []
   const rules: { h: Rule[]; v: Rule[] } = { h: [], v: [] }
@@ -346,9 +349,25 @@ export async function pageLayout(pdfjs: Any, page: Any, index: number, opts: { /
         const vis = clip ? { x0: Math.max(full.x0, clip.x0), y0: Math.max(full.y0, clip.y0), x1: Math.min(full.x1, clip.x1), y1: Math.min(full.y1, clip.y1) } : full
         const vw = vis.x1 - vis.x0
         const vh = vis.y1 - vis.y0
-        if (vw >= (vx1 - vx0) * 0.6 && vh >= (vy1 - vy0) * 0.6 && typeof a0?.data === 'string') {
+        if (typeof a0?.data === 'string') {
           const effAlpha = groupAlphas.reduce((a, b) => a * b, fillAlpha)
-          masks.push({ id: a0.data, x0: vis.x0, x1: vis.x1, y0: H - vis.y1, y1: H - vis.y0, color: fill, alpha: effAlpha, width: a0.width, height: a0.height })
+          const flipX = ctm[0] < 0 ? true : undefined
+          const flipY = ctm[3] < 0 ? true : undefined
+          const entry: MaskBox = {
+            id: a0.data,
+            x0: vis.x0,
+            x1: vis.x1,
+            y0: H - vis.y1,
+            y1: H - vis.y0,
+            color: fill,
+            alpha: effAlpha,
+            width: a0.width,
+            height: a0.height,
+            ...(flipX ? { flipX } : {}),
+            ...(flipY ? { flipY } : {}),
+          }
+          if (vw >= (vx1 - vx0) * 0.6 && vh >= (vy1 - vy0) * 0.6) masks.push(entry)
+          else if (vw >= 24 && vh >= 24 && vw * vh >= 900) maskGraphics.push(entry)
         }
         break
       }
@@ -482,7 +501,7 @@ export async function pageLayout(pdfjs: Any, page: Any, index: number, opts: { /
     emit()
   }
 
-  return { index, width: pageW, height: pageH, xOrigin: turned ? undefined : vx0, yOrigin: turned ? undefined : H, lines: markUnderlines(liftScripts(lines.filter((l) => l.text.trim() || l.marker)), rules.h), images, fills, ...(masks.length ? { masks } : {}), ...(ornaments.length ? { ornaments } : {}), rules, shades, drawings, sideways: turned ? [] : sideways, scTokens: smallCapTokens(glyphChunks(ops, OPS)), scChunks: opts.glyphs ? glyphChunks(ops, OPS).map((c) => ({ ...c, font: c.font ? fontOf(c.font) : undefined })) : undefined }
+  return { index, width: pageW, height: pageH, xOrigin: turned ? undefined : vx0, yOrigin: turned ? undefined : H, lines: markUnderlines(liftScripts(lines.filter((l) => l.text.trim() || l.marker)), rules.h), images, fills, ...(masks.length ? { masks } : {}), ...(maskGraphics.length ? { maskGraphics } : {}), ...(ornaments.length ? { ornaments } : {}), rules, shades, drawings, sideways: turned ? [] : sideways, scTokens: smallCapTokens(glyphChunks(ops, OPS)), scChunks: opts.glyphs ? glyphChunks(ops, OPS).map((c) => ({ ...c, font: c.font ? fontOf(c.font) : undefined })) : undefined }
 
   function makeLine(its: Item[]): Line {
     const runs: Run[] = []

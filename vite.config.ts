@@ -2,6 +2,9 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { epubcheckPlugin } from './server/epubcheck-service.mjs'
 import { acePlugin } from './server/ace-service.mjs'
+import { detectorPlugin } from './server/detector-service.mjs'
+import { llamaPlugin } from './server/llama-service.mjs'
+import { verapdfPlugin } from './server/verapdf-service.mjs'
 import { readFileSync } from 'node:fs'
 
 // pdf.js decodes JBIG2 and JPEG 2000 pictures with wasm it fetches from pdfjs-wasm/ (src/ui/pdf.ts points it there)
@@ -24,7 +27,7 @@ const pdfjsWasm = () => ({
 
 export default defineConfig({
   // EPUBCheck runs from the bundled JRE in tools/ and is offered to the app at /api/epubcheck, Ace from tools/ace at /api/ace (dev and preview)
-  plugins: [react(), epubcheckPlugin(), acePlugin(), pdfjsWasm()],
+  plugins: [react(), epubcheckPlugin(), acePlugin(), verapdfPlugin(), detectorPlugin(), llamaPlugin(), pdfjsWasm()],
   envPrefix: ['VITE_', 'NEXT_PUBLIC_'], // vite reads .env.local itself; the Supabase URL and anon/publishable key are public by design
   base: './', // relative asset paths so the build also runs from file:// inside a desktop shell
 })

@@ -209,7 +209,7 @@ function autolink(escaped: string) {
 }
 
 const noteMark = (id: number, label: string) => noteRef(`#fn-${id}`, `fnr-${id}`, esc(label))
-const segsOf = (l: PLine, bodyItalic = false): Seg[] => l.replaceWith && canon(l.replaceWith) === canon(l.text) ? [{ t: l.replaceWith }] : l.runs.map((r) => {
+const segsOf = (l: PLine, bodyItalic = false): Seg[] => l.replaceWith && canon(l.replaceWith) === canon(l.text) ? [{ t: l.replaceWith }] : l.runs.map((r, ri) => {
   if (r.noteId) return { t: noteMark(r.noteId, r.text.trim()), raw: true }
   const bit = r.text.trim()
   if (bit && r.sup) return { t: `<sup>${esc(bit)}</sup>`, raw: true }
@@ -228,7 +228,11 @@ const segsOf = (l: PLine, bodyItalic = false): Seg[] => l.replaceWith && canon(l
     return { t: h, raw: true }
   }
   if (bit && r.scFont && /\p{Ll}/u.test(r.text)) {
-    let h = `<span class="sc">${esc(r.text)}</span>`
+    const next = l.runs[ri + 1]
+    const splitCap = !!next?.scFont && r.size >= next.size * 1.25 && /(?:^|\s)\p{Ll}$/u.test(r.text) && /^\p{Ll}/u.test(next.text)
+    let h = splitCap
+      ? `<span class="sc">${esc(r.text.slice(0, -1))}</span><span class="sc-cap">${esc(r.text.slice(-1))}</span>`
+      : `<span class="sc">${esc(r.text)}</span>`
     if (r.italic !== bodyItalic && r.italic) h = `<em>${h}</em>`
     if (r.bold) h = `<strong>${h}</strong>`
     return { t: h, raw: true }
@@ -588,12 +592,16 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     }
     const chapterStacked = openerPairs > 0 && stacked >= openerPairs * 0.5
     const titleBold = titleLines.length ? titleLines.filter((l) => l.runs.some((r) => r.bold)).length >= titleLines.length * 0.5 : true
+    const titlePageLs = book.titlePage !== undefined ? book.pages[book.titlePage].lines : titleLines
+    const titleDemi = !!titlePageLs.length &&
+      titlePageLs.filter((l) => /(?:demi|semibold|smbd)/i.test(l.font) && !/(?:^|[-_ ])(?:bold|black|heavy)\b/i.test(l.font)).length >= titlePageLs.length * 0.5
     const avgTitleSize = titleLines.length ? titleLines.reduce((n, l) => n + l.size, 0) / titleLines.length : 0
     const chapterTitleSizePct = avgTitleSize && book.bodySize ? Math.max(140, Math.min(300, Math.round((avgTitleSize / book.bodySize) * 100))) : undefined
     return {
       body: st.bodyAlign === 'print' ? bodyAlignment(book.pages, (l) => roleOf(l) === 'body') : st.bodyAlign,
       bodyFont: (book.bodyKey && stackOf(book.pages.flatMap((p) => p.lines.filter((l) => l.key === book.bodyKey)))) || 'serif',
       titleFont: stackOf(book.titlePage !== undefined ? book.pages[book.titlePage].lines : titleLines),
+      ...(titleDemi ? { titleDemi: true } : {}),
       chapterTitle: st.chapterTitleAlign === 'print' ? lineAlignment(book.pages, (l) => roleOf(l) === 'title' || roleOf(l) === 'chapter-number') : st.chapterTitleAlign,
       chapterTitleFont: stackOf(titleLines, st.chapterTitleFont) ?? st.chapterTitleFont,
       chapterTitleWeight: titleBold ? 'bold' : 'normal',
@@ -704,14 +712,26 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       const off = Math.abs((x0 + x1) / 2 - refMid) > tol
       const al = off && g.ls.every((l) => Math.abs(l.x0 - x0) < 3) ? ' al-left' : off && g.ls.every((l) => Math.abs(l.x1 - x1) < 3) ? ' al-right' : ''
       const fontPct = Math.max(90, Math.min(320, Math.round(g.size * sizeScale)))
-      const st = ` style="font-size:${fontPct}%;margin-top:${mtEm}em;margin-bottom:0;"`
+      const gFont = stackOf(g.ls)
+      const fontDecl = gFont && gFont !== typo.titleFont ? `font-family:${gFont.replace(/"/g, "'")};` : ''
+      const st = ` style="${fontDecl}font-size:${fontPct}%;margin-top:${mtEm}em;margin-bottom:0;"`
       const b = dataB(blockIds(g.ls))
       return (i === 0 ? mk : '') + (rank === 0 ? `<h1 class="title_1${al}"${b}${st}>${html}</h1>` : `<p class="${rank === 1 ? 'title-3' : 'title-2'}${al}"${b}${st}>${html}</p>`)
     })
   }
   /** a front page of running text: one <p> per printed paragraph, aligned as the lines sit */
   const frontHtml = (lines: PLine[], mk: string): string[] =>
-    frontParas(lines).map((fp, i) => `${i === 0 ? mk : ''}<p class="fm-${fp.align}${fp.rank ? ` fm-s${fp.rank}` : ''}"${dataB(blockIds(fp.lines))}>${joinLines(fp.lines)}</p>`)
+    frontParas(lines).map((fp, i) => {
+      let st = ''
+      if (fp.rank) {
+        const gFont = stackOf(fp.lines)
+        const fontDecl = gFont && gFont !== typo.bodyFont ? `font-family:${gFont.replace(/"/g, "'")};` : ''
+        const demi = fp.lines.some((l) => /(?:demi|semibold|smbd)/i.test(l.font)) && !fp.lines.some((l) => /(?:^|[-_ ])(?:bold|black|heavy)\b/i.test(l.font))
+        const wDecl = demi ? 'font-weight:500;' : ''
+        if (fontDecl || wDecl) st = ` style="${fontDecl}${wDecl}"`
+      }
+      return `${i === 0 ? mk : ''}<p class="fm-${fp.align}${fp.rank ? ` fm-s${fp.rank}` : ''}"${dataB(blockIds(fp.lines))}${st}>${joinLines(fp.lines)}</p>`
+    })
   // a style of 10+ subhead lines that sit only on the contents or front pages (the entries of a contents page) is not a level of the body's headings
   const hideFront = new Set([...(book.contents?.pages ?? []), ...book.front])
   const subheadStyleInBody = book.styles.some((x) => x.role === 'subhead' && book.pages.filter((p) => !hideFront.has(p.index)).reduce((n, p) => n + p.lines.filter((l) => l.key === x.key).length, 0) >= 10)
@@ -815,9 +835,11 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     }
   }
   for (const a of openerOrnaments.assets) images.push({ path: a.path, data: a.data })
-  // Contents page decorative border (full-page ImageMask, e.g. leafy corner frame): rasterise to a transparent PNG background
+  // Title and Contents decorative borders (full-page ImageMask, e.g. leafy corner frame): rasterise to a transparent PNG background
+  let titleFrame: FrameSlices | null = null
   let tocFramePath: string | undefined
   let tocFrame: FrameSlices | null = null
+  const tocOrns = new Map<number, { y0: number; path: string }[]>()
   if (book.contents?.pages.length) {
     for (const tocIdx of book.contents.pages) {
       const tocP = book.pages[tocIdx]
@@ -846,6 +868,31 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         images.push({ path: 'images/toc-border-bottom.png', data: slices.bottom.png })
       } else images.push({ path: tocFramePath, data: png })
       break
+    }
+    if (book.doc) {
+      for (const tocIdx of book.contents.pages) {
+        const tocP = book.pages[tocIdx]
+        const list = (tocP?.ornaments ?? []).filter((o) => o.solo && o.y0 > tocP.height * 0.13 && o.y1 < tocP.height * 0.87 && o.x1 - o.x0 >= 4 && o.y1 - o.y0 >= 4)
+        if (!list.length) continue
+        const vx0 = tocP.xOrigin ?? 0
+        try {
+          const pdfPage = await book.doc.getPage((tocP.src ?? tocIdx) + 1)
+          const items: { y0: number; path: string }[] = []
+          for (const [oi, o] of list.entries()) {
+            const pad = 2
+            const rect = { x0: Math.max(0, o.x0 - vx0 - pad), y0: Math.max(0, o.y0 - pad), x1: Math.min(tocP.width, o.x1 - vx0 + pad), y1: Math.min(tocP.height, o.y1 + pad) }
+            const png = await raster.page(pdfPage, Math.max(48, Math.round((rect.y1 - rect.y0) * 3)), rect, 'png').catch(() => null)
+            if (!png) continue
+            const path = `images/orn-toc-${tocIdx}${oi ? `-${oi + 1}` : ''}.png`
+            images.push({ path, data: png })
+            items.push({ y0: o.y0, path })
+          }
+          pdfPage.cleanup()
+          if (items.length) tocOrns.set(tocIdx, items.sort((a, b) => a.y0 - b.y0))
+        } catch {
+          // leave plain if ornament cannot be rasterised
+        }
+      }
     }
   }
   const markerDone = new Set<string>()
@@ -885,6 +932,8 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   const tocLike = (s: PSec | null) => s?.type === 'toc' || s?.type === 'index' || s?.type === 'list'
 
   let lastExtractBox: { sec: PSec; page: number; L: number; R: number } | undefined
+  const byFloatOrder = (a: Float, b: Float) =>
+    (a.page - b.page) || ((a.anchorCol ?? 0) - (b.anchorCol ?? 0)) || ((a.anchorY ?? -1) - (b.anchorY ?? -1))
   function closePara() {
     if (!para || !cur) {
       para = null
@@ -900,7 +949,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     // every line of a block set in from the margin, together (a quotation in a smaller face): an extract, not a paragraph
     const block = (p.kind === 'text' || p.kind === 'body') && !!p.ls && p.ls.length >= 2 && p.ls.every((x) => Math.abs(x.x0 - p.ls![0].x0) < 2 && x.col === p.ls![0].col) && p.ls[0].x0 - p.ls[0].col >= step * 0.5
     // pictures that waited for a break: the ones that sat beside the first half of this paragraph go in front of it, the rest after it
-    const due = floats.filter((f) => dueFloat(f, p.lastPage, true))
+    const due = floats.filter((f) => dueFloat(f, p.lastPage, true)).sort(byFloatOrder)
     floats = floats.filter((f) => !due.includes(f))
     const early = (f: Float) => f.armedPara === p && (f.armedLines ?? 0) * 2 < (p.n ?? 0)
     for (const f of due.filter(early)) sec.blocks.push({ kind: 'raw', html: f.html })
@@ -978,8 +1027,10 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     (f.page < upto || (f.page === upto && (openers || !f.opener))) && (f.anchorY === undefined || !!f.armed) && !tocLike(cur)
   function flushFloats(upto: number, openers = true) {
     if (!cur) return
+    const emitted: Float[] = []
     const keep: Float[] = []
-    for (const f of floats) (dueFloat(f, upto, openers) ? cur.blocks.push({ kind: 'raw', html: f.html }) : keep.push(f))
+    for (const f of floats) (dueFloat(f, upto, openers) ? emitted.push(f) : keep.push(f))
+    for (const f of emitted.sort(byFloatOrder)) cur.blocks.push({ kind: 'raw', html: f.html })
     floats = keep
   }
   /** the picture or shaded box sits beside this line: it will be placed at the next paragraph break, never inside the sentence being read */
@@ -996,8 +1047,10 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     }
     // no paragraph is open: this is a break already
     if (!para && cur && !tocLike(cur)) {
+      const emitted: Float[] = []
       const keep: Float[] = []
-      for (const f of floats) (f.armed ? cur.blocks.push({ kind: 'raw', html: f.html }) : keep.push(f))
+      for (const f of floats) (f.armed ? emitted.push(f) : keep.push(f))
+      for (const f of emitted.sort(byFloatOrder)) cur.blocks.push({ kind: 'raw', html: f.html })
       floats = keep
     }
   }
@@ -1842,13 +1895,13 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         const pageTextLower = p.lines.map((l) => l.text).join(' ').toLowerCase()
         const pubName = meta.publisher.trim()
         let pubLogoUsed = !pubName || pageTextLower.includes(pubName.toLowerCase())
-        let titleFramePath: string | undefined
+        let pageFramePath: string | undefined
         for (const [k, im] of p.images.filter((x) => x.jpeg).entries()) {
           const path = `images/${stem}-${k + 1}.jpg`
           images.push({ path, data: im.jpeg! })
           // a full-page botanical/decorative frame on a text title page sits behind the text via CSS background-image
-          if (type === 'title' && !titleFramePath && (im.x1 - im.x0) * (im.y1 - im.y0) >= p.width * p.height * 0.65) {
-            titleFramePath = path
+          if (type === 'title' && !pageFramePath && (im.x1 - im.x0) * (im.y1 - im.y0) >= p.width * p.height * 0.65) {
+            pageFramePath = path
             pictures.push({ path, alt: '', caption: '', decorative: true, longDesc: '', source: 'spec', approved: true })
             continue
           }
@@ -1920,10 +1973,39 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
             pdfPage.cleanup()
           }
         }
+        if (type === 'title' && !pageFramePath && !titleFrame && p.masks?.[0]) {
+          const mask = p.masks[0]
+          let png = mask.png
+          let slices = mask.slices ?? null
+          if (!png && mask.id && book.doc) {
+            try {
+              const pdfPage = await book.doc.getPage((p.src ?? idx) + 1)
+              await pdfPage.getOperatorList()
+              const dec = await decodeFrameMask((await imageObject(pdfPage, mask.id)) as Parameters<typeof decodeFrameMask>[0], mask, raster)
+              pdfPage.cleanup()
+              if (dec) (png = dec.png), (slices = dec.slices)
+            } catch {
+              // leave title plain if mask cannot be decoded
+            }
+          }
+          if (png) {
+            if (slices) {
+              titleFrame = slices
+              images.push({ path: 'images/title-border-top.png', data: slices.top.png })
+              images.push({ path: 'images/title-border-mid.png', data: slices.mid.png })
+              images.push({ path: 'images/title-border-bottom.png', data: slices.bottom.png })
+            } else {
+              pageFramePath = 'images/title-border.png'
+              images.push({ path: pageFramePath, data: png })
+            }
+          }
+        }
         const titleBlocks = titleText(once(p.lines), mk, p.width, art)
-        const wrappedTitle = titleFramePath
-          ? [`<div class="title-frame" style="background-image:url(${titleFramePath});">\n${titleBlocks.join('\n')}\n</div>`]
-          : titleBlocks
+        const wrappedTitle = titleFrame
+          ? [`<div class="title-frame">\n${titleBlocks.join('\n')}\n</div>`]
+          : pageFramePath
+            ? [`<div class="title-frame" style="background-image:url(${pageFramePath});">\n${titleBlocks.join('\n')}\n</div>`]
+            : titleBlocks
         front.push({ type, stem, title: [], headRole: 'title', blocks: wrappedTitle.map((html) => ({ kind: 'raw' as const, html })), raw: [], nav: type === 'halftitle' ? L.halftitle : L.title })
         continue
       }
@@ -2019,15 +2101,68 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       imprintSrc.set(p.html, got)
     }
     const imprintKept = new Set<PLine[]>()
+    const blockLines: (PLine[] | undefined)[] = []
     copyright = {
       type: 'copyright', stem: 'copyright', title: [], headRole: 'title', raw: [], nav: L.copyright,
       // each paragraph as the print sets it (only where the setting is "as the printed page")
       blocks: res.paras.map((p) => {
         const ls = imprintSrc.get(p.html)?.shift()
         if (ls) imprintKept.add(ls)
+        blockLines.push(ls)
         const cls = `${p.cls === 'first' ? 'copyr-top' : p.cls === 'spaced' ? 'copyr2' : 'copyr1'}${p.align && settings().copyrightAlign === 'print' ? ` al-${p.align}` : ''}`
         return { kind: 'p' as const, cls, html: p.html, ...(ls?.length ? { b: blockIds(ls) } : {}) }
       }),
+    }
+    const impPage = book.pages[book.imprintPage!]
+    if (impPage && copyright.blocks.length) {
+      const graphics: { y0: number; y1: number; width: number; height: number; data: Uint8Array; ext: string }[] = []
+      for (const m of impPage.maskGraphics ?? []) {
+        let png = m.png
+        if (!png && m.id && book.doc) {
+          try {
+            const pdfPage = await book.doc.getPage((impPage.src ?? book.imprintPage!) + 1)
+            await pdfPage.getOperatorList()
+            const dec = await decodeFrameMask((await imageObject(pdfPage, m.id)) as Parameters<typeof decodeFrameMask>[0], m, raster, 400)
+            pdfPage.cleanup()
+            if (dec) png = dec.png
+          } catch {
+            // ignore mask decode failures on copyright page
+          }
+        }
+        if (png) graphics.push({ y0: m.y0, y1: m.y1, width: m.x1 - m.x0, height: m.y1 - m.y0, data: png, ext: 'png' })
+      }
+      for (const im of impPage.images) {
+        if (!im.jpeg || (im.x1 - im.x0) * (im.y1 - im.y0) >= impPage.width * impPage.height * 0.5) continue
+        graphics.push({ y0: im.y0, y1: im.y1, width: im.x1 - im.x0, height: im.y1 - im.y0, data: im.jpeg, ext: 'jpg' })
+      }
+      if (graphics.length) {
+        const inserts: { idx: number; html: string }[] = []
+        for (const [k, g] of graphics.entries()) {
+          const path = `images/copyr-${k + 1}.${g.ext}`
+          images.push({ path, data: g.data })
+          const midY = (g.y0 + g.y1) / 2
+          let bestIdx = copyright.blocks.length - 1
+          let bestDist = Infinity
+          for (let bi = 0; bi < copyright.blocks.length; bi++) {
+            const ls = blockLines[bi]
+            if (!ls?.length) continue
+            const by0 = Math.min(...ls.map((l) => l.y))
+            const by1 = Math.max(...ls.map((l) => l.y + l.size))
+            if (g.y1 >= by0 - 12 && g.y0 <= by1 + 12) { bestIdx = bi; bestDist = 0; break }
+            const d = Math.abs(midY - (by0 + by1) / 2)
+            if (d < bestDist) { bestDist = d; bestIdx = bi }
+          }
+          const nearText = (blockLines[bestIdx]?.map((l) => l.text).join(' ') ?? '').toLowerCase()
+          const choice: AltChoice = /\bqr\s*code\b/i.test(nearText) && !input.alt?.[path]
+            ? { alt: 'QR code', decorative: false, longDesc: '', source: 'spec', approved: true }
+            : pdfPictureAlt({ name: path, typed: input.alt?.[path], pictures: input.pictures, ai: input.ai?.[path], width: g.width, height: g.height, page: impPage })
+          pictures.push({ path, alt: choice.alt, caption: '', decorative: choice.decorative, longDesc: choice.longDesc, source: choice.source, approved: choice.approved })
+          const { img, extra } = pdfImgHtml(path, choice, '', meta.language)
+          inserts.push({ idx: bestIdx, html: `<figure class="float-left copyr-img">\n<p class="image_Container">${img}</p>${extra}\n</figure>` })
+        }
+        inserts.sort((a, b) => b.idx - a.idx)
+        for (const ins of inserts) copyright.blocks.splice(ins.idx, 0, { kind: 'raw', html: ins.html })
+      }
     }
     for (const p of paras) if (!imprintKept.has(p.lines)) flagLines(p.lines, { imprintRemoved: true })
     copyright.lead = marker(book.imprintPage!)
@@ -2257,6 +2392,11 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         `span.${ornNumCls}.${a.cls}, span.ch-label.${a.cls}, span.opener-orn-bar.${a.cls}, p.${ornNumCls}.${a.cls}, p.ch-label.${a.cls}, p.opener-orn-bar.${a.cls} { display: block; background-image: url('../${a.path}'); background-repeat: no-repeat; background-position: center top; background-size: auto ${a.heightEm}em; padding-top: ${a.padTopEm}em; }`
     ),
     ...(openerOrnaments.assets.length ? [`.opener-orn-bar { display: block; height: 0; margin: 0; }`] : []),
+    ...(titleFrame
+      ? [
+          `div.title-frame { background-image: url('../images/title-border-top.png'), url('../images/title-border-bottom.png'), url('../images/title-border-mid.png'); background-repeat: no-repeat, no-repeat, repeat-y; background-position: center top, center bottom, center top; background-size: 100% auto, 100% auto, 100% auto; padding: ${((titleFrame.top.height / titleFrame.width) * 75).toFixed(1)}% 9% ${((titleFrame.bottom.height / titleFrame.width) * 75).toFixed(1)}%; }`,
+        ]
+      : []),
     ...(tocFrame
       ? [
           // padding in % of the width = the band's height at full width, so text starts below the top art as in print
@@ -2268,10 +2408,20 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
   ].join('\n')
   // the leftover roles take the print's own font too: contents entries (not the heading or page numbers), copyright, captions, index
   const entryLines = (book.contents?.entries ?? []).filter((e) => e.kind === 'entry').flatMap((e) => e.lines).filter((l) => l.text.trim() && !/^(\d{1,4}|[ivxlc]{1,6})$/i.test(l.text.trim()))
+  const entryAllLines = (book.contents?.entries ?? []).filter((e) => e.kind === 'entry').flatMap((e) => [...e.lines, ...(e.subLines ?? [])]).filter((l) => l.text.trim() && !/^(\d{1,4}|[ivxlc]{1,6})$/i.test(l.text.trim()))
+  const contentsDemi = !!book.contents?.centred && !!entryLines.length &&
+    entryLines.filter((l) => /(?:demi|semibold|smbd)/i.test(l.font) && !/(?:^|[-_ ])(?:bold|black|heavy)\b/i.test(l.font)).length >= entryLines.length * 0.5
+  const contentsEntryWeight =
+    book.contents?.centred && entryAllLines.some((l) => !l.runs.some((r) => r.bold))
+      ? 'normal'
+      : entryAllLines.length
+        ? weightOf(entryAllLines)
+        : undefined
   const printFonts: PdfTypography = {
     ...typo,
     contentsEntryFont: stackOf(entryLines),
-    contentsEntryWeight: entryLines.length ? weightOf(entryLines) : undefined,
+    contentsEntryWeight,
+    ...(contentsDemi ? { contentsDemi: true } : {}),
     copyrightFont: stackOf(book.imprintPage === undefined ? [] : book.pages[book.imprintPage].lines.filter((l) => l.imprint)),
     captionFont: stackOf(book.pages.flatMap((p) => p.lines.filter((l) => roleOf(l) === 'caption'))),
     indexFont: stackOf(all.filter((x) => x.type === 'index').flatMap((x) => x.raw)),
@@ -2368,7 +2518,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
         .join('\n')}\n</tr>`
     const body = Array.from({ length: nR }, (_, r) => r).filter((r) => !(t.head && r === 0 && asTh))
     return [
-      `<table class="tbl" id="table${String(++tableNo).padStart(3, '0')}">`,
+      `<table class="tbl${t.borderless ? ' tbl-plain' : ''}" id="table${String(++tableNo).padStart(3, '0')}">`,
       `<colgroup>\n${widths.map((w) => `<col style="width:${w}%;"/>`).join('\n')}\n</colgroup>`,
       t.head && asTh ? `<thead>\n${row(0, true)}\n</thead>` : '',
       `<tbody>\n${body.map((r) => row(r, t.head && r === 0)).join('\n')}\n</tbody>`,
@@ -2652,8 +2802,23 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       const entryB = dataB(entryIds.join(' ') || undefined)
       // the first printed contents page ends here: the frame (if any) covers only what came before
       const pageBreak = s.type === 'toc' && !broke && e.on !== entries[0].on
-      if (pageBreak) broke = true
-      out.push(`${pageBreak ? TOC_PAGE_BREAK + '\n' : ''}${mk ? mk + '\n' : ''}<p class="${cls}"${entryB}>${html}</p>`)
+      if (pageBreak) {
+        for (const [pg, list] of tocOrns) {
+          if (pg >= e.on) continue
+          while (list.length) out.push(`<p class="ornament"><img alt="" role="presentation" src="${list.shift()!.path}"/></p>`)
+        }
+        broke = true
+      }
+      const entryTop = Math.min(...[...(e.numLine ? [e.numLine] : []), ...e.lines].map((l) => l.y))
+      const pageOrns = tocOrns.get(e.on)
+      const ornPrefix: string[] = []
+      while (pageOrns?.length && pageOrns[0].y0 < entryTop) {
+        ornPrefix.push(`<p class="ornament"><img alt="" role="presentation" src="${pageOrns.shift()!.path}"/></p>`)
+      }
+      out.push(`${pageBreak ? TOC_PAGE_BREAK + '\n' : ''}${ornPrefix.length ? ornPrefix.join('\n') + '\n' : ''}${mk ? mk + '\n' : ''}<p class="${cls}"${entryB}>${html}</p>`)
+    }
+    for (const list of tocOrns.values()) {
+      while (list.length) out.push(`<p class="ornament"><img alt="" role="presentation" src="${list.shift()!.path}"/></p>`)
     }
     for (const html of tocKeep.values()) out.push(html)
     tocKeep.clear()

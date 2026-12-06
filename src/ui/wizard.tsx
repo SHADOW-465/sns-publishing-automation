@@ -6,6 +6,7 @@ import type { ReviewItem, Section } from '../engine/epub/package.ts'
 import { text, unzip, type Files } from '../engine/zip.ts'
 import { Preview } from './Preview.tsx'
 import { httpValidator, type ValidatorResult } from '../engine/check/gate.ts'
+import type { VerapdfResult } from '../engine/check/exportgate.ts'
 import { axePages, iframeAxe } from '../engine/check/axe.ts'
 import { Icon, type IconName } from './icons.tsx'
 import { NeedsDialog, NeedsLine } from './NeedsDialog.ts'
@@ -14,31 +15,6 @@ import { ProgressCard } from './ProgressCard.tsx'
 
 // Building blocks of the step-by-step screens: the step bar, inline help, the book outline and
 // the quality report. Plain words first; the technical term in brackets where it helps.
-
-export interface Step {
-  title: string
-  hint: string
-  enabled: boolean
-  done: boolean
-}
-
-export function Steps({ steps, at, onGo }: { steps: Step[]; at: number; onGo: (i: number) => void }) {
-  return (
-    <ol className="steps" aria-label="Steps">
-      {steps.map((s, i) => (
-        <li key={s.title} className={`${i === at ? 'on' : ''} ${s.done ? 'done' : ''}`}>
-          <button disabled={!s.enabled} onClick={() => onGo(i)} aria-current={i === at ? 'step' : undefined}>
-            <span className="n" aria-hidden="true">{s.done && i !== at ? <Icon name="check" size={14} /> : i + 1}</span>
-            <span>
-              <strong>{s.title}</strong>
-              <small>{s.hint}</small>
-            </span>
-          </button>
-        </li>
-      ))}
-    </ol>
-  )
-}
 
 export function StepNav({ onBack, onNext, next = 'Next', nextDisabled, children, needs = [], onAcceptAll, onFix, onContinueAnyway, onMyself, onGoTo, onQuickAction, openRequest, autoOpen, intro }: {
   onBack?: () => void
@@ -438,6 +414,59 @@ export function AccessibilityBox({ result }: { result: A11yResult | null | undef
     <div className="box err small" role="status">
       <strong>{result.by} found {result.errors.length} serious accessibility problem{result.errors.length === 1 ? '' : 's'}.</strong> Fix these before downloading a final copy, or download a draft copy with a note.
       <ul>{result.errors.slice(0, 8).map((e) => <li key={e}>{e}</li>)}</ul>
+      {result.errors.length > 8 && <p className="muted">…and {result.errors.length - 8} more.</p>}
+    </div>
+  )
+}
+
+export type VerapdfCheckResult = VerapdfResult
+
+/** POSTs a built PDF to the local veraPDF service (/api/verapdf). Returns null when unavailable or invalid so hosted mode degrades gracefully. */
+export const httpVerapdf = (url = '/api/verapdf') => async (pdf: Uint8Array): Promise<VerapdfCheckResult | null> => {
+  try {
+    const r = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/pdf' },
+      body: pdf as unknown as BodyInit,
+    })
+    if (!r.ok) return null
+    const data = (await r.json()) as Partial<VerapdfCheckResult> | null
+    if (!data || typeof data.compliant !== 'boolean' || !Array.isArray(data.errors) || !Array.isArray(data.warnings)) {
+      return null
+    }
+    return {
+      compliant: data.compliant,
+      errors: data.errors.filter((x): x is string => typeof x === 'string'),
+      warnings: data.warnings.filter((x): x is string => typeof x === 'string'),
+      ...(typeof data.profile === 'string' ? { profile: data.profile } : {}),
+    }
+  } catch {
+    return null
+  }
+}
+
+/** veraPDF PDF/UA-1 check from the local service at /api/verapdf. null: it cannot run in this copy of the app. */
+export const runVerapdf = httpVerapdf('/api/verapdf')
+
+export function VerapdfBox({ result }: { result: VerapdfCheckResult | null | undefined }) {
+  if (result === undefined) return null
+  if (result === null) {
+    return <p className="note warnbox small" role="status">veraPDF did not run: this copy of the app has no local veraPDF service (it needs tools/verapdf and Java). Run it on your computer or check the PDF in PAC or veraPDF before delivery.</p>
+  }
+  if (result.compliant && !result.errors.length) {
+    return <p className="note small" role="status">veraPDF (PDF/UA-1): passed with no errors{result.warnings.length ? `, ${result.warnings.length} warning${result.warnings.length === 1 ? '' : 's'}` : ''}.</p>
+  }
+  if (!result.errors.length) {
+    return (
+      <div className="box err small" role="status">
+        <strong>veraPDF reported that this PDF is not PDF/UA-1 compliant.</strong> Fix this before downloading a final copy, or download a draft copy with a note.
+      </div>
+    )
+  }
+  return (
+    <div className="box err small" role="status">
+      <strong>veraPDF found {result.errors.length} PDF/UA-1 error{result.errors.length === 1 ? '' : 's'}.</strong> Fix these before downloading a final copy, or download a draft copy with a note.
+      <ul>{result.errors.slice(0, 8).map((e, i) => <li key={`${i}:${e}`}>{e}</li>)}</ul>
       {result.errors.length > 8 && <p className="muted">…and {result.errors.length - 8} more.</p>}
     </div>
   )

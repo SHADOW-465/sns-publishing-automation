@@ -5,16 +5,18 @@ import { useRef, useState } from 'react'
 import type { Files } from '../engine/zip.ts'
 import { Preview, type PreviewHighlight } from './Preview.tsx'
 import { sessionFor } from '../engine/editor/state.ts'
+import { activeIrSession, applyIrEditToFiles, undoIrEditToFiles } from '../engine/ir/editor-state.ts'
 import { blocksOf } from '../engine/editor/blocks.ts'
 import { allowInputType, keyIntent } from '../engine/editor/lock.ts'
 import { ROLES, ROLE_LABEL, roleOf, textOffsetIn, type Align, type EditAction, type Role } from '../engine/editor/ops.ts'
 import { fontsUsed, stackOfChoice } from '../engine/fonts/substitutes.ts'
+import { Icon, type IconName } from './icons.tsx'
 
-const ALIGNS: { value: Align; label: string; mark: string }[] = [
-  { value: 'left', label: 'Align left', mark: '⬅' },
-  { value: 'center', label: 'Centre', mark: '↔' },
-  { value: 'right', label: 'Align right', mark: '➡' },
-  { value: 'justify', label: 'Justify', mark: '☰' },
+const ALIGNS: { value: Align; label: string; icon: IconName }[] = [
+  { value: 'left', label: 'Align left', icon: 'alignLeft' },
+  { value: 'center', label: 'Centre', icon: 'alignCenter' },
+  { value: 'right', label: 'Align right', icon: 'alignRight' },
+  { value: 'justify', label: 'Justify', icon: 'alignJustify' },
 ]
 export const EDITOR_TARGET = 'layout-editor'
 
@@ -46,10 +48,11 @@ export function EditablePreview({ files, file, base, anchor, highlight, onFiles 
   const fonts = fontsUsed().map((c) => ({ label: c.facts.family, stack: stackOfChoice(c) }))
 
   const mark = (doc: Document) => {
-    for (const el of doc.querySelectorAll('[data-sns-sel]')) (el as HTMLElement).style.outline = '', el.removeAttribute('data-sns-sel')
+    for (const el of doc.querySelectorAll('[data-sns-sel]')) (el as HTMLElement).style.outline = '', (el as HTMLElement).style.outlineOffset = '', el.removeAttribute('data-sns-sel')
     const el = selRef.current === undefined ? undefined : blocksOf(doc)[selRef.current]
     if (!el) return
-    ;(el as HTMLElement).style.outline = '2px solid #2563eb'
+    ;(el as HTMLElement).style.outline = '2px solid #23407a'
+    ;(el as HTMLElement).style.outlineOffset = '2px'
     el.setAttribute('data-sns-sel', '1')
     setRole(roleOf(el))
   }
@@ -63,8 +66,18 @@ export function EditablePreview({ files, file, base, anchor, highlight, onFiles 
     const at = selRef.current
     if (at === undefined) return setMsg('Click a block in the preview first, then choose what to change.')
     try {
-      const s = sessionFor(live.current.files)
       scrollRef.current = frameRef.current?.contentWindow?.scrollY
+      const ir = activeIrSession() ? applyIrEditToFiles(live.current.files, live.current.path, at, action, label) : undefined
+      if (ir) {
+        selRef.current = ir.nextIndex
+        setSel(ir.nextIndex)
+        caretRef.current = undefined
+        rangeRef.current = undefined
+        setMsg('')
+        live.current.onFiles(ir.files)
+        return
+      }
+      const s = sessionFor(live.current.files)
       const next = s.apply(live.current.path, at, action, label)
       selRef.current = next
       setSel(next)
@@ -88,8 +101,16 @@ export function EditablePreview({ files, file, base, anchor, highlight, onFiles 
     run({ type: 'join' }, 'Join with previous')
   }
   const undoRedo = (which: 'undo' | 'redo') => {
-    const s = sessionFor(live.current.files)
     scrollRef.current = frameRef.current?.contentWindow?.scrollY
+    if (activeIrSession()) {
+      const nextFiles = undoIrEditToFiles(live.current.files, which)
+      if (nextFiles) {
+        setMsg('')
+        live.current.onFiles(nextFiles)
+        return
+      }
+    }
+    const s = sessionFor(live.current.files)
     if (!(which === 'undo' ? s.undo() : s.redo())) return setMsg(which === 'undo' ? 'Nothing to undo.' : 'Nothing to redo.')
     setMsg('')
     live.current.onFiles(s.files)
@@ -154,6 +175,7 @@ export function EditablePreview({ files, file, base, anchor, highlight, onFiles 
     })
   }
 
+  const ir = activeIrSession()
   const s = sessionFor(files)
   const btn = (label: string, onClick: () => void, extra: { on?: boolean; text?: string } = {}) => (
     <button type="button" className={extra.on ? 'on' : undefined} aria-label={label} title={label} onClick={onClick}>{extra.text ?? label}</button>
@@ -162,15 +184,25 @@ export function EditablePreview({ files, file, base, anchor, highlight, onFiles 
     <div className="layout-editor" id={EDITOR_TARGET}>
       <div className="editor-bar" role="toolbar" aria-label="Layout editor">
         <span className="editor-group" role="group" aria-label="Alignment">
-          {ALIGNS.map((a) => btn(a.label, () => run({ type: 'align', value: a.value }, a.label), { text: a.mark }))}
+          {ALIGNS.map((a) => (
+            <button type="button" key={a.value} aria-label={a.label} title={a.label} onClick={() => run({ type: 'align', value: a.value }, a.label)}>
+              <Icon name={a.icon} size={15} />
+            </button>
+          ))}
         </span>
+        <span className="editor-sep" aria-hidden="true" />
         <span className="editor-group" role="group" aria-label="Style">
           {btn('Bold (selected text, or the whole block)', () => run(styleAction('bold'), 'Bold'), { text: 'B' })}
           {btn('Italic (selected text, or the whole block)', () => run(styleAction('italic'), 'Italic'), { text: 'I' })}
           {btn('Small caps (selected text, or the whole block)', () => run(styleAction('smallCaps'), 'Small caps'), { text: 'Sc' })}
-          {btn('Indent more', () => run({ type: 'indent', delta: 1 }, 'Indent'), { text: '→|' })}
-          {btn('Indent less', () => run({ type: 'indent', delta: -1 }, 'Indent less'), { text: '|←' })}
+          <button type="button" aria-label="Indent more" title="Indent more" onClick={() => run({ type: 'indent', delta: 1 }, 'Indent')}>
+            <Icon name="indent" size={15} />
+          </button>
+          <button type="button" aria-label="Indent less" title="Indent less" onClick={() => run({ type: 'indent', delta: -1 }, 'Indent less')}>
+            <Icon name="outdent" size={15} />
+          </button>
         </span>
+        <span className="editor-sep" aria-hidden="true" />
         <label className="editor-select">
           <span>Font</span>
           <select aria-label="Font" value="" onChange={(e) => e.target.value !== '' && run({ type: 'font', value: e.target.value === '-' ? '' : e.target.value }, 'Font')}>
@@ -187,15 +219,21 @@ export function EditablePreview({ files, file, base, anchor, highlight, onFiles 
             {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
           </select>
         </label>
+        <span className="editor-sep" aria-hidden="true" />
         <span className="editor-group" role="group" aria-label="Structure">
           {btn('Split line at the cursor (Enter)', split, { text: 'Split line' })}
           {btn('Join with the next block', joinNext, { text: 'Join with next' })}
           {btn('Apply this look to similar blocks', () => void similar(), { text: 'Apply to similar' })}
           {btn('The layout of this block is right as it is', () => { if (selRef.current === undefined) setMsg('Click a block first.'); else (s.acceptLayout(path, selRef.current), setMsg('Recorded: this layout is right.')) }, { text: 'Layout is right' })}
         </span>
+        <span className="editor-sep" aria-hidden="true" />
         <span className="editor-group" role="group" aria-label="History">
-          {btn('Undo', () => undoRedo('undo'), { text: s.canUndo ? `Undo ${s.lastLabel ?? ''}`.trim() : 'Undo' })}
-          {btn('Redo', () => undoRedo('redo'), { text: 'Redo' })}
+          <button type="button" aria-label="Undo" title="Undo" onClick={() => undoRedo('undo')}>
+            <Icon name="undo" size={14} /> {(ir?.canUndo ? `Undo ${ir.lastLabel ?? ''}` : s.canUndo ? `Undo ${s.lastLabel ?? ''}` : 'Undo').trim()}
+          </button>
+          <button type="button" aria-label="Redo" title="Redo" onClick={() => undoRedo('redo')}>
+            <Icon name="redo" size={14} /> Redo
+          </button>
         </span>
       </div>
       <p className="note small" role="status">

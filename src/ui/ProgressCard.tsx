@@ -36,7 +36,7 @@ export function ProgressCard({ title, detail, step, totalSteps, done, total, onC
       >
         <div
           className={pct !== undefined ? 'progress-fill' : 'progress-fill indeterminate'}
-          style={pct !== undefined ? { width: `${pct}%` } : undefined}
+          style={pct !== undefined ? { transform: `scaleX(${pct / 100})` } : undefined}
         />
       </div>
       {(detail || onCancel) && (

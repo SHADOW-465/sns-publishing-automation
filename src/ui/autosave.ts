@@ -26,6 +26,7 @@ export interface SavedSession {
   edits: Record<string, unknown>
   ignoredIds: string[]
   notes: DecisionNote[]
+  editSeconds?: number
 }
 
 export interface AutosaveBackend {
@@ -97,6 +98,7 @@ export function isSessionCorrupt(raw: string): boolean {
     if (!isPlain(v.edits)) return true
     if (!Array.isArray(v.ignoredIds) || v.ignoredIds.some((id) => typeof id !== 'string')) return true
     if (!Array.isArray(v.notes) || v.notes.some((n) => !isPlain(n))) return true
+    if (v.editSeconds !== undefined && (typeof v.editSeconds !== 'number' || !Number.isFinite(v.editSeconds) || v.editSeconds < 0)) return true
     return false
   } catch {
     return true

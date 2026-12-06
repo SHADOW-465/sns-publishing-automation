@@ -96,8 +96,15 @@ export async function runEpubGate(epub: Uint8Array, review: ReviewItem[], s: Hou
   return collectGate({ report, review, stages: g.stages })
 }
 
+export interface VerapdfResult {
+  compliant: boolean
+  errors: string[]
+  warnings: string[]
+  profile?: string
+}
+
 /** The accessible PDF: `found` are the Matterhorn checks run on the written file (checkUa), `review` the build's own list. */
-export function collectPdfGate(found: ReviewItem[], review: ReviewItem[]): ExportGate {
+export function collectPdfGate(found: ReviewItem[], review: ReviewItem[], verapdf?: VerapdfResult | null): ExportGate {
   const seen = new Set<string>()
   const fixes: GateIssue[] = []
   const checks: GateIssue[] = []
@@ -107,7 +114,37 @@ export function collectPdfGate(found: ReviewItem[], review: ReviewItem[]): Expor
     if (r.level === 'error') fixes.push({ source: 'PDF/UA checks', msg: r.msg, where: r.where })
     else if (r.level === 'warn') checks.push({ source: 'PDF/UA checks', msg: r.msg, where: r.where })
   }
-  return done('pdf', fixes, checks, ['PDF/UA checks on the written file', 'Build checks'], [])
+  const ran = ['PDF/UA checks on the written file', 'Build checks']
+  const skipped: string[] = []
+  if (verapdf === null) {
+    skipped.push('veraPDF did not run here (it needs tools/verapdf and Java), so PDF/UA-1 machine certification was not checked.')
+  } else if (verapdf !== undefined) {
+    ran.push('veraPDF PDF/UA-1')
+    for (const msg of verapdf.errors) fixes.push({ source: 'veraPDF PDF/UA-1', msg })
+    for (const msg of verapdf.warnings) checks.push({ source: 'veraPDF PDF/UA-1', msg })
+    if (!verapdf.compliant && !verapdf.errors.length) {
+      fixes.push({ source: 'veraPDF PDF/UA-1', msg: 'veraPDF reported that this PDF is not PDF/UA-1 compliant.' })
+    }
+  }
+  return done('pdf', fixes, checks, ran, skipped)
+}
+
+/** Runs the PDF export gate, optionally running veraPDF on the built PDF bytes (degrading safely to null on error). */
+export async function runPdfGate(
+  pdf: Uint8Array,
+  found: ReviewItem[],
+  review: ReviewItem[],
+  o?: { verapdf?: (pdf: Uint8Array) => Promise<VerapdfResult | null> },
+): Promise<ExportGate> {
+  let vp: VerapdfResult | null | undefined
+  if (o?.verapdf) {
+    try {
+      vp = await o.verapdf(pdf)
+    } catch {
+      vp = null
+    }
+  }
+  return collectPdfGate(found, review, vp)
 }
 
 /** Whether the file may leave: nothing to fix, or an override that is complete. */

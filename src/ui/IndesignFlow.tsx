@@ -50,6 +50,8 @@ import { AUTOSAVE_MS, beginBook, bookGeneration, clearSession, collectInputs, fi
 import { specHash } from '../engine/spec/layers.ts'
 import type { Decision } from '../engine/spec/store.ts'
 import { flowUiState } from './ui-state.ts'
+import { useBookTimer } from './book-timer.ts'
+import { BookTimer } from './BookTimer.tsx'
 
 const toProfile = (styles: StyleInfo[]): Profile => Object.fromEntries(styles.map((s) => [s.key, { role: s.role, outClass: s.outClass }]))
 
@@ -91,6 +93,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
   const saveTimer = useRef(0)
   const [savedAt, setSavedAt] = useState<string>()
   const [saveTick, setSaveTick] = useState(0)
+  const [timerKey, setTimerKey] = useState(0)
   const [exp, setExp] = useState<Picked>()
   const [cover, setCover] = useState<Picked>()
   const [pdf, setPdf] = useState<Picked>()
@@ -704,9 +707,11 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
       },
       ignoredIds: [...ignoredIds],
       notes: rn.notes,
+      ...(timer.elapsedSec > 0 ? { editSeconds: timer.elapsedSec } : {}),
     }
     return { session, files: bundle.files }
   }
+  const timer = useBookTimer({ active: step === 1 && !!result, bookKey: timerKey })
   const applySaved = (session: SavedSession) => {
     const edits = session.edits
     if (isPlain(edits.meta)) setMeta(edits.meta as unknown as BookMeta)
@@ -736,6 +741,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
     setStep(session.step)
     setStale(true)
     setSavedAt(session.savedAt)
+    timer.setElapsedSec(session.editSeconds ?? 0)
   }
   useEffect(() => {
     if (!launch || seenLaunch.current === launch.id) return
@@ -743,6 +749,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
     seenRestore.current = `launch:${launch.id}`
     holdSave.current = false
     bookGen.current = beginBook()
+    setTimerKey((k) => k + 1)
     void clearSession()
     undo.clear()
     burst.current = undefined
@@ -776,6 +783,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
     seenRestore.current = token
     holdSave.current = true
     bookGen.current = beginBook()
+    setTimerKey((k) => k + 1)
     undo.clear()
     burst.current = undefined
     const expNow = filesForRole(restore.session, restore.files, 'indesign')[0]
@@ -828,7 +836,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
       })
     }, AUTOSAVE_MS)
     return () => window.clearTimeout(saveTimer.current)
-  }, [step, exp, cover, pdf, bookDetails, meta, styles, images, types, navs, ignoredIds, acked, rn.notes, undo.entries, saveTick])
+  }, [step, timer.pausedByUser, exp, cover, pdf, bookDetails, meta, styles, images, types, navs, ignoredIds, acked, rn.notes, undo.entries, saveTick])
   const onSaveClose = () => {
     window.clearTimeout(saveTimer.current)
     const built = draft.current()
@@ -867,7 +875,18 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
 
   return (
     <div className="flow" data-ui-state={flowUiState({ busy: !!busy, error: !!error, ready: !!result })} data-step={step}>
-      <SimpleSteps at={step} canCheck={!!ready} canDownload={!!ready} onGo={onGo} undoCount={undo.count} undoLabel={undo.lastLabel} onUndo={onUndo} savedAt={savedAt} onSaveClose={exp ? onSaveClose : undefined} />
+      <SimpleSteps
+        at={step}
+        canCheck={!!ready}
+        canDownload={!!ready}
+        onGo={onGo}
+        timer={result ? <BookTimer elapsedSec={timer.elapsedSec} running={timer.running} onTogglePause={timer.togglePause} onReset={() => { timer.reset(); setSaveTick((n) => n + 1) }} /> : undefined}
+        undoCount={undo.count}
+        undoLabel={undo.lastLabel}
+        onUndo={onUndo}
+        savedAt={savedAt}
+        onSaveClose={exp ? onSaveClose : undefined}
+      />
       <Status busy={showInlineProgress ? undefined : busy} error={error} notice={notice} progress={jobProgress} step={jobStep} detail={jobCtrl.job.detail} onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined} />
       {meta && <PublisherSuggestion texts={[meta.publisher]} onConfirm={() => (setSpec(undefined), setStale(true))} />}
 
@@ -1078,7 +1097,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
             </p>
           )}
           <div className="row">
-            <GatedDownload textLock={() => lockFor(result.files)} gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} onBackToFix={() => setStep(1)} busy={!!busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} ctx={{ client: chosenClient(), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
+            <GatedDownload textLock={() => lockFor(result.files)} gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} onBackToFix={() => setStep(1)} busy={!!busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} editSeconds={timer.elapsedSec} ctx={{ client: chosenClient(), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
             <button onClick={() => rebuild()} disabled={!!busy}>Build and check again</button>
           </div>
           {decision && spec && (

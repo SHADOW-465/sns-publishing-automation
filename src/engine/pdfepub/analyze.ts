@@ -239,6 +239,14 @@ export async function analyzePdf(
         }
       }
     }
+    if (layout.maskGraphics?.length) {
+      for (const m of layout.maskGraphics) {
+        if (!m.id || m.png) continue
+        const obj = (await imageObject(page, m.id)) as Parameters<typeof decodeFrameMask>[0]
+        const dec = await decodeFrameMask(obj, m, raster, 400)
+        if (dec) m.png = dec.png
+      }
+    }
     // a chart drawn as vectors has no image XObject: rasterise the drawing and drop the labels that sit inside it.
     // PDF/UA (structure: false) keeps the vectors and the labels; it tags the chart itself.
     const vx0 = layout.xOrigin ?? 0

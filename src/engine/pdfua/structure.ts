@@ -2,7 +2,7 @@ import { type PdfBook, type PLine, columnStarts, columnOf, titleCase } from '../
 import { sectionTypeOf } from '../epub/locale.ts'
 import { isDecorative } from '../epub/alt.ts'
 import { detectTables } from '../pdf/tables.ts'
-import { LIST_MARK, rowOrder, isItalicFont, pageTop } from '../pdf/layout.ts'
+import { LIST_MARK, rowOrder, isItalicFont, isBoldFont, pageTop } from '../pdf/layout.ts'
 import type { Box } from './content.ts'
 import { splitBulletEntries, type TocSplit } from './tocsplit.ts'
 import { centreIn, decideBook, uaRoleOf, type PageDecision } from '../pdf/decision.ts'
@@ -51,6 +51,10 @@ export interface SNode {
   scope?: 'Column' | 'Row'
   rowSpan?: number
   colSpan?: number
+  /** PDF/UA structure element ID for table header cells */
+  cellId?: string
+  /** PDF/UA Headers attribute on TD referencing TH cellIds */
+  headers?: string[]
   /** an index entry: its page numbers become links */
   indexEntry?: boolean
   /** a topic of a contents run "A • B • C": the stretches of the lines it is made of (character range of the line's text) */
@@ -453,25 +457,147 @@ export function buildStructure(book: PdfBook, roles: Map<string, UaRole>, figure
       return colsUsed.size >= 2 && rowsUsed.size >= 2
     })
     const tableLineSet = new Set(tables.flatMap((t) => t.lines))
+    const TABLE_CAP_LABEL = /^(tab\.|tabelle|table|tabla|cuadro)\s*[\divxlc]/i
+    const FIG_CAP_LABEL = /^(abb\.|abbildung|fig\.|figure|figura|ilustraci[oó]n|gr[aá]fic[oa]|plate|map|mapa|l[áa]mina|imagen)\s*[\divxlc]/i
+    const tblVDist = (l: PLine, tbl: (typeof tables)[number]) => Math.max(0, tbl.y0 - (l.y + l.size), l.y - tbl.y1)
+    const tblHOverlaps = (l: PLine, tbl: (typeof tables)[number]) => l.x1 > tbl.x0 && l.x0 < tbl.x1
     const tableNodes: { y: number; node: SNode }[] = []
-    for (const t of tables) {
+    for (let ti = 0; ti < tables.length; ti++) {
+      const t = tables[ti]
       const table = mk('Table')
+
+      // Adjacent table caption line/block within 35 pt vertically of [t.y0, t.y1] and overlapping horizontally
+      const capSeeds = lines
+        .filter(
+          (l) =>
+            !tableLineSet.has(l) &&
+            !/^H\d$/.test(roleOf(l)) &&
+            roleOf(l) !== 'Note' &&
+            !FIG_CAP_LABEL.test(l.text.trim()) &&
+            (TABLE_CAP_LABEL.test(l.text.trim()) || roleOf(l) === 'Caption') &&
+            tblVDist(l, t) <= 35 &&
+            tblHOverlaps(l, t) &&
+            !tables.some((other) => other !== t && tblHOverlaps(l, other) && tblVDist(l, other) < tblVDist(l, t)),
+        )
+        .sort((a, b) => (TABLE_CAP_LABEL.test(a.text.trim()) ? 0 : 1) - (TABLE_CAP_LABEL.test(b.text.trim()) ? 0 : 1) || tblVDist(a, t) - tblVDist(b, t) || a.y - b.y || a.x0 - b.x0)
+
+      const capLines: PLine[] = []
+      if (capSeeds.length) {
+        const seed = capSeeds[0]
+        const above = seed.y + seed.size <= t.y0 + 2
+        const sameSide = (l: PLine) => (above ? l.y + l.size <= t.y0 + 2 : l.y >= t.y1 - 2)
+        const sidePool = lines
+          .filter(
+            (l) =>
+              !tableLineSet.has(l) &&
+              !/^H\d$/.test(roleOf(l)) &&
+              roleOf(l) !== 'Note' &&
+              !FIG_CAP_LABEL.test(l.text.trim()) &&
+              sameSide(l) &&
+              tblHOverlaps(l, t) &&
+              (l.key === seed.key || roleOf(l) === 'Caption'),
+          )
+          .sort((a, b) => a.y - b.y || a.x0 - b.x0)
+        const si = sidePool.indexOf(seed)
+        if (si >= 0) {
+          capLines.push(seed)
+          for (let i = si - 1; i >= 0; i--) {
+            const cur = sidePool[i]
+            const next = capLines[0]
+            if (next.y - (cur.y + cur.size) <= Math.max(cur.size, next.size) * 1.8) capLines.unshift(cur)
+            else break
+          }
+          for (let i = si + 1; i < sidePool.length; i++) {
+            const cur = sidePool[i]
+            const prev = capLines[capLines.length - 1]
+            if (cur.y - (prev.y + prev.size) <= Math.max(cur.size, prev.size) * 1.8) capLines.push(cur)
+            else break
+          }
+        }
+      }
+      if (capLines.length) {
+        const cap = mk('Caption')
+        for (const l of capLines) {
+          own(l, cap)
+          tableLineSet.add(l)
+        }
+        cap.text = capLines.map((l) => l.text.trim()).filter(Boolean).join(' ')
+        table.kids.push(cap)
+      }
+
+      const colThs: { c: number; colspan: number; id: string }[] = []
+      const rowThs: { r: number; rowspan: number; id: string }[] = []
+      const bodyTds: { r: number; c: number; rowspan: number; colspan: number; node: SNode }[] = []
+      const headRows: SNode[] = []
+      const bodyRows: SNode[] = []
+
       const nR = t.rows.length - 1
       for (let r = 0; r < nR; r++) {
         const tr = mk('TR')
-        for (const cell of t.cells.filter((c) => c.r === r).sort((a, b) => a.c - b.c)) {
-          const header = t.head && r === 0
-          const td = mk(header ? 'TH' : 'TD')
-          if (header) td.scope = 'Column'
+        const rowCells = t.cells.filter((c) => c.r === r).sort((a, b) => a.c - b.c)
+        const header = t.head && r === 0
+        const hasNonBoldSubsequent = !header && rowCells.some((other) => other.c > 0 && other.lines.some((l) => l.text.trim().length > 0 && (!l.font || !isBoldFont(l.font))))
+        for (const cell of rowCells) {
+          const isRowHeader =
+            !header &&
+            cell.c === 0 &&
+            cell.lines.some((l) => l.text.trim().length > 0) &&
+            cell.lines.every((l) => isBoldFont(l.font)) &&
+            hasNonBoldSubsequent
+          const isTh = header || isRowHeader
+          const td = mk(isTh ? 'TH' : 'TD')
+          if (header) {
+            const id = `tbl-${page.index}-${ti}-r${r}-c${cell.c}`
+            td.scope = 'Column'
+            td.cellId = id
+            colThs.push({ c: cell.c, colspan: cell.colspan, id })
+          } else if (isRowHeader) {
+            const id = `tbl-${page.index}-${ti}-r${r}-c0`
+            td.scope = 'Row'
+            td.cellId = id
+            rowThs.push({ r: cell.r, rowspan: cell.rowspan, id })
+          } else if (cell.colspan > 1 || cell.rowspan > 1) {
+            bodyTds.push({ r: cell.r, c: cell.c, rowspan: cell.rowspan, colspan: cell.colspan, node: td })
+          }
           if (cell.rowspan > 1) td.rowSpan = cell.rowspan
           if (cell.colspan > 1) td.colSpan = cell.colspan
           for (const l of cell.lines) own(l, td)
           td.text = cell.lines.map((l) => l.text.trim()).filter(Boolean).join(' ')
           tr.kids.push(td)
         }
-        if (tr.kids.length) table.kids.push(tr)
+        if (tr.kids.length) {
+          if (header) headRows.push(tr)
+          else bodyRows.push(tr)
+        }
       }
-      if (table.kids.length) tableNodes.push({ y: t.y0, node: table })
+
+      for (const td of bodyTds) {
+        const cEnd = td.c + td.colspan - 1
+        const rEnd = td.r + td.rowspan - 1
+        const ids: string[] = []
+        for (const th of colThs) {
+          if (th.c <= cEnd && th.c + th.colspan - 1 >= td.c && !ids.includes(th.id)) ids.push(th.id)
+        }
+        for (const th of rowThs) {
+          if (th.r <= rEnd && th.r + th.rowspan - 1 >= td.r && !ids.includes(th.id)) ids.push(th.id)
+        }
+        if (ids.length) td.node.headers = ids
+      }
+
+      if (headRows.length) {
+        const thead = mk('THead')
+        thead.kids.push(...headRows)
+        table.kids.push(thead)
+      }
+      if (bodyRows.length) {
+        const tbody = mk('TBody')
+        tbody.kids.push(...bodyRows)
+        table.kids.push(tbody)
+      }
+      if (headRows.length || bodyRows.length) {
+        const y = capLines.length ? Math.min(t.y0, ...capLines.map((l) => l.y)) : t.y0
+        tableNodes.push({ y, node: table })
+      }
     }
     tableNodes.sort((a, b) => a.y - b.y)
     if (tableLineSet.size) {
