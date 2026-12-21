@@ -605,7 +605,11 @@ function markUnderlines(lines: Line[], rules: Rule[]): Line[] {
           to = b + 1 < piece.length ? piece[b + 1].i - (cuts[b].sp ? 1 : 0) : r.text.length
           ;[x0, x1] = [piece[a].x0, piece[b].x1]
         } else {
-          // the renderer drew the line as one piece: the characters under the rule, by the average letter width, taken out to whole words
+          // the renderer drew the line as one piece: the characters under the rule, by the average letter width, taken out to whole words.
+          // An underline lies inside its run (a word space of slack at the end); a rule that runs past the text is a border or a
+          // table rule: a cell whose text nearly fills its row rule is not underlined (Immune Herbal p. 258)
+          const slack = Math.max(2, r.size * 0.35)
+          if (u.a < r.x0 - slack || u.b > r.x1 + slack) continue
           const avg = (r.x1 - r.x0) / Math.max(1, r.text.length)
           const idx = (x: number) => Math.max(0, Math.min(r.text.length, Math.round((x - r.x0) / avg)))
           from = idx(u.a)

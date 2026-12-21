@@ -629,6 +629,8 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     }
   }
   const typo = typography()
+  // the print lines of each kind of block the stylesheet sets apart, gathered while the blocks are drawn: their own fonts go in the CSS
+  const fontLines = { boxHead: [] as PLine[], boxSub: [] as PLine[], box: [] as PLine[], table: [] as PLine[] }
   // per-page text column bounds [L, R] for measuring individual paragraph and subhead alignment
   const pageCol = new Map<number, { L: number; R: number }>()
   for (const p of book.pages) {
@@ -2425,6 +2427,11 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
     copyrightFont: stackOf(book.imprintPage === undefined ? [] : book.pages[book.imprintPage].lines.filter((l) => l.imprint)),
     captionFont: stackOf(book.pages.flatMap((p) => p.lines.filter((l) => roleOf(l) === 'caption'))),
     indexFont: stackOf(all.filter((x) => x.type === 'index').flatMap((x) => x.raw)),
+    boxHeadFont: stackOf(fontLines.boxHead),
+    boxSubheadFont: stackOf(fontLines.boxSub),
+    boxFont: stackOf(fontLines.box),
+    tableFont: stackOf(fontLines.table),
+    dropcapFont: stackOf(book.pages.flatMap((p) => p.lines.filter((l) => roleOf(l) === 'dropcap'))),
   }
   const fontPkg = await fontPackage()
   const { epub: epubWithMarks, files, sections: planned, renames } = packageEpub({
@@ -2512,6 +2519,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
           const cls = [head && !asTh ? 'tbl-h' : '', k.colspan === 1 ? ({ right: 'tbl-r', center: 'tbl-c' } as Record<string, string>)[align[k.c]] ?? '' : ''].filter(Boolean).join(' ')
           const attrs = `${tag === 'th' ? ' scope="col"' : ''}${cls ? ` class="${cls}"` : ''}${k.colspan > 1 ? ` colspan="${k.colspan}"` : ''}${k.rowspan > 1 ? ` rowspan="${k.rowspan}"` : ''}`
           const inner = text(k.lines)
+          fontLines.table.push(...k.lines)
           const b = dataB(blockIds(k.lines))
           return inner ? `<${tag}${b}${attrs}>${inner}</${tag}>` : `<${tag}${attrs}/>`
         })
@@ -2657,6 +2665,7 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       const r = roleOf(l)
       const bold = l.runs.every((x) => x.bold) && l.text.length < 80
       if (bold || r === 'subhead' || r === 'subhead2') {
+        fontLines.boxSub.push(l)
         flush('box-noindent')
         out.push(`<h3 class="${subs++ ? 'box-subhead1' : 'box-subhead'}${boxAl([l])}"${dataB(blockIds([l]))}>${segHtml(segsOf(l))}</h3>`)
         prev = undefined
@@ -2667,9 +2676,11 @@ export async function buildPdfEpub(book: PdfBook, input: PdfBuildInput, raster: 
       else if (segs.length) segs.push({ t: ' ' })
       segs.push(...segsOf(l))
       parLs.push(l)
+      fontLines.box.push(l)
       prev = l
     }
     flush('box-noindent')
+    fontLines.boxHead.push(...head)
     const headHtml = head.length ? `<div class="brownbox">\n<h2 class="box-head${boxAl(head)}"${dataB(blockIds(head))}>${segHtml(head.flatMap((l, i) => [...(i ? [{ t: " " }] : []), ...segsOf(l)]))}</h2>\n</div>\n` : ''
     return `${lead0}<aside class="box">\n${headHtml}<div class="brownbox_1">\n${out.join('\n')}\n</div>\n</aside>`
   }

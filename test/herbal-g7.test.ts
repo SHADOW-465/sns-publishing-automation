@@ -17,6 +17,21 @@ test('a rule as wide as a run gives span.ul', async () => {
   assert.match(h, /<span class="ul">only this part<\/span>/)
 })
 
+test('a row rule under a cell whose text nearly fills it is a table rule, not an underline (Immune Herbal p. 258)', async () => {
+  const h = await htmlOf((add, f) => {
+    const p = add()
+    for (let i = 0; i < 6; i++) p.drawText('the work of the field and the people who lived there shaped the history', { x: 60, y: 600 - i * 13, size: 11, font: f.serif })
+    // one line of text with a rule just under it that runs 20 pt past the text on the right, as a table's row rule does
+    const t = 'flushing, bone pain, brain fog, cramping'
+    const w = f.serif.widthOfTextAtSize(t, 9)
+    p.drawText(t, { x: 200, y: 480, size: 9, font: f.serif })
+    p.drawLine({ start: { x: 198, y: 477 }, end: { x: 200 + w + 20, y: 477 }, thickness: 0.4 })
+    for (let i = 1; i < 6; i++) p.drawText('the work of the field and the people who lived there shaped the history', { x: 60, y: 470 - i * 13, size: 11, font: f.serif })
+  })
+  assert.match(h, /flushing, bone pain, brain fog, cramping/)
+  assert.doesNotMatch(h, /<span class="ul">[^<]*cramping/)
+})
+
 test('single short lines in another face, with a gap above, become subheads', async () => {
   const h = await htmlOf((add, f) => {
     for (let pg = 0; pg < 4; pg++) {

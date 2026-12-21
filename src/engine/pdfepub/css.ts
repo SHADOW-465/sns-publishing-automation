@@ -33,6 +33,12 @@ export interface PdfTypography {
   subhead2Font?: string
   subheadWeight?: 'normal' | 'bold' | '500'
   subhead2Weight?: 'normal' | 'bold' | '500'
+  /** the print's font stacks inside tip boxes (title bar, subheads, text), tables and drop caps: never a bare generic family when the print names one */
+  boxHeadFont?: string
+  boxSubheadFont?: string
+  boxFont?: string
+  tableFont?: string
+  dropcapFont?: string
   subheadMarginTop?: number
   subheadMarginBottom?: number
   subhead2MarginTop?: number
@@ -71,6 +77,11 @@ export function pdfBookCss(brand: string, box: { panel: string }, t: PdfTypograp
   const copyFont = t.copyrightFont ?? 'sans-serif'
   const capFont = t.captionFont ?? 'sans-serif'
   const indexFont = t.indexFont ?? 'serif'
+  const boxFont = t.boxFont ?? 'sans-serif'
+  const boxHeadFont = t.boxHeadFont ?? boxFont
+  const boxSubFont = t.boxSubheadFont ?? boxFont
+  const tableFont = t.tableFont ?? 'sans-serif'
+  const dropFont = t.dropcapFont ?? 'sans-serif'
   const chSel = t.chapterTag && t.chapterActualClass && (t.chapterTag !== 'h1' || t.chapterActualClass !== t.chapterClass)
     ? `h1.${t.chapterClass}, ${t.chapterTag}.${t.chapterActualClass}`
     : `h1.${t.chapterClass}`
@@ -142,7 +153,7 @@ p.indent { font-family: ${bodyFont}; font-size: 1em; text-align: ${bodyAlign}; m
 p.hang { font-family: ${bodyFont}; font-size: 1em; text-align: left; margin: 0 0 0 1.5em; text-indent: -1.5em; }
 p.hang-cont { font-family: ${bodyFont}; font-size: 1em; text-align: left; margin: 0 0 0 1.5em; text-indent: 1.5em; }
 p.space-before { margin-top: 1em; }
-span.dropcap { font-family: sans-serif; font-size: 400%; float: left; margin: -0.15em 0.05em -0.31em 0; font-weight: normal; line-height: 1; color: #999693; }
+span.dropcap { font-family: ${dropFont}; font-size: 400%; float: left; margin: -0.15em 0.05em -0.31em 0; font-weight: normal; line-height: 1; color: #999693; }
 p.extract1 { margin: 1em 1.5em; text-indent: 0; text-align: left;${t.extractSizePct < 100 ? ` font-size: ${t.extractSizePct}%;` : ''} }
 p.extractt { margin: 1em 1.5em 0 1.5em; text-indent: 0; text-align: left;${t.extractSizePct < 100 ? ` font-size: ${t.extractSizePct}%;` : ''} }
 p.extractint { margin: 0 1.5em 1em 1.5em; text-indent: 1.5em; text-align: left;${t.extractSizePct < 100 ? ` font-size: ${t.extractSizePct}%;` : ''} }
@@ -172,13 +183,13 @@ figcaption.caption1, p.caption1 { font-family: ${capFont}; font-size: 80%; margi
 /* tip boxes */
 aside.box { margin: 2em 0 1em 0; clear: both; page-break-inside: avoid; }
 div.brownbox { background-color: ${brand}; color: #ffffff; padding: 0.5em; }
-h2.box-head { font-family: sans-serif; font-size: 90%; margin: 0; text-align: left; }
+h2.box-head { font-family: ${boxHeadFont}; font-size: 90%; margin: 0; text-align: left; }
 div.brownbox_1 { background-color: ${box.panel}; padding: 0.75em 1em; }
-h3.box-subhead { font-family: sans-serif; font-size: 85%; font-weight: bold; margin: 0 0 1em 0; }
-h3.box-subhead1 { font-family: sans-serif; font-size: 85%; font-weight: bold; margin: 1.5em 0 1em 0; }
+h3.box-subhead { font-family: ${boxSubFont}; font-size: 85%; font-weight: bold; margin: 0 0 1em 0; }
+h3.box-subhead1 { font-family: ${boxSubFont}; font-size: 85%; font-weight: bold; margin: 1.5em 0 1em 0; }
 h3.box-subhead + h3.box-subhead1 { margin-top: 0.35em; }
 div.brownbox_1 > :last-child { margin-bottom: 0; }
-p.box-noindent { font-family: sans-serif; font-size: 85%; margin: 1em 0 0 0; text-indent: 0; text-align: left; }
+p.box-noindent { font-family: ${boxFont}; font-size: 85%; margin: 1em 0 0 0; text-indent: 0; text-align: left; }
 
 /* contents of a book with parts and chapters, lists */
 p.toc_1, p.toc_1t, p.toc_1a, p.toc_2, p.toc_3 { font-family: ${entryFont}; font-weight: ${entryWeight}; text-align: left; text-indent: 0; }
@@ -198,7 +209,7 @@ ol.num { list-style: none; margin: 0.8em 0; padding-left: 1.5em; text-align: lef
 ol.num li { text-indent: -1.5em; margin: 0.25em 0; }
 
 /* tables */
-table.tbl { border-collapse: collapse; width: 100%; margin: 1em 0; font-family: sans-serif; font-size: 90%; }
+table.tbl { border-collapse: collapse; width: 100%; margin: 1em 0; font-family: ${tableFont}; font-size: 90%; }
 table.tbl th, table.tbl td { border: 1px solid #000000; padding: 4px; vertical-align: top; text-align: left; }
 table.tbl th, table.tbl td.tbl-h { background-color: #e2e3e4; font-weight: bold; }
 table.tbl-plain th, table.tbl-plain td { border: none; }
