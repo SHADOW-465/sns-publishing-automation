@@ -166,6 +166,27 @@ function FixControls({ item, onFix }: { item: FixItem; onFix: (action: FixAction
   const skip = (item.severity === 'amber' || item.fixKind === 'accept-guess') && (
     <button type="button" className="link fix-skip" onClick={() => onFix({ type: 'ignore', item })}>Skip / Keep as is</button>
   )
+  // an unsure style is decided in Structure › Check these first: open it there instead of a dead end
+  const target = typeof item.payload?.target === 'string' ? item.payload.target : ''
+  if (item.fixKind === 'accept-guess' && target) {
+    return (
+      <>
+        <button type="button" onClick={() => goToNeed(target)}>Choose what it is</button>
+        {skip}
+      </>
+    )
+  }
+  if (item.fixKind === 'first-line') {
+    const want = item.payload?.want === 'indent' ? 'indent' : 'flush'
+    return (
+      <>
+        <button type="button" onClick={() => onFix({ type: 'set-first-line', item, want })}>
+          {want === 'flush' ? 'Remove first-line indent' : 'Add first-line indent'}
+        </button>
+        {skip}
+      </>
+    )
+  }
   if (item.fixKind === 'info-only' || item.fixKind === 'accept-guess') return skip || null
   const broken = String(item.payload?.broken ?? item.preview?.snippet ?? '')
   const joined = broken.replace(/-\s+/u, '')

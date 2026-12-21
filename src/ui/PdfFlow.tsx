@@ -27,7 +27,7 @@ import { readRequirements } from '../engine/spec/requirements.ts'
 import type { WordBook } from '../engine/wordepub/read.ts'
 import { chosenClient, jobChoice, profileFor } from './job-choice.ts'
 import { PublisherSuggestion } from './PublisherSuggestion.tsx'
-import { lockFor, reapplyEdits, resetEditing } from '../engine/editor/state.ts'
+import { lockFor, reapplyEdits, resetEditing, sessionFor } from '../engine/editor/state.ts'
 import { setLabelContext } from '../engine/review/training.ts'
 import { recheckBook } from './recheck.ts'
 import { zipEpub } from '../engine/zip.ts'
@@ -40,7 +40,7 @@ import type { PageDecision } from '../engine/pdf/decision.ts'
 import { layoutItemsByPage, resolvePage, rulesOfBook } from '../engine/ai/resolve.ts'
 import type { DetBox } from '../engine/ai/protocol.ts'
 import { buildFixItems } from './fix-items.ts'
-import { applyHtmlFix, bookMetaPatch, headingRoleFor, matchStyleKey, repackEpub, samePicture, sectionIndexFor, stampSectionTypes, type FixAction } from './fix-actions.ts'
+import { applyHtmlFix, bookMetaPatch, findBlock, firstLineAction, headingRoleFor, matchStyleKey, repackEpub, samePicture, sectionIndexFor, stampSectionTypes, type FixAction } from './fix-actions.ts'
 import { GatedDownload } from './GatedDownload.tsx'
 import { plainCard } from './plain-cards.ts'
 import { openSpec, applyBookDetailsToSpec, applySpec, type Spec } from '../engine/spec/session.ts'
@@ -704,6 +704,25 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
         setGate(collectGate({ report: rep, review: built.review, stages: uiStages(fixed.files, settings(), ec, a11y) }))
         setNotice(fixed.note)
       })
+      return
+    }
+    if (action.type === 'set-first-line') {
+      // a layout edit like Edit layout's: kept in the editing session, so a rebuild replays it and Undo in Edit layout takes it back
+      const file = action.item.preview?.file
+      const snippet = action.item.preview?.snippet
+      const at = result && file && snippet ? findBlock(result.files, 'OEBPS/', file, snippet) : undefined
+      if (!result || !at) {
+        setNotice('That paragraph could not be found on its page, so nothing was changed. Use Edit layout to change it.')
+        return
+      }
+      try {
+        const s = sessionFor(result.files)
+        s.apply(at.path, at.block, firstLineAction(result.files, action.want), action.want === 'flush' ? 'Remove first-line indent' : 'Add first-line indent')
+        onLayoutEdit(s.files)
+        setNotice(action.want === 'flush' ? 'The paragraph now starts at the margin, as in print.' : 'The paragraph now has a first-line indent, as in print.')
+      } catch (e) {
+        setNotice((e as Error).message)
+      }
       return
     }
     if (!meta) return

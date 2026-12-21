@@ -81,6 +81,27 @@ const SAY: Record<string, string> = {
   title: 'Title',
 }
 
+/** What an unsure style was read as, in plain words (InDesign roles and the PDF route's roles). */
+const ROLE_SAY: Record<string, string> = {
+  p: 'normal text',
+  body: 'normal text',
+  h2: 'a sub-heading',
+  h3: 'a sub-heading',
+  h4: 'a sub-sub-heading',
+  h5: 'a minor heading',
+  subhead: 'a sub-heading',
+  'chapter-label': 'a chapter number',
+  'chapter-title': 'a chapter title',
+  'part-label': 'a part number',
+  'part-title': 'a part title',
+  'section-title': 'a section heading',
+  title: 'a title',
+  bullet: 'a bulleted list item',
+  toc: 'a contents line',
+  imprint: 'a copyright line',
+  drop: 'something to leave out of the e-book',
+}
+
 const RULE = /\b(?!(?:ISBN-(?:10|13)|UTF-8|PDF-[12]|WCAG-2)\b)[A-Z]{2,5}-\d{2,3}\b/
 const FILE = /\.(?:xhtml|html|css)\b/i
 const CSS = /\b[a-z]+\.[A-Za-z_][A-Za-z0-9_]*\b/
@@ -161,8 +182,18 @@ const PATTERNS: { re: RegExp; go: (m: RegExpMatchArray, msg: string) => Hit }[] 
     go: (m) => ({ title: asSentence(`${styleSay(m[1])} should be ${alignSay(m[3])}`) }),
   },
   {
-    re: /^Style\s+[“"]([^”"]+)[”"]\s+\((\d+)×\)\s+is read as:/i,
-    go: (m) => ({ title: asSentence(`${styleSay(m[1])} is used ${m[2] === '1' ? 'once' : `${m[2]} times`}. Choose what it is`) }),
+    re: /^Style\s+[“"]([^”"]+)[”"]\s+\((\d+)×\)\s+is read as:\s*([\w-]+)/i,
+    go: (m, msg) => {
+      const times = m[2] === '1' ? 'once' : `${m[2]} times`
+      const example = book(msg.match(/for example\s+[“"]([^”"]+)[”"]/i)?.[1] ?? '')
+      const short = example.length > 60 ? `${example.slice(0, 57).trimEnd()}…` : example
+      const what = short ? `Text like “${short}”` : styleSay(m[1])
+      const guess = ROLE_SAY[m[3].toLowerCase()]
+      return {
+        title: asSentence(`${what} is used ${times}. ${guess ? `The tool read it as ${guess}, but is not sure` : 'Choose what it is'}`),
+        body: 'Choose what it is, or keep the tool’s guess.',
+      }
+    },
   },
   {
     re: /(?:TOC|Contents)\s+entry\s+[“"]([^”"]+)[”"]\s+could not be linked/i,
@@ -251,6 +282,9 @@ function scrub(msg: string): string {
     .replace(/\b(?:[\w.-]+\/)*[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+(?:\.(?:jpe?g|png|gif|svg|webp))?\b/gi, ' ')
     .replace(/(?:^|\s)\.(?:jpe?g|png|gif|svg|webp)\b/gi, ' ')
     .replace(/\(class\s*[^)]*\)/gi, ' ')
+    // a tag that names a look is said in words, so the sentence keeps its meaning when the markup goes
+    .replace(/\(\s*<sup>\s*\)|<sup>/gi, (m) => (m.startsWith('(') ? ' ' : 'superscript'))
+    .replace(/\(\s*<sub>\s*\)|<sub>/gi, (m) => (m.startsWith('(') ? ' ' : 'subscript'))
     .replace(/<[^>]+>/g, ' ')
     .replace(/(?:^|\s)\/[A-Za-z][A-Za-z0-9]*/g, ' ')
     .replace(/\b(?:epub:type|role|aria-[\w-]+|xml:lang)\s*=\s*["'][^"']*["']/gi, ' ')

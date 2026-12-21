@@ -56,7 +56,7 @@ export function conformance(files: Files, s: HouseSettings): string[] {
   const bare = /<a [^>]*epub:type="noteref"/
   for (const [n, h] of pages)
     if (bare.test(h) && bare.test(h.replace(/<sup>\s*<a [^>]*epub:type="noteref"[^>]*>[^<]*<\/a>\s*<\/sup>/g, ''))) {
-      out.push(`${n}: a note reference is not wrapped in <sup>`)
+      out.push(`${n}: a note number is not set as a superscript (<sup>) like the other note numbers`)
       break
     }
   return out

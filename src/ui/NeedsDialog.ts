@@ -8,6 +8,8 @@ export function goToNeed(target?: string) {
   if (!target || typeof document === 'undefined') return
   const el = document.getElementById(target)
   if (!el) return
+  // the item may sit inside a folded part (Structure is closed by default): open every fold around it first
+  for (let d = el.closest('details'); d; d = d.parentElement?.closest('details') ?? null) d.open = true
   el.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
   el.classList.add('need-highlight')
   setTimeout(() => el.classList.remove('need-highlight'), 2400)

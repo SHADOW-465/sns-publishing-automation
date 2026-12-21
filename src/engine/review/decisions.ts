@@ -59,7 +59,7 @@ export const reviewNotesName = (file: string) => file.replace(/\.[^./\\]+$/, '')
 const base = (p: string) => p.split('/').pop() ?? p
 
 /** Where an item of "Check these first" is in the book: the picture file and printed page, the part, the style, the book detail. */
-export function whereOfItem(it: Pick<CheckItem, 'id' | 'area' | 'ref' | 'title'>, sections: { nav: string; file?: string }[] = []): string {
+export function whereOfItem(it: Pick<CheckItem, 'id' | 'area' | 'ref' | 'title'> & { why?: string }, sections: { nav: string; file?: string }[] = []): string {
   if (it.area === 'picture') {
     const page = it.title.match(/printed page ([^\s(:]+)/)?.[1]
     return `picture file ${base(String(it.ref ?? it.id.replace(/^picture:/, '')))}${page ? `, printed page ${page}` : ''}`
@@ -68,7 +68,11 @@ export function whereOfItem(it: Pick<CheckItem, 'id' | 'area' | 'ref' | 'title'>
     const s = sections[it.ref]
     return `part ${it.ref + 1}${s?.nav?.trim() ? ` (“${s.nav.trim()}”)` : ''}${s?.file ? `, file ${s.file}` : ''}`
   }
-  if (it.area === 'style') return `style “${it.ref}”`
+  if (it.area === 'style') {
+    // an example of the text, so the review notes and the Step 2 card say which text this is
+    const example = it.why?.match(/Example:\s*“([^”]+)”/)?.[1]?.replace(/\s+/g, ' ').trim()
+    return `style “${it.ref}”${example ? `, for example “${example}”` : ''}`
+  }
   if (it.area === 'meta') return `Book details › ${it.ref ?? it.id.replace(/^meta:/, '')}`
   return ''
 }

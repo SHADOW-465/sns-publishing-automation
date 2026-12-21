@@ -23,6 +23,11 @@ export type EditAction =
   | { type: 'join' }
   /** the look of one block copied onto another (what "apply to similar" does): explicit values, so a replay gives the same result */
   | { type: 'format'; tag: string; cls: string; epubType: string; style: string; hidden: boolean }
+  /**
+   * The first line of the block starts at the margin ('flush') or indented ('indent'). With `swap`, the block's class changes
+   * (`indent` → `noindent`), the way a person fixes it by hand in the XHTML; without it, the block's own text-indent is set.
+   */
+  | { type: 'firstLine'; value: 'indent' | 'flush'; swap?: { from: string; to: string } }
 
 const EPUB_NS = 'http://www.idpf.org/2007/ops'
 /** classes the editor manages: a role change drops these and sets the new one's */
@@ -200,6 +205,14 @@ export function applyAction(doc: Document, index: number, action: EditAction): n
       const cur = parseFloat(styleOf(el)['margin-left'] ?? '0') || 0
       const next = Math.max(0, Math.round((cur + action.delta * INDENT_STEP) * 10) / 10)
       setStyle(el, 'margin-left', next ? `${next}em` : null)
+      return index
+    }
+    case 'firstLine': {
+      const swap = action.swap
+      if (swap && (el.getAttribute('class') ?? '').split(/\s+/).includes(swap.from)) {
+        setClass(el, (c) => c !== swap.from, swap.to)
+        setStyle(el, 'text-indent', null)
+      } else setStyle(el, 'text-indent', action.value === 'flush' ? '0' : `${INDENT_STEP}em`)
       return index
     }
     case 'font':

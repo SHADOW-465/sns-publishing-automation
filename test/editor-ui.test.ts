@@ -17,7 +17,7 @@ test('the editor locks words in the UI: input guard, no contenteditable, nothing
   assert.doesNotMatch(ui, /contentEditable|contenteditable/i, 'no editable text: structure is done by Enter, Backspace and the bar')
   assert.doesNotMatch(ui, /disabled=/, 'a button that cannot act explains why instead of going grey')
   assert.match(ui, /Click a block in the preview first/)
-  for (const s of ['Align left', 'Centre', 'Align right', 'Justify', 'Bold', 'Italic', 'Small caps', 'Indent more', 'Font', 'Role', 'Split line', 'Join with', 'Apply this look to similar', 'Undo', 'Redo']) assert.ok(ui.includes(s), s)
+  for (const s of ['Align left', 'Centre', 'Align right', 'Justify', 'Bold', 'Italic', 'Small caps', 'Move the whole paragraph right (indent more)', 'First-line indent on or off', 'Font', 'Role', 'Split line', 'Join with', 'Apply this look to similar', 'Undo', 'Redo']) assert.ok(ui.includes(s), s)
   assert.match(ui, /<progress /, 'apply to similar shows progress')
 })
 

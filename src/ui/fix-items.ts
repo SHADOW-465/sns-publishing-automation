@@ -2,8 +2,9 @@
 import { qcKey, type QcHeadingKey, type QcItem, type QcSection, type Resolution } from '../engine/review/qc.ts'
 import { plainCard } from './plain-cards.ts'
 import { plainLocation, splitTechCode } from './plain-words.ts'
+import { targetId } from './needs.ts'
 
-export type FixKind = 'join-word' | 'strip-soft-hyphen' | 'heading' | 'section-type' | 'picture-words' | 'book-detail' | 'accept-guess' | 'info-only'
+export type FixKind = 'join-word' | 'strip-soft-hyphen' | 'heading' | 'section-type' | 'picture-words' | 'book-detail' | 'accept-guess' | 'first-line' | 'info-only'
 
 export interface FixItem {
   id: string
@@ -33,6 +34,10 @@ export interface FixListResult {
 const PICTURE = /missing alt|no description|no alt attribute/i
 const SECTION = /unknown kind of section|\bsection:/i
 const BOOK = /\bISBN\b|\btitle\b|\bauthor\b|\blanguage\b/i
+/** "Page 65: “…” has a first-line indent in the e-book (class indent) but starts at the margin in print." */
+const FIRST_LINE = /^Page\s+\S+:\s+[“"].+[”"]\s+(has a first-line indent|starts at the margin)\s+in the e-book\s+\(class\s+[^)]*\)\s+but\s+(has a first-line indent|starts at the margin)\s+in print/i
+/** "Style “Bullet” (135×) is read as: …" — an unsure style, decided in Structure › Check these first */
+const UNSURE_STYLE = /^Style\s+[“"]([^”"]+)[”"]\s+\(\d+×\)\s+is read as:/i
 
 function quoted(msg: string): string | undefined {
   return msg.match(/[“"«]([^”"»]+)[”"»]/)?.[1].replace(/\s+/g, ' ').trim()
@@ -46,7 +51,12 @@ function imageOf(msg: string): string | undefined {
 function infer(item: QcItem): { fixKind: FixKind; payload?: Record<string, unknown> } {
   const msg = item.msg
   const blob = `${item.kind}\n${item.id}\n${msg}`
+  const style = msg.match(UNSURE_STYLE)?.[1]
+  // the choice itself lives in Structure › Check these first: the card takes the person there
+  if (style) return { fixKind: 'accept-guess', payload: { target: targetId(`style:${style}`) } }
   if (item.kind === 'Left unsure' || /\bleft unsure\b|\bstill unsure\b/i.test(msg)) return { fixKind: 'accept-guess' }
+  const indent = msg.match(FIRST_LINE)
+  if (indent) return { fixKind: 'first-line', payload: { want: /margin/i.test(indent[2]) ? 'flush' : 'indent' } }
   if (item.kind === 'Line-end hyphens left in the text' || /line-end hyphen/i.test(msg)) {
     const broken = quoted(msg)
     return broken ? { fixKind: 'join-word', payload: { broken } } : { fixKind: 'join-word' }
@@ -69,7 +79,8 @@ function toItem(item: QcItem, bookSections?: { file: string; nav?: string; type?
   const { fixKind, payload } = infer(item)
   const card = plainCard(item.msg, item.rule)
   const split = splitTechCode(item.msg)
-  const snippet = quoted(item.msg)
+  // an unsure style names its style first; the example of its text is what the page highlight needs
+  const snippet = item.msg.match(/for example\s+[“"]([^”"]+)[”"]/i)?.[1].replace(/\s+/g, ' ').trim() ?? quoted(item.msg)
   const imgSrc = imageOf(item.msg)
   const preview: NonNullable<FixItem['preview']> = {}
   if (item.file) preview.file = item.file

@@ -10,6 +10,7 @@ import { blocksOf } from '../engine/editor/blocks.ts'
 import { allowInputType, keyIntent } from '../engine/editor/lock.ts'
 import { ROLES, ROLE_LABEL, roleOf, textOffsetIn, type Align, type EditAction, type Role } from '../engine/editor/ops.ts'
 import { fontsUsed, stackOfChoice } from '../engine/fonts/substitutes.ts'
+import { firstLineAction } from './fix-actions.ts'
 import { Icon, type IconName } from './icons.tsx'
 
 const ALIGNS: { value: Align; label: string; icon: IconName }[] = [
@@ -94,6 +95,15 @@ export function EditablePreview({ files, file, base, anchor, highlight, onFiles 
     run({ type: 'split', offset: caretRef.current }, 'Split line')
   }
   const joinNext = () => run({ type: 'join' }, 'Join with next')
+  /** the first line only: off when the block starts indented on screen, on when it starts at the margin */
+  const firstLine = () => {
+    const at = selRef.current
+    if (at === undefined) return setMsg('Click a block in the preview first, then choose what to change.')
+    const doc = frameRef.current?.contentDocument
+    const el = doc ? blocksOf(doc)[at] : undefined
+    const indented = !!(el && doc?.defaultView && parseFloat(doc.defaultView.getComputedStyle(el).textIndent) > 0)
+    run(firstLineAction(live.current.files, indented ? 'flush' : 'indent'), indented ? 'Remove first-line indent' : 'Add first-line indent')
+  }
   const joinPrevious = () => {
     const at = selRef.current
     if (!at) return setMsg('This is the first block on the page: there is nothing before it to join with.')
@@ -195,12 +205,13 @@ export function EditablePreview({ files, file, base, anchor, highlight, onFiles 
           {btn('Bold (selected text, or the whole block)', () => run(styleAction('bold'), 'Bold'), { text: 'B' })}
           {btn('Italic (selected text, or the whole block)', () => run(styleAction('italic'), 'Italic'), { text: 'I' })}
           {btn('Small caps (selected text, or the whole block)', () => run(styleAction('smallCaps'), 'Small caps'), { text: 'Sc' })}
-          <button type="button" aria-label="Indent more" title="Indent more" onClick={() => run({ type: 'indent', delta: 1 }, 'Indent')}>
+          <button type="button" aria-label="Move the whole paragraph right (indent more)" title="Move the whole paragraph right (indent more)" onClick={() => run({ type: 'indent', delta: 1 }, 'Indent')}>
             <Icon name="indent" size={15} />
           </button>
-          <button type="button" aria-label="Indent less" title="Indent less" onClick={() => run({ type: 'indent', delta: -1 }, 'Indent less')}>
+          <button type="button" aria-label="Move the whole paragraph left (indent less)" title="Move the whole paragraph left (indent less)" onClick={() => run({ type: 'indent', delta: -1 }, 'Indent less')}>
             <Icon name="outdent" size={15} />
           </button>
+          {btn('First-line indent on or off (only the first line moves)', firstLine, { text: 'First line' })}
         </span>
         <span className="editor-sep" aria-hidden="true" />
         <label className="editor-select">

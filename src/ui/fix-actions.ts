@@ -4,6 +4,8 @@ import { isbn13Valid, type BookMeta } from '../engine/epub/package.ts'
 import { zipFiles } from '../engine/indesign/package.ts'
 import { bytes, text, type Files } from '../engine/zip.ts'
 import type { FixItem } from './fix-items.ts'
+import { blocksOf, parseXhtml } from '../engine/editor/blocks.ts'
+import type { EditAction } from '../engine/editor/ops.ts'
 
 export type FixAction =
   | { type: 'join-word'; item: FixItem; broken: string }
@@ -13,6 +15,7 @@ export type FixAction =
   | { type: 'set-picture-words'; item: FixItem; text: string }
   | { type: 'mark-decorative'; item: FixItem }
   | { type: 'set-book-detail'; item: FixItem; field: string; value: string }
+  | { type: 'set-first-line'; item: FixItem; want: 'indent' | 'flush' }
   | { type: 'ignore'; item: FixItem }
 
 export const HEADING_CHOICES = ['Book title', 'Chapter title', 'Sub-heading', 'Normal text', 'Decoration (skip)'] as const
@@ -146,6 +149,35 @@ export function repackEpub(files: Files): Uint8Array {
   const ordered: Files = new Map([['mimetype', files.get('mimetype') ?? bytes('application/epub+zip')]])
   for (const [name, data] of files) if (name !== 'mimetype') ordered.set(name, data)
   return zipFiles(ordered)
+}
+
+/** True when a stylesheet of the book has a rule for this paragraph class (`p.noindent`, `.noindent`). */
+export function bookHasClass(files: Files, cls: string): boolean {
+  const re = new RegExp(`(^|[\\s,}>+~])(p)?\\.${escRe(cls)}(?![\\w-])[^{]*\\{`, 'm')
+  for (const [name, data] of files) if (name.endsWith('.css') && re.test(text(data))) return true
+  return false
+}
+
+/**
+ * The layout edit that gives a paragraph the first line of the print book. A paragraph with the `indent` class gets the
+ * book's `noindent` class (or the reverse) when the stylesheet has it, the way a person fixes it by hand in the XHTML.
+ */
+export function firstLineAction(files: Files, want: 'indent' | 'flush'): Extract<EditAction, { type: 'firstLine' }> {
+  const from = want === 'flush' ? 'indent' : 'noindent'
+  const to = want === 'flush' ? 'noindent' : 'indent'
+  return bookHasClass(files, to) ? { type: 'firstLine', value: want, swap: { from, to } } : { type: 'firstLine', value: want }
+}
+
+/** The page and the block of it whose words start with the quoted bit of a card: where a one-click layout fix goes. */
+export function findBlock(files: Files, base: string, file: string, snippet: string): { path: string; block: number } | undefined {
+  const start = snippet.replace(/[\s\u00A0]+/g, ' ').replace(/…$/, '').trim()
+  if (start.length < 5) return undefined
+  const clean = file.replace(/\\/g, '/').replace(/^\/+/, '')
+  const root = base.endsWith('/') ? base : base + '/'
+  const path = [...files.keys()].find((k) => k === clean || k === root + clean || k.endsWith('/' + clean))
+  if (!path) return undefined
+  const block = blocksOf(parseXhtml(files.get(path)!)).findIndex((el) => (el.textContent ?? '').replace(/[\s\u00A0]+/g, ' ').trim().startsWith(start))
+  return block < 0 ? undefined : { path, block }
 }
 
 export function applyHtmlFix(files: Files, base: string, file: string, action: Extract<FixAction, { type: 'join-word' | 'strip-soft-hyphen' }>): { files: Files; changed: boolean; note: string } {

@@ -101,6 +101,7 @@ export function mapEditActionToIr(action: EditAction): IrEditAction | undefined 
       return action
     case 'font':
     case 'format':
+    case 'firstLine':
       return undefined
   }
 }

@@ -427,8 +427,8 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
       setNotice('Kept as it is.')
       return
     }
-    if (action.type === 'join-word' || action.type === 'strip-soft-hyphen') {
-      setNotice('Split words and hidden dashes are fixed on the e-book pages. This PDF keeps the printed line. Use Skip / Keep as is if it can stay.')
+    if (action.type === 'join-word' || action.type === 'strip-soft-hyphen' || action.type === 'set-first-line') {
+      setNotice('Split words, hidden dashes and first-line indents are fixed on the e-book pages. This PDF keeps the printed line. Use Skip / Keep as is if it can stay.')
       return
     }
     if (action.type === 'set-book-detail') {
