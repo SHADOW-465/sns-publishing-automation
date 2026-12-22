@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { QcSection, Resolution } from '../engine/review/qc.ts'
-import { HEADING_CHOICES, SECTION_CHOICES, bookFieldLabel, validateEisbnInput, type FixAction } from './fix-actions.ts'
+import { HEADING_CHOICES, SECTION_CHOICES, bookFieldLabel, alignButton, validateEisbnInput, type FixAction } from './fix-actions.ts'
+import type { Align } from '../engine/editor/ops.ts'
 import { buildFixItems, type FixItem } from './fix-items.ts'
 import { fixCardId, fixItemsToNeeds, type Need } from './needs.ts'
 import { goToNeed } from './NeedsDialog.ts'
@@ -9,7 +10,7 @@ import { goToNeed } from './NeedsDialog.ts'
 
 type Band = 'all' | 'red' | 'amber'
 
-export function FixList({ sections, bookSections, clientWritesAlt, ignoredIds, resolved, onUndoResolved, selectedId, onSelect, onFixAction, renderActions, extraTech, headerAction, jumpToId, onOpenDecide }: {
+export function FixList({ sections, bookSections, clientWritesAlt, ignoredIds, resolved, onUndoResolved, selectedId, onSelect, onFixAction, onEditLayout, renderActions, extraTech, headerAction, jumpToId, onOpenDecide }: {
   sections: QcSection[]
   bookSections?: { file: string; nav?: string; type?: string }[]
   clientWritesAlt?: boolean
@@ -21,6 +22,8 @@ export function FixList({ sections, bookSections, clientWritesAlt, ignoredIds, r
   onSelect: (item: FixItem) => void
   /** One-click fixes. Absent on a read-only list. */
   onFixAction?: (action: FixAction) => void
+  /** Opens the spot in Edit layout, for a difference with no one-click fix. */
+  onEditLayout?: (item: FixItem) => void
   renderActions?: (item: FixItem) => ReactNode
   /** External checker notes shown only when Tech details is open. */
   extraTech?: string[]
@@ -78,7 +81,7 @@ export function FixList({ sections, bookSections, clientWritesAlt, ignoredIds, r
         </button>
         {(onFixAction || renderActions) && (
           <div className="fix-actions">
-            {onFixAction && <FixControls item={item} onFix={onFixAction} />}
+            {onFixAction && <FixControls item={item} onFix={onFixAction} onEditLayout={onEditLayout} />}
             {renderActions?.(item)}
           </div>
         )}
@@ -139,6 +142,21 @@ export function FixList({ sections, bookSections, clientWritesAlt, ignoredIds, r
       ) : (
         <ul className="fix-list">{shown.map(renderCard)}</ul>
       )}
+      {built.info.length > 0 && (
+        <details className="fix-group info">
+          <summary>For your information ({built.info.length}), nothing to do</summary>
+          <ul className="fix-list">
+            {built.info.map((item) => (
+              <li key={item.id}>
+                <article className="fix-card">
+                  <strong>{item.title}</strong>
+                  {item.detail && item.detail !== item.title && <span className="fix-detail">{item.detail}</span>}
+                </article>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {built.decided.length > 0 && (
         <details className="fix-group decided">
           <summary>Decided by the page reader ({built.decided.length})</summary>
@@ -160,11 +178,11 @@ export function FixList({ sections, bookSections, clientWritesAlt, ignoredIds, r
   )
 }
 
-function FixControls({ item, onFix }: { item: FixItem; onFix: (action: FixAction) => void }) {
+function FixControls({ item, onFix, onEditLayout }: { item: FixItem; onFix: (action: FixAction) => void; onEditLayout?: (item: FixItem) => void }) {
   const [text, setText] = useState('')
   const [hint, setHint] = useState('')
   const skip = (item.severity === 'amber' || item.fixKind === 'accept-guess') && (
-    <button type="button" className="link fix-skip" onClick={() => onFix({ type: 'ignore', item })}>Skip / Keep as is</button>
+    <button type="button" className="link fix-skip" onClick={() => onFix({ type: 'ignore', item })}>Keep as is</button>
   )
   // an unsure style is decided in Structure › Check these first: open it there instead of a dead end
   const target = typeof item.payload?.target === 'string' ? item.payload.target : ''
@@ -183,6 +201,16 @@ function FixControls({ item, onFix }: { item: FixItem; onFix: (action: FixAction
         <button type="button" onClick={() => onFix({ type: 'set-first-line', item, want })}>
           {want === 'flush' ? 'Remove first-line indent' : 'Add first-line indent'}
         </button>
+        {skip}
+      </>
+    )
+  }
+  const align = item.payload?.value as Align | undefined
+  if ((item.fixKind === 'align' && align) || item.fixKind === 'layout') {
+    return (
+      <>
+        {item.fixKind === 'align' && align && <button type="button" onClick={() => onFix({ type: 'set-align', item, value: align })}>{alignButton(align)}</button>}
+        {item.fixKind === 'layout' && onEditLayout && <button type="button" onClick={() => onEditLayout(item)}>Open in Edit layout</button>}
         {skip}
       </>
     )

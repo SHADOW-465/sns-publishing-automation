@@ -112,3 +112,17 @@ export function resolveRoute(items: DroppedItem[], output: SmartOutput): { ok: t
   if (has('word') || has('pdf')) return { ok: true, tab: 'word' }
   return { ok: false, message: 'Drop an InDesign export, a Word manuscript, or a print PDF.' }
 }
+
+export interface MissingFile { role: FileRole; label: string; why: string }
+
+/** Step 1: what an e-book usually needs and has not been added. A reminder, never a stop. Empty until there is a book to start. */
+export function missingFiles(items: DroppedItem[], output: SmartOutput): MissingFile[] {
+  if (output !== 'accessible-epub' && output !== 'standard-epub') return []
+  if (!resolveRoute(items, output).ok) return []
+  const has = (role: FileRole) => items.some((item) => item.role === role)
+  const out: MissingFile[] = []
+  if (!has('pdf')) out.push({ role: 'pdf', label: 'Print PDF', why: 'Without it the e-book cannot be compared with the printed page.' })
+  if (!has('cover')) out.push({ role: 'cover', label: 'Cover image', why: has('indesign') ? 'Without it the cover inside the InDesign export is used, and that is often blank.' : 'Without it the e-book gets a plain placeholder cover.' })
+  if (!has('bookDetails')) out.push({ role: 'bookDetails', label: 'Book sheet (.xlsx)', why: 'Without it, type the e-book ISBN and other book details in Step 2.' })
+  return out
+}

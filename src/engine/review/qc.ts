@@ -6,6 +6,7 @@ import type { CheckReport } from '../check/epub.ts'
 import { extraReview } from '../check/counts.ts'
 import type { ReviewItem } from '../epub/package.ts'
 import type { ValidatorResult } from '../check/gate.ts'
+import type { ExportGate } from '../check/exportgate.ts'
 import type { DecisionNote } from './decisions.ts'
 import { detectQc, type QcHeadingKey, type QcItem } from './qc-detect.ts'
 import { sha256 } from '../ai/sha256.ts'
@@ -92,6 +93,8 @@ export interface QcInput {
   a11y?: (ValidatorResult & { by: string }) | null
   /** decisions still unsure when the file is made */
   left?: DecisionNote[]
+  /** the download check: what only it found joins the list, so Step 2 and Step 3 show the same problems and the same number */
+  gate?: Pick<ExportGate, 'fixes' | 'checks'>
 }
 
 /** Finds the file, the page marker and the picture an old-style finding is about, from its `where` and its words. */
@@ -193,6 +196,8 @@ export function buildQc(input: QcInput): QcSection[] {
   if (input.ec) for (const m of input.ec.errors) push('error', m, 'EPUBCheck', undefined, 'valid')
   if (input.ec) for (const m of input.ec.warnings) push('warn', m, 'EPUBCheck', undefined, 'valid')
   if (input.a11y) for (const m of input.a11y.errors) push('error', m, input.a11y.by, undefined, 'a11y')
+  for (const g of input.gate?.fixes ?? []) push('error', g.msg, g.source, g.where)
+  for (const g of input.gate?.checks ?? []) push('warn', g.msg, g.source, g.where)
   const baseItems = items.slice()
   for (const d of input.left ?? []) {
     if (leftCovered(d, baseItems)) continue
@@ -215,11 +220,12 @@ export function buildQc(input: QcInput): QcSection[] {
 }
 
 /** Accessible PDF (PDF/UA) findings sorted under the same seven QC headings. */
-export function buildPdfQc(input: { review: ReviewItem[]; left?: DecisionNote[] }): QcSection[] {
+export function buildPdfQc(input: { review: ReviewItem[]; left?: DecisionNote[]; gate?: Pick<ExportGate, 'fixes' | 'checks'> }): QcSection[] {
   const items: QcItem[] = []
   const seen = new Set<string>()
   let n = 0
-  for (const r of input.review) {
+  const fromGate = (level: 'error' | 'warn', list: ExportGate['fixes'] = []): ReviewItem[] => list.map((g) => ({ level, msg: g.msg, ...(g.where ? { where: g.where } : {}) }))
+  for (const r of [...input.review, ...fromGate('error', input.gate?.fixes), ...fromGate('warn', input.gate?.checks)]) {
     if (r.level === 'info') continue
     const clean = r.msg.replace(/\s+/g, ' ').trim()
     const key = norm(clean)

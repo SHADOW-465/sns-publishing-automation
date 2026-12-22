@@ -10,7 +10,7 @@ export const ALT_SOURCE_LABEL: Record<AltSource, string> = {
   spec: 'Spec',
   file: 'Image file',
   decorative: 'Decorative rule',
-  ai: 'AI draft',
+  ai: 'Draft',
   typed: 'Typed',
 }
 

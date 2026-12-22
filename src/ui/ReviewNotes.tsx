@@ -51,7 +51,7 @@ export function ReviewSummary({ notes, missing = [], build, defaultOpen = false 
     <details className="panel review-notes flow-fold" open={defaultOpen}>
       <summary>Review notes: what the tool decided ({notes.length}{missing.length ? `, ${missing.length} missing detail${missing.length === 1 ? '' : 's'}` : ''})</summary>
       <p className="muted small">
-        {t.ai} decided by the picture AI · {t.guess} decided with the tool’s best guess · {t.left} left as guessed (still unsure). The same list goes out as a text file beside the download{build ? `: ${reviewNotesName(build.file)}` : ''}.
+        {t.ai} decided by the picture describer · {t.guess} decided with the tool’s best guess · {t.left} left as guessed (still unsure). The same list goes out as a text file beside the download{build ? `: ${reviewNotesName(build.file)}` : ''}.
       </p>
       {notes.length === 0 && missing.length === 0 && <p className="muted small">Nothing was decided for you and nothing is missing.</p>}
       <ul className="findings">

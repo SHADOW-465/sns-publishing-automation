@@ -21,9 +21,8 @@ import { PublisherRules, SpecStep } from './SpecStep.tsx'
 import { ReviewBoard } from './ReviewBoard.tsx'
 import { buildQc } from '../engine/review/qc.ts'
 import { buildFixItems } from './fix-items.ts'
-import { applyHtmlFix, bookMetaPatch, findBlock, firstLineAction, headingRoleFor, matchStyleKey, repackEpub, sectionIndexFor, samePicture, type FixAction } from './fix-actions.ts'
+import { applyHtmlFix, bookMetaPatch, findBlock, layoutFix, headingRoleFor, matchStyleKey, repackEpub, sectionIndexFor, samePicture, type FixAction } from './fix-actions.ts'
 import { GatedDownload } from './GatedDownload.tsx'
-import { plainCard } from './plain-cards.ts'
 import { openSpec, applySpec, setRule, saveStyleRule, migrateProfile, applyBookDetailsToSpec, type Spec } from '../engine/spec/session.ts'
 import { readRequirements } from '../engine/spec/requirements.ts'
 import { collectGate, uiStages, type ExportGate, type GateOverride } from '../engine/check/exportgate.ts'
@@ -457,7 +456,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
   const pictureNeed = (im: ImageChoice, why: string): Need => ({ id: 'alt:' + im.src, label: `Picture ${fileOf(im)}: ${why}`, group: 'picture', kind: 'choice', target: targetId('alt:' + im.src), where: `picture file ${fileOf(im)}` })
   const outputNeed = (p: { message: string; ruleId?: string }, i: number): Need => ({ id: 'output:' + i, label: p.message, group: 'setting', kind: 'choice', where: p.ruleId ? `rule ${p.ruleId}` : undefined })
   const noAlt = 'no description yet'
-  const unapproved = 'AI description not approved yet'
+  const unapproved = 'Drafted description not approved yet'
   const pictureNeeds: Need[] = [...outputErrors.map(outputNeed), ...needAlt.map((im) => pictureNeed(im, noAlt)), ...pendingAi.filter((im) => !needAlt.includes(im)).map((im) => pictureNeed(im, unapproved))]
   /** asks the vision model for the pictures given; returns the new list (nothing is set here) and what happened to each. With the switch off, no request is made. */
   const draftFor = async (targets: ImageChoice[], list: ImageChoice[], ctx?: RunCtx) => {
@@ -529,8 +528,8 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
         const im = list.find((x) => x.src === before.src)!
         const need = pictureNeed(before, wasMissing ? noAlt : unapproved)
         if (im.decorative || (!!im.alt.trim() && !isPlaceholderAlt(im.alt))) {
-          notes.push({ step: 'Pictures', item: need.label, chosen: im.decorative ? 'The picture AI marked it decorative; accepted without a person reading it.' : `The picture AI wrote “${im.alt}”; accepted without a person reading it.`, how: 'ai', where: need.where })
-        } else notes.push({ ...leftNote('Pictures', need), chosen: 'The picture AI gave no description. Left without one.' })
+          notes.push({ step: 'Pictures', item: need.label, chosen: im.decorative ? 'The picture describer marked it decorative; accepted without a person reading it.' : `The picture describer wrote “${im.alt}”; accepted without a person reading it.`, how: 'ai', where: need.where })
+        } else notes.push({ ...leftNote('Pictures', need), chosen: 'The picture describer gave no description. Left without one.' })
       }
       let sp = spec ?? (await openSpec({ client: chosenClient(), series: '', book: meta!.eisbn || meta!.title }))
       for (const p of outputErrors.filter((x) => x.ruleId)) {
@@ -571,9 +570,9 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
   }
   const onFixAction = (action: FixAction) => {
     if (action.type === 'ignore') {
-      pushUndo('Kept as it is')
-      setIgnoredIds((s) => new Set(s).add(action.item.id))
-      setNotice('Kept as it is.')
+      pushUndo('Kept as is')
+      setIgnoredIds((s) => new Set(s).add(action.item.keepKey))
+      setNotice('Kept as is.')
       return
     }
     if (action.type === 'join-word' || action.type === 'strip-soft-hyphen') {
@@ -599,7 +598,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
       })
       return
     }
-    if (action.type === 'set-first-line') {
+    if (action.type === 'set-first-line' || action.type === 'set-align') {
       // a layout edit like Edit layout's: kept in the editing session, so a rebuild replays it and Undo in Edit layout takes it back
       const file = action.item.preview?.file
       const snippet = action.item.preview?.snippet
@@ -610,9 +609,10 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
       }
       try {
         const s = sessionFor(result.files)
-        s.apply(at.path, at.block, firstLineAction(result.files, action.want), action.want === 'flush' ? 'Remove first-line indent' : 'Add first-line indent')
+        const fix = layoutFix(result.files, action)
+        s.apply(at.path, at.block, fix.edit, fix.label)
         onLayoutEdit(s.files)
-        setNotice(action.want === 'flush' ? 'The paragraph now starts at the margin, as in print.' : 'The paragraph now has a first-line indent, as in print.')
+        setNotice(`${fix.note} To take it back, use Undo in Edit layout.`)
       } catch (e) {
         setNotice((e as Error).message)
       }
@@ -872,14 +872,15 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
   const jobStep = jobCtrl.job.step && jobCtrl.job.totalSteps ? { current: jobCtrl.job.step, total: jobCtrl.job.totalSteps } : undefined
   const jobProgress = jobCtrl.job.done !== undefined && jobCtrl.job.total !== undefined ? { done: jobCtrl.job.done, total: jobCtrl.job.total } : undefined
   const clientWritesAlt = jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt
-  const step2Items = step === 1 && result && report
+  const fixList = step >= 1 && result && report
     ? buildFixItems({
-        sections: buildQc({ files: result.files, base: 'OEBPS/', report, review: result.review, ec, a11y, left: leftNow(true) }),
+        sections: buildQc({ files: result.files, base: 'OEBPS/', report, review: result.review, ec, a11y, left: leftNow(true), gate }),
         bookSections: liveSections,
         clientWritesAlt,
         ignoredIds,
-      }).items
-    : []
+      })
+    : undefined
+  const step2Items = fixList?.items ?? []
   const step2Needs = fixItemsToNeeds(step2Items)
   const onStep2GoTo = (need: Need) => {
     const id = need.fixItemId ?? need.id
@@ -913,7 +914,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
         <section className="card">
           <h2>2. Check and fix</h2>
           {result && report ? (
-            <ReviewBoard onFilesChange={onLayoutEdit} files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow(true)} sections={liveSections} printPdf={pdf?.data} printPages={printPages} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} onFixAction={onFixAction} jumpToId={jumpToId} onOpenDecide={() => setDecideReq((n) => n + 1)} />
+            <ReviewBoard gate={gate} onFilesChange={onLayoutEdit} files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow(true)} sections={liveSections} printPdf={pdf?.data} printPages={printPages} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} onFixAction={onFixAction} jumpToId={jumpToId} onOpenDecide={() => setDecideReq((n) => n + 1)} />
           ) : busy ? (
             <ProgressCard title={jobCtrl.job.title} detail={jobCtrl.job.detail} step={jobCtrl.job.step} totalSteps={jobCtrl.job.totalSteps} done={jobCtrl.job.done} total={jobCtrl.job.total} onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined} />
           ) : (
@@ -1024,7 +1025,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
           </p>
                     {pendingAi.length > 0 && (
             <p className="note warnbox">
-              {pendingAi.length} AI draft{pendingAi.length === 1 ? '' : 's'} need approval before this book can be marked as certified. They are counted as items to check, not as missing descriptions.
+              {pendingAi.length} drafted description{pendingAi.length === 1 ? '' : 's'} need approval before this book can be marked as certified. They are counted as items to check, not as missing descriptions.
             </p>
           )}
           <div className="row">
@@ -1116,7 +1117,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
             </p>
           )}
           <div className="row">
-            <GatedDownload textLock={() => lockFor(result.files)} gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} onBackToFix={() => setStep(1)} busy={!!busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} editSeconds={timer.elapsedSec} ctx={{ client: chosenClient(), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
+            <GatedDownload list={fixList} textLock={() => lockFor(result.files)} gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} onBackToFix={() => setStep(1)} busy={!!busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} editSeconds={timer.elapsedSec} ctx={{ client: chosenClient(), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
             <button onClick={() => rebuild()} disabled={!!busy}>Build and check again</button>
           </div>
           {decision && spec && (
@@ -1125,23 +1126,6 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
               {decision.action === 'accepted' ? `accepted by ${decision.actor} on ${new Date(decision.at).toLocaleString()}` : `not accepted (${decision.actor} continued without accepting)`}
               {decision.specHash !== specHash(spec.resolved.settings) ? ' — the rules changed after that decision; open Change publisher rules to accept them.' : '.'}
             </p>
-          )}
-          {gate && gate.fixes.length + gate.checks.length > 0 && (
-            <details className="flow-fold">
-              <summary>Open issues summary ({gate.fixes.length + gate.checks.length})</summary>
-              <ul className="open-issues-list">
-                {[...gate.fixes, ...gate.checks].map((issue, i) => {
-                  const card = plainCard(issue.msg)
-                  return (
-                    <li key={i} className={i < gate.fixes.length ? 'err' : 'warn'}>
-                      <strong>{card.title}</strong>
-                      {card.body && <span> — {card.body}</span>}
-                    </li>
-                  )
-                })}
-              </ul>
-              <button type="button" onClick={() => setStep(1)}>Go back to Check &amp; fix</button>
-            </details>
           )}
           <ReviewSummary defaultOpen={false} notes={withLeft(rn.notes, leftNow())} missing={missingDetails(meta)} build={{ file: epubFileName(meta), kind: 'EPUB' }} />
           <details className="flow-fold">

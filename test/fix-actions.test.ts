@@ -52,7 +52,7 @@ test('step 2 cards offer a fix on every route', () => {
   assert.match(list, /Remove hidden dashes/)
   assert.match(list, /Make Chapter title/)
   assert.match(list, /Decoration \(skip\)/)
-  assert.match(list, /Skip \/ Keep as is/)
+  assert.match(list, /Keep as is/)
   assert.match(list, />Save</)
   assert.doesNotMatch(list, /disabled=/)
   for (const file of ['src/ui/IndesignFlow.tsx', 'src/ui/PdfFlow.tsx', 'src/ui/PdfUaFlow.tsx']) {

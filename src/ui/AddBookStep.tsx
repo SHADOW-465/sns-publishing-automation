@@ -7,7 +7,7 @@ import { packFolder, zipFiles } from '../engine/indesign/package.ts'
 import { filesOfDropped, filesOfFolder } from './folder-pick.ts'
 import { Icon, type IconName } from './icons.tsx'
 import { setJobChoice } from './job-choice.ts'
-import { classifyFile, resolveRoute, ROLE_LABELS, type DroppedItem, type FileRole, type SmartOutput } from './smart-drop.ts'
+import { classifyFile, missingFiles, resolveRoute, ROLE_LABELS, type DroppedItem, type FileRole, type SmartOutput } from './smart-drop.ts'
 
 const OUTPUTS: { id: SmartOutput; icon: IconName; title: string; line: string }[] = [
   { id: 'accessible-epub', icon: 'book', title: 'Accessible e-book', line: 'Ready for stores, libraries, and screen readers.' },
@@ -106,6 +106,7 @@ export function AddBookStep({ busy, initialItems, initialClient, initialOutput, 
     onStart(payload)
   }
   const handleStart = () => begin(output)
+  const missing = missingFiles(items, output)
 
   return (
     <div className="add-book" data-ui-state={busy ? 'loading' : 'ready'}>
@@ -202,6 +203,16 @@ export function AddBookStep({ busy, initialItems, initialClient, initialOutput, 
           </label>
         </div>
       </details>
+
+      {missing.length > 0 && (
+        <div className="missing-files" role="status">
+          <p><strong>Not added yet</strong></p>
+          <ul>
+            {missing.map((m) => <li key={m.role}><strong>{m.label}.</strong> {m.why}</li>)}
+          </ul>
+          <p className="muted small">You can start without {missing.length === 1 ? 'it' : 'them'}. Adding a file later means starting this book again, so add it now if you have it.</p>
+        </div>
+      )}
 
       <div className="start">
         {guide && (

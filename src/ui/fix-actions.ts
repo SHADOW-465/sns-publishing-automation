@@ -5,7 +5,7 @@ import { zipFiles } from '../engine/indesign/package.ts'
 import { bytes, text, type Files } from '../engine/zip.ts'
 import type { FixItem } from './fix-items.ts'
 import { blocksOf, parseXhtml } from '../engine/editor/blocks.ts'
-import type { EditAction } from '../engine/editor/ops.ts'
+import type { Align, EditAction } from '../engine/editor/ops.ts'
 
 export type FixAction =
   | { type: 'join-word'; item: FixItem; broken: string }
@@ -16,6 +16,7 @@ export type FixAction =
   | { type: 'mark-decorative'; item: FixItem }
   | { type: 'set-book-detail'; item: FixItem; field: string; value: string }
   | { type: 'set-first-line'; item: FixItem; want: 'indent' | 'flush' }
+  | { type: 'set-align'; item: FixItem; value: Align }
   | { type: 'ignore'; item: FixItem }
 
 export const HEADING_CHOICES = ['Book title', 'Chapter title', 'Sub-heading', 'Normal text', 'Decoration (skip)'] as const
@@ -166,6 +167,22 @@ export function firstLineAction(files: Files, want: 'indent' | 'flush'): Extract
   const from = want === 'flush' ? 'indent' : 'noindent'
   const to = want === 'flush' ? 'noindent' : 'indent'
   return bookHasClass(files, to) ? { type: 'firstLine', value: want, swap: { from, to } } : { type: 'firstLine', value: want }
+}
+
+const ALIGN_SAY: Record<Align, [button: string, done: string]> = {
+  center: ['Centre it, as in print', 'The paragraph is now centred, as in print.'],
+  left: ['Set it flush left, as in print', 'The paragraph is now flush left, as in print.'],
+  right: ['Set it to the right, as in print', 'The paragraph is now on the right, as in print.'],
+  justify: ['Justify it, as in print', 'The paragraph is now justified, as in print.'],
+}
+export const alignButton = (v: Align) => ALIGN_SAY[v][0]
+
+/** The one-click layout fix of a card, as an edit of the editing session: it is replayed after a rebuild and Undo in Edit layout takes it back. */
+export function layoutFix(files: Files, a: Extract<FixAction, { type: 'set-first-line' | 'set-align' }>): { edit: EditAction; label: string; note: string } {
+  if (a.type === 'set-align') return { edit: { type: 'align', value: a.value }, label: ALIGN_SAY[a.value][0], note: ALIGN_SAY[a.value][1] }
+  return a.want === 'flush'
+    ? { edit: firstLineAction(files, 'flush'), label: 'Remove first-line indent', note: 'The paragraph now starts at the margin, as in print.' }
+    : { edit: firstLineAction(files, 'indent'), label: 'Add first-line indent', note: 'The paragraph now has a first-line indent, as in print.' }
 }
 
 /** The page and the block of it whose words start with the quoted bit of a card: where a one-click layout fix goes. */

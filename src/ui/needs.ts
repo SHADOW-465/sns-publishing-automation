@@ -65,7 +65,7 @@ export function needsSummary(needs: Need[]): string {
 /** Dialog heading: "2 things are unsure. How do you want to go on?" */
 export function needsHeadline(needs: Need[]): string {
   const n = needs.length
-  return n === 1 ? '1 thing is unsure. How do you want to go on?' : `${n} things are unsure. How do you want to go on?`
+  return n === 1 ? '1 thing is still open. How do you want to go on?' : `${n} things are still open. How do you want to go on?`
 }
 
 export const acceptableNeeds = (needs: Need[]) => needs.filter((n) => n.kind === 'acceptable')
@@ -104,14 +104,16 @@ const fixGroup = (item: FixItem): string => {
     case 'join-word': return 'split word'
     case 'strip-soft-hyphen': return 'hidden hyphen'
     case 'accept-guess': return 'item'
+    case 'first-line':
+    case 'align':
+    case 'layout': return 'layout difference'
     default: return 'problem'
   }
 }
 
-/** Step 2: converts open Red items and accept-guess items into NeedsDialog entries with safe quick actions. */
+/** Step 2: every open item of the problem list, so the dialog, the line beside Next and the list say the same number. */
 export function fixItemsToNeeds(items: FixItem[]): Need[] {
   return items
-    .filter((item) => item.severity === 'red' || item.fixKind === 'accept-guess')
     .map((item): Need => ({
       id: item.id,
       fixItemId: item.id,
@@ -122,7 +124,7 @@ export function fixItemsToNeeds(items: FixItem[]): Need[] {
       kind: item.fixKind === 'accept-guess' ? 'acceptable' : 'choice',
       ...(item.fixKind === 'picture-words'
         ? { quickAction: { label: 'Decoration (skip)', kind: 'decorative' as const } }
-        : item.fixKind === 'accept-guess'
+        : item.fixKind === 'accept-guess' || item.severity === 'amber'
           ? { quickAction: { label: 'Keep as is', kind: 'keep' as const } }
           : {}),
     }))

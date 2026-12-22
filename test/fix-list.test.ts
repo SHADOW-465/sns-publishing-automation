@@ -67,7 +67,7 @@ test('the traffic light and the headline follow the red and amber counts', () =>
   assert.equal(red.status, 'red')
   assert.equal(red.counts.red, 2)
   assert.equal(red.counts.amber, 1)
-  assert.equal(red.headline, '2 problems to fix first.')
+  assert.equal(red.headline, '2 problems to fix first, then 1 to check.')
 
   const one = buildFixItems({ sections: [section('text', [item({ id: 'r', level: 'error', msg: 'Broken.' })])] })
   assert.equal(one.headline, '1 problem to fix first.')
@@ -96,7 +96,7 @@ test('ignoredIds drops those problems and does not count them as hidden picture 
     item({ id: 'p1', level: 'error', heading: 'images', kind: 'Pictures', msg: 'Picture a.jpg has no alt attribute.' }),
     item({ id: 'keep', msg: 'A line to check.' }),
   ])]
-  const got = buildFixItems({ sections, clientWritesAlt: true, ignoredIds: new Set(['p1']) })
+  const got = buildFixItems({ sections, clientWritesAlt: true, ignoredIds: new Set(['||Picture a.jpg has no alt attribute.']) })
   assert.deepEqual(got.items.map((i) => i.id), ['keep'])
   assert.equal(got.hiddenAltCount, 0)
 })
@@ -131,8 +131,8 @@ test('fixKind matches split words, hidden dashes, picture words, headings, and I
   assert.equal(byId.isbn.tech?.rule, 'DOC-01')
   assert.equal(byId.sec.fixKind, 'section-type')
   assert.equal(byId.guess.fixKind, 'accept-guess')
-  assert.equal(byId['not-run:text:0'].fixKind, 'info-only')
-  assert.equal(byId['not-run:text:0'].severity, 'amber')
+  assert.equal(byId['not-run:text:0'], undefined, 'nobody can act on it here, so it is not a task')
+  assert.deepEqual(got.info.map((i) => i.id), ['not-run:text:0'], 'but it is still shown')
   assert.deepEqual(got.items.filter((i) => i.severity === 'red').map((i) => i.id), ['pic', 'isbn'])
 })
 

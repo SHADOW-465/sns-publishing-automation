@@ -40,9 +40,8 @@ import type { PageDecision } from '../engine/pdf/decision.ts'
 import { layoutItemsByPage, resolvePage, rulesOfBook } from '../engine/ai/resolve.ts'
 import type { DetBox } from '../engine/ai/protocol.ts'
 import { buildFixItems } from './fix-items.ts'
-import { applyHtmlFix, bookMetaPatch, findBlock, firstLineAction, headingRoleFor, matchStyleKey, repackEpub, samePicture, sectionIndexFor, stampSectionTypes, type FixAction } from './fix-actions.ts'
+import { applyHtmlFix, bookMetaPatch, findBlock, layoutFix, headingRoleFor, matchStyleKey, repackEpub, samePicture, sectionIndexFor, stampSectionTypes, type FixAction } from './fix-actions.ts'
 import { GatedDownload } from './GatedDownload.tsx'
-import { plainCard } from './plain-cards.ts'
 import { openSpec, applyBookDetailsToSpec, applySpec, type Spec } from '../engine/spec/session.ts'
 import { specHash } from '../engine/spec/layers.ts'
 import { collectGate, uiStages, type ExportGate } from '../engine/check/exportgate.ts'
@@ -494,7 +493,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
   const outputErrors = outputProblems.filter((p) => p.level === 'error')
   const fileOf = (path: string) => path.replace('images/', '')
   const noAlt = 'no description yet'
-  const unapproved = 'AI description not approved yet'
+  const unapproved = 'Drafted description not approved yet'
   const pictureNeed = (path: string, why: string): Need => ({ id: 'alt:' + path, label: `Picture ${fileOf(path)}: ${why}`, group: 'picture', kind: 'choice', target: targetId('alt:' + path), where: `picture file ${fileOf(path)}` })
   const outputNeed = (p: { message: string; ruleId?: string }, i: number): Need => ({ id: 'output:' + i, label: p.message, group: 'setting', kind: 'choice', where: p.ruleId ? `rule ${p.ruleId}` : undefined })
   const coverNeed: Need = { id: 'cover:missing', label: 'No cover image was added: a plain placeholder cover is used', group: 'cover image', kind: 'choice', where: 'Files › Cover image' }
@@ -563,8 +562,8 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
         const has = !!cur?.decorative || p.decorative || (!!text.trim() && !isPlaceholderAlt(text))
         if (has && (cur || p.source === 'ai')) {
           next[p.path] = { alt: text, longDesc: cur?.longDesc || p.longDesc, decorative: cur?.decorative ?? p.decorative, approved: true }
-          notes.push({ step: 'Pictures', item: need.label, chosen: next[p.path].decorative ? 'The picture AI marked it decorative; accepted without a person reading it.' : `The picture AI wrote “${text}”; accepted without a person reading it.`, how: 'ai', where: need.where })
-        } else notes.push({ ...leftNote('Pictures', need), chosen: 'The picture AI gave no description. Left without one.' })
+          notes.push({ step: 'Pictures', item: need.label, chosen: next[p.path].decorative ? 'The picture describer marked it decorative; accepted without a person reading it.' : `The picture describer wrote “${text}”; accepted without a person reading it.`, how: 'ai', where: need.where })
+        } else notes.push({ ...leftNote('Pictures', need), chosen: 'The picture describer gave no description. Left without one.' })
       }
       setAi(next)
       setStale(true)
@@ -574,7 +573,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
   const leftNow = (): DecisionNote[] => [
     ...(structureReview?.items ?? []).filter((it) => !acked.has(it.id) && !it.id.startsWith('note:')).map((it) => leftNote('Structure', { label: it.title, where: whereOfItem(it, sectionsNow) })),
     ...todo.map((p) => ({ ...leftNote('Pictures', pictureNeed(p.path, noAlt)), chosen: 'Left without a description.' })),
-    ...pendingAi.filter((p) => !todo.includes(p)).map((p) => ({ ...leftNote('Pictures', pictureNeed(p.path, unapproved)), chosen: p.decorative ? 'The picture AI marked it decorative. Please check.' : `The picture AI wrote “${p.alt}”. Please check it before publishing.`, how: 'ai' as const })),
+    ...pendingAi.filter((p) => !todo.includes(p)).map((p) => ({ ...leftNote('Pictures', pictureNeed(p.path, unapproved)), chosen: p.decorative ? 'The picture describer marked it decorative. Please check.' : `The picture describer wrote “${p.alt}”. Please check it before publishing.`, how: 'ai' as const })),
     ...outputErrors.map((p, i) => leftNote('Book details', outputNeed(p, i))),
     ...(cover ? [] : [{ step: 'Book details', item: coverNeed.label, chosen: 'A plain placeholder cover was used. Add the real cover before publishing.', how: 'left' as const, where: coverNeed.where }]),
   ]
@@ -678,9 +677,9 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
   /** Fix with AI at the end: the structure and the pictures are decided, then the file is built and checked again */
   const onFixAction = (action: FixAction) => {
     if (action.type === 'ignore') {
-      pushUndo('Kept as it is')
-      setIgnoredIds((s) => new Set(s).add(action.item.id))
-      setNotice('Kept as it is.')
+      pushUndo('Kept as is')
+      setIgnoredIds((s) => new Set(s).add(action.item.keepKey))
+      setNotice('Kept as is.')
       return
     }
     if (action.type === 'join-word' || action.type === 'strip-soft-hyphen') {
@@ -706,7 +705,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
       })
       return
     }
-    if (action.type === 'set-first-line') {
+    if (action.type === 'set-first-line' || action.type === 'set-align') {
       // a layout edit like Edit layout's: kept in the editing session, so a rebuild replays it and Undo in Edit layout takes it back
       const file = action.item.preview?.file
       const snippet = action.item.preview?.snippet
@@ -717,9 +716,10 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
       }
       try {
         const s = sessionFor(result.files)
-        s.apply(at.path, at.block, firstLineAction(result.files, action.want), action.want === 'flush' ? 'Remove first-line indent' : 'Add first-line indent')
+        const fix = layoutFix(result.files, action)
+        s.apply(at.path, at.block, fix.edit, fix.label)
         onLayoutEdit(s.files)
-        setNotice(action.want === 'flush' ? 'The paragraph now starts at the margin, as in print.' : 'The paragraph now has a first-line indent, as in print.')
+        setNotice(`${fix.note} To take it back, use Undo in Edit layout.`)
       } catch (e) {
         setNotice((e as Error).message)
       }
@@ -1049,15 +1049,16 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
   const jobStep = jobCtrl.job.step && jobCtrl.job.totalSteps ? { current: jobCtrl.job.step, total: jobCtrl.job.totalSteps } : undefined
   const jobProgress = jobCtrl.job.done !== undefined && jobCtrl.job.total !== undefined ? { done: jobCtrl.job.done, total: jobCtrl.job.total } : undefined
   const clientWritesAlt = jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt
-  const step2Items = step === 1 && result && report
+  const fixList = step >= 1 && result && report
     ? buildFixItems({
-        sections: buildQc({ files: result.files, base: 'OEBPS/', report, review: result.review, ec, a11y, left: leftNow() }),
+        sections: buildQc({ files: result.files, base: 'OEBPS/', report, review: result.review, ec, a11y, left: leftNow(), gate }),
         bookSections: sectionsNow,
         clientWritesAlt,
         ignoredIds,
         resolved: resolvedMap,
-      }).items
-    : []
+      })
+    : undefined
+  const step2Items = fixList?.items ?? []
   const step2Needs = fixItemsToNeeds(step2Items)
   const onStep2GoTo = (need: Need) => {
     const id = need.fixItemId ?? need.id
@@ -1097,7 +1098,7 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
                 const s = result.structure.summary
                 return <p className="muted">Page reader checked {s.blocks} blocks: {s.agreed} matched, {s.aiChanged} refined, {s.rulesKept} kept by rules.</p>
               })()}
-              <ReviewBoard onFilesChange={onLayoutEdit} files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={sectionsNow} printPdf={pdf?.data} printPages={layout} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} resolved={resolvedMap} onUndoResolved={(key) => setResolved(({ [key]: _gone, ...rest }) => rest)} onFixAction={onFixAction} jumpToId={jumpToId} onOpenDecide={() => setDecideReq((n) => n + 1)} />
+              <ReviewBoard gate={gate} onFilesChange={onLayoutEdit} files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow()} sections={sectionsNow} printPdf={pdf?.data} printPages={layout} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} resolved={resolvedMap} onUndoResolved={(key) => setResolved(({ [key]: _gone, ...rest }) => rest)} onFixAction={onFixAction} jumpToId={jumpToId} onOpenDecide={() => setDecideReq((n) => n + 1)} />
             </>
           ) : busy ? (
             <ProgressCard title={jobCtrl.job.title} detail={jobCtrl.job.detail} step={jobCtrl.job.step} totalSteps={jobCtrl.job.totalSteps} done={jobCtrl.job.done} total={jobCtrl.job.total} onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined} />
@@ -1309,25 +1310,8 @@ export function PdfFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunch;
             </p>
           )}
           <div className="row">
-            <GatedDownload textLock={() => lockFor(result.files)} gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} onBackToFix={() => setStep(1)} busy={!!busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} editSeconds={timer.elapsedSec} ctx={{ client: chosenClient(), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
+            <GatedDownload list={fixList} textLock={() => lockFor(result.files)} gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} onBackToFix={() => setStep(1)} busy={!!busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} editSeconds={timer.elapsedSec} ctx={{ client: chosenClient(), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
           </div>
-          {gate && gate.fixes.length + gate.checks.length > 0 && (
-            <details className="flow-fold">
-              <summary>Open issues summary ({gate.fixes.length + gate.checks.length})</summary>
-              <ul className="open-issues-list">
-                {[...gate.fixes, ...gate.checks].map((issue, i) => {
-                  const card = plainCard(issue.msg)
-                  return (
-                    <li key={i} className={i < gate.fixes.length ? 'err' : 'warn'}>
-                      <strong>{card.title}</strong>
-                      {card.body && <span> — {card.body}</span>}
-                    </li>
-                  )
-                })}
-              </ul>
-              <button type="button" onClick={() => setStep(1)}>Go back to Check &amp; fix</button>
-            </details>
-          )}
           <ReviewSummary defaultOpen={false} notes={withLeft(rn.notes, leftNow())} missing={missingDetails(meta)} build={{ file: epubFileName(meta), kind: 'EPUB' }} />
           <details className="flow-fold">
             <summary>Peek inside the finished book ({result.sections.length} parts)</summary>
@@ -1391,7 +1375,7 @@ function Pictures({ result, alt, setAlt, onBack, onNext, choices, busy, todo, pe
       </p>
             {pending > 0 && (
         <p className="note warnbox">
-          {pending} AI draft{pending === 1 ? '' : 's'} need approval before this book can be marked as certified. They are counted as items to check, not as missing descriptions.
+          {pending} drafted description{pending === 1 ? '' : 's'} need approval before this book can be marked as certified. They are counted as items to check, not as missing descriptions.
         </p>
       )}
       <div className="row">

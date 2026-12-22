@@ -63,7 +63,7 @@ export function BookDetails({ meta, onChange, note, sources = {}, certifyBlocked
             <span>{label}</span>
             <input value={(meta[k] as string | undefined) ?? ''} placeholder={hint} disabled={certifyBlocked && (k === 'certifiedBy' || k === 'conformsTo')} onChange={(e) => onChange({ ...meta, [k]: e.target.value })} />
             {k === 'eisbn' && !ok && <small className="err">Enter a valid 13-digit e-book ISBN. It is not in the source files.</small>}
-            {(k === 'certifiedBy' || k === 'conformsTo') && certifyBlocked && <small className="err">AI drafts still need approval, so this book cannot be marked as certified.</small>}
+            {(k === 'certifiedBy' || k === 'conformsTo') && certifyBlocked && <small className="err">Drafted picture words still need approval, so this book cannot be marked as certified.</small>}
             {(k === 'certifiedBy' || k === 'conformsTo') && !certifyBlocked && !String(meta[k]).trim() && <small className="src">Not filled in, so this book is not marked as certified.</small>}
             {sources[k] && <small className="src">from the {sources[k]}</small>}
           </label>

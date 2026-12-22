@@ -62,18 +62,18 @@ export function CheckFirst({ input, review, setStyle, onType, onMeta, spec, onRu
         <><select value={s.role} onChange={(e) => setStyle(s.key, { role: e.target.value as Role, reason: 'chosen by the reviewer' })} aria-label={`Meaning of ${s.key}`}>
           {ROLES.map((r) => <option key={r} value={r}>{ROLE_HELP[r]}</option>)}
         </select>
-        {' '}<button onClick={() => setStyle(s.key, keepStylePatch(s.role))}>Keep as it is</button></>
+        {' '}<button onClick={() => setStyle(s.key, keepStylePatch(s.role))}>Keep as is</button></>
       )
     }
     if (it.area === 'section') {
       return (
         <><select value={String(input.sections[Number(it.ref)].type)} onChange={(e) => onType(Number(it.ref), e.target.value)} aria-label="Kind of section">
           {Object.entries(KIND).filter(([k]) => k !== 'cover').map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-        </select>{onAck && (acked?.has(it.id) ? <span className="muted small">kept as it is</span> : <button onClick={() => onAck(it.id)}>Keep as it is</button>)}</>
+        </select>{onAck && (acked?.has(it.id) ? <span className="muted small">kept as is</span> : <button onClick={() => onAck(it.id)}>Keep as is</button>)}</>
       )
     }
     if (it.area === 'meta') return <button onClick={onMeta}>Open Book details</button>
-    if (acceptable(it) && onAck) return acked?.has(it.id) ? <span className="muted small">accepted as it is</span> : <button onClick={() => onAck(it.id)}>Accept as it is</button>
+    if (acceptable(it) && onAck) return acked?.has(it.id) ? <span className="muted small">kept as is</span> : <button onClick={() => onAck(it.id)}>Keep as is</button>
     return null
   }
   return (

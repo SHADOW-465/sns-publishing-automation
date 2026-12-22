@@ -19,7 +19,7 @@ export function ProgressCard({ title, detail, step, totalSteps, done, total, onC
         <div className="progress-title-wrap">
           {hasStep && (
             <span className="progress-step">
-              Step {step} of {totalSteps}
+              Part {step} of {totalSteps}
             </span>
           )}
           <strong className="progress-title">{title}</strong>

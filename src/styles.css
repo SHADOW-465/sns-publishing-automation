@@ -635,6 +635,10 @@ table.req select { max-width: 240px; }
 .fix-group > summary::before { content: '▸'; font-size: 12px; color: var(--ink-3); transition: transform 140ms var(--ease); }
 .fix-group[open] > summary::before { transform: rotate(90deg); }
 .fix-group[open] > summary { margin-bottom: 8px; }
+/* Step 1: files a book usually needs that are not there yet; a reminder, so neutral, not amber */
+.missing-files { border: 1px solid var(--rule); border-radius: 12px; padding: 12px 16px; background: var(--sheet); }
+.missing-files p { margin: 0; }
+.missing-files ul { margin: 6px 0 8px; padding-left: 20px; display: grid; gap: 4px; }
 .fix-group.red > summary { color: var(--err); }
 .fix-group.amber > summary { color: var(--warn); }
 .count-pill { display: inline-flex; align-items: center; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--sunk); color: var(--ink-2); margin-left: 6px; vertical-align: middle; }

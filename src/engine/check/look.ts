@@ -47,16 +47,15 @@ function alignRules(css: string): Map<string, { align: string; order: number }> 
 function indentRules(css: string): Map<string, { ml?: number; ti?: number; order: number }> {
   const out = new Map<string, { ml?: number; ti?: number; order: number }>()
   let order = 0
-  const num = (v: string) => (/^0(\D|$)/.test(v) ? 0 : /em$/.test(v) ? parseFloat(v) : /px$/.test(v) ? parseFloat(v) / 12 : /%$/.test(v) ? parseFloat(v) / 5 : NaN)
   for (const m of css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^}]*)\}/g)) {
     order++
     const d = Object.fromEntries(m[2].split(';').map((x) => [x.slice(0, x.indexOf(':')).trim().toLowerCase(), x.slice(x.indexOf(':') + 1).trim()]).filter(([k]) => k))
-    let ml = d['margin-left'] !== undefined ? num(d['margin-left']) : undefined
+    let ml = d['margin-left'] !== undefined ? emOf(d['margin-left']) : undefined
     if (d['margin'] !== undefined) {
       const p = d['margin'].split(/\s+/)
-      ml = num(p[3] ?? p[1] ?? p[0])
+      ml = emOf(p[3] ?? p[1] ?? p[0])
     }
-    const ti = d['text-indent'] !== undefined ? num(d['text-indent']) : undefined
+    const ti = d['text-indent'] !== undefined ? emOf(d['text-indent']) : undefined
     if (ml === undefined && ti === undefined) continue
     for (const sel of m[1].split(',').map((x) => x.trim().toLowerCase())) {
       if (!/^[a-z0-9]*\.[\w-]+$/i.test(sel)) continue
@@ -67,6 +66,10 @@ function indentRules(css: string): Map<string, { ml?: number; ti?: number; order
   return out
 }
 
+/** One value of an element's own style attribute: it wins over every class rule, as in the reader. */
+const ownStyle = (el: Element, prop: string) => (el.getAttribute('style') ?? '').match(new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([^;]+)`, 'i'))?.[1].trim()
+const emOf = (v: string) => (/^0(\D|$)/.test(v) ? 0 : /em$/.test(v) ? parseFloat(v) : /px$/.test(v) ? parseFloat(v) / 12 : /%$/.test(v) ? parseFloat(v) / 5 : NaN)
+
 function ebookIndent(el: Element, rules: ReturnType<typeof indentRules>, oneLine: boolean): Indent | undefined {
   let ml = 0
   let ti = 0
@@ -75,6 +78,10 @@ function ebookIndent(el: Element, rules: ReturnType<typeof indentRules>, oneLine
   for (const h of hits) {
     if (h!.ml !== undefined && !isNaN(h!.ml)) ((ml = h!.ml), (found = true))
     if (h!.ti !== undefined && !isNaN(h!.ti)) ((ti = h!.ti), (found = true))
+  }
+  for (const [prop, set] of [['margin-left', (v: number) => (ml = v)], ['text-indent', (v: number) => (ti = v)]] as const) {
+    const own = emOf(ownStyle(el, prop) ?? '')
+    if (!isNaN(own)) (set(own), (found = true))
   }
   if (!found) return undefined
   return indentOf(ml + ti > 0.2, ml > 0.2, oneLine)
@@ -98,7 +105,7 @@ function ebookAlign(el: Element, rules: ReturnType<typeof alignRules>): Align {
       if (r && (!best || r.order > best.order)) best = r
     }
   }
-  const a = best?.align ?? 'left'
+  const a = ownStyle(el, 'text-align')?.toLowerCase() ?? best?.align ?? 'left'
   return a === 'center' || a === 'right' || a === 'justify' ? a : 'left'
 }
 

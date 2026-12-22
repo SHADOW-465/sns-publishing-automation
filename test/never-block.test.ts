@@ -132,7 +132,7 @@ test('the review notes name the item, the choice and the place; they go beside t
   const o = await continueAnyway(blocked, { actor: 'Ana', reason: 'Client requested a review copy today', client: 'c', book: 'b' })
   const txt = reviewNotes({ file: 'Das Feld.epub', kind: 'Accessible EPUB', notes: picked, missing: missingDetails({ title: 'Das Feld', authors: 'Ana', publisher: '', language: 'de', eisbn: '' }), gate: blocked, override: o, at: new Date('2026-10-26T10:00:00Z') })
   assert.match(txt, /^REVIEW NOTES for Das Feld\.epub/)
-  assert.match(txt, /Decided by the picture AI \(1\)/)
+  assert.match(txt, /Decided by the picture describer \(1\)/)
   assert.match(txt, /\[Pictures\] Picture 1006\.jpg: no description yet\n {4}Chosen: The picture AI wrote “A river at dawn”/)
   assert.match(txt, /Where: picture file 1006\.jpg/)
   assert.match(txt, /\[Structure\] Style “tital” \(1×\) is read as: section-title\n {4}Chosen: Kept as “section-title” \(55% sure\)\n {4}Where: style “tital”/)

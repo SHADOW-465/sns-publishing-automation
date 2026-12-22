@@ -76,7 +76,7 @@ test('ProgressCard renders step, percentage, aria-valuenow, detail, and fires on
   try {
     const status = view.host.querySelector('[role="status"]')
     assert.ok(status, 'renders role="status"')
-    assert.match(status!.textContent ?? '', /Step 2 of 4/)
+    assert.match(status!.textContent ?? '', /Part 2 of 4/)
     assert.match(status!.textContent ?? '', /Reading the print pages/)
     assert.match(status!.textContent ?? '', /48%/)
     assert.match(status!.textContent ?? '', /Page 14 of 29/)

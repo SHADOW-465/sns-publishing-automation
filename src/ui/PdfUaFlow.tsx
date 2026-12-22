@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { type Picked } from './FileDrop.tsx'
 import { remember, useObjectUrls } from './shared.tsx'
 import { GatedDownload } from './GatedDownload.tsx'
-import { plainCard } from './plain-cards.ts'
 import { collectPdfGate, type ExportGate, type VerapdfResult } from '../engine/check/exportgate.ts'
 import { Help, Status, StepNav, VerapdfBox, runVerapdf } from './wizard.tsx'
 import { SimpleSteps } from './SimpleSteps.tsx'
@@ -16,7 +15,7 @@ import { highlightNeeds } from './NeedsDialog.ts'
 import { useReviewNotes, ReviewSummary } from './ReviewNotes.tsx'
 import { ReviewBoard } from './ReviewBoard.tsx'
 import { buildPdfQc } from '../engine/review/qc.ts'
-import { buildFixItems } from './fix-items.ts'
+import { buildFixItems, type FixListResult } from './fix-items.ts'
 import { headingRoleFor, matchStyleKey, samePicture, validateEisbnInput, type FixAction } from './fix-actions.ts'
 import { leftNote, reviewNotes, withLeft, type DecisionNote } from '../engine/review/decisions.ts'
 import type { GateOverride } from '../engine/check/exportgate.ts'
@@ -359,7 +358,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
   const pageOf = (page: number) => a?.book.numbers[page] ?? `PDF page ${page + 1}`
   const figNeed = (f: UaAnalysis['figures'][number], why: string): Need => ({ id: 'alt:' + f.key, label: `Picture on page ${pageOf(f.page)}: ${why}`, group: 'picture', kind: 'choice', target: targetId('alt:' + f.key), where: `page ${pageOf(f.page)}` })
   const noAlt = 'no description yet'
-  const unapproved = 'AI description not approved yet'
+  const unapproved = 'Drafted description not approved yet'
   const todoFigs = a ? a.figures.filter((f) => !decorative[f.key] && !alt[f.key]?.trim()) : []
   const pendingFigs = a ? a.figures.filter((f) => ai[f.key] && !ai[f.key].approved && !todoFigs.includes(f)) : []
   const buildNeeds: Need[] = meta
@@ -405,8 +404,8 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
           if (d.decorative) decNow[f.key] = true
           else altNow[f.key] = d.alt
           next[f.key] = { ...d, approved: true }
-          notes.push({ step: 'Build', item: need.label, chosen: d.decorative ? 'The picture AI marked it decorative; accepted without a person reading it.' : `The picture AI wrote “${d.alt}”; accepted without a person reading it.`, how: 'ai', where: need.where })
-        } else notes.push({ ...leftNote('Build', need), chosen: 'The picture AI gave no description. Left without one.' })
+          notes.push({ step: 'Build', item: need.label, chosen: d.decorative ? 'The picture describer marked it decorative; accepted without a person reading it.' : `The picture describer wrote “${d.alt}”; accepted without a person reading it.`, how: 'ai', where: need.where })
+        } else notes.push({ ...leftNote('Build', need), chosen: 'The picture describer gave no description. Left without one.' })
       }
       setMeta(m)
       setAlt(altNow)
@@ -422,13 +421,13 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
   /** Fix with AI on the finished PDF: decide what can be decided, then tag the PDF again */
   const onFixAction = (action: FixAction) => {
     if (action.type === 'ignore') {
-      pushUndo('Kept as it is')
-      setIgnoredIds((s) => new Set(s).add(action.item.id))
-      setNotice('Kept as it is.')
+      pushUndo('Kept as is')
+      setIgnoredIds((s) => new Set(s).add(action.item.keepKey))
+      setNotice('Kept as is.')
       return
     }
-    if (action.type === 'join-word' || action.type === 'strip-soft-hyphen' || action.type === 'set-first-line') {
-      setNotice('Split words, hidden dashes and first-line indents are fixed on the e-book pages. This PDF keeps the printed line. Use Skip / Keep as is if it can stay.')
+    if (action.type === 'join-word' || action.type === 'strip-soft-hyphen' || action.type === 'set-first-line' || action.type === 'set-align') {
+      setNotice('Split words, hidden dashes and paragraph layout are fixed on the e-book pages. This PDF keeps the printed line. Use Keep as is if it can stay.')
       return
     }
     if (action.type === 'set-book-detail') {
@@ -711,13 +710,14 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
   const jobStep = jobCtrl.job.step && jobCtrl.job.totalSteps ? { current: jobCtrl.job.step, total: jobCtrl.job.totalSteps } : undefined
   const jobProgress = jobCtrl.job.done !== undefined && jobCtrl.job.total !== undefined ? { done: jobCtrl.job.done, total: jobCtrl.job.total } : undefined
   const clientWritesAlt = jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt
-  const step2Items = step === 1 && result
+  const fixList = step >= 1 && result
     ? buildFixItems({
-        sections: buildPdfQc({ review: result.review, left: leftNow() }),
+        sections: buildPdfQc({ review: result.review, left: leftNow(), gate: result.gate }),
         clientWritesAlt,
         ignoredIds,
-      }).items
-    : []
+      })
+    : undefined
+  const step2Items = fixList?.items ?? []
   const step2Needs = fixItemsToNeeds(step2Items)
   const onStep2GoTo = (need: Need) => {
     const id = need.fixItemId ?? need.id
@@ -756,7 +756,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
           {result ? (
             <>
               <VerapdfBox result={verapdf} />
-              <ReviewBoard pdf={{ stats: result.stats, review: result.review, left: leftNow(), pdfData: result.pdf, totalPages: a?.book.pages.length, pageLabels: a?.book.numbers, figures: a?.figures.map((f) => ({ key: f.key, page: f.page, box: f.box })) }} ignoredIds={ignoredIds} onFixAction={onFixAction} jumpToId={jumpToId} onOpenDecide={() => setDecideReq((n) => n + 1)} />
+              <ReviewBoard gate={result.gate} pdf={{ stats: result.stats, review: result.review, left: leftNow(), pdfData: result.pdf, totalPages: a?.book.pages.length, pageLabels: a?.book.numbers, figures: a?.figures.map((f) => ({ key: f.key, page: f.page, box: f.box })) }} ignoredIds={ignoredIds} onFixAction={onFixAction} jumpToId={jumpToId} onOpenDecide={() => setDecideReq((n) => n + 1)} />
             </>
           ) : busy ? (
             <ProgressCard title={jobCtrl.job.title} detail={jobCtrl.job.detail} step={jobCtrl.job.step} totalSteps={jobCtrl.job.totalSteps} done={jobCtrl.job.done} total={jobCtrl.job.total} onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined} />
@@ -926,7 +926,7 @@ export function PdfUaFlow({ launch, onBackToAdd, restore }: { launch?: FlowLaunc
         </div>
       )}
 
-      {step === 2 && result && <UaResult result={result} verapdf={verapdf} notes={notesText} onFix={fixAll} onBackToFix={() => setStep(1)} busy={!!busy} stale={stale} editSeconds={timer.elapsedSec} onRebuild={() => void onBuild()} summary={<ReviewSummary defaultOpen={false} notes={withLeft(rn.notes, leftNow())} build={{ file: result.fileName, kind: 'PDF' }} />} />}
+      {step === 2 && result && <UaResult list={fixList} result={result} verapdf={verapdf} notes={notesText} onFix={fixAll} onBackToFix={() => setStep(1)} busy={!!busy} stale={stale} editSeconds={timer.elapsedSec} onRebuild={() => void onBuild()} summary={<ReviewSummary defaultOpen={false} notes={withLeft(rn.notes, leftNow())} build={{ file: result.fileName, kind: 'PDF' }} />} />}
     </div>
   )
 }
@@ -1027,8 +1027,7 @@ function Figures({ a, alt, setAlt, decorative, setDecorative, ai, busy, visionOn
   )
 }
 
-function UaResult({ result, verapdf, notes, onFix, onBackToFix, busy, summary, stale, onRebuild, editSeconds }: { result: Built; verapdf?: VerapdfResult | null; notes: (o?: GateOverride) => string; onFix: () => Promise<void>; onBackToFix: () => void; busy: boolean; summary: ReactNode; stale?: boolean; onRebuild?: () => void; editSeconds?: number }) {
-  const openCount = result.gate.fixes.length + result.gate.checks.length
+function UaResult({ list, result, verapdf, notes, onFix, onBackToFix, busy, summary, stale, onRebuild, editSeconds }: { list?: FixListResult; result: Built; verapdf?: VerapdfResult | null; notes: (o?: GateOverride) => string; onFix: () => Promise<void>; onBackToFix: () => void; busy: boolean; summary: ReactNode; stale?: boolean; onRebuild?: () => void; editSeconds?: number }) {
   return (
     <section className="card">
       <h2>3. Download</h2>
@@ -1038,24 +1037,7 @@ function UaResult({ result, verapdf, notes, onFix, onBackToFix, busy, summary, s
         </p>
       ) : null}
       <VerapdfBox result={stale ? undefined : verapdf} />
-      <GatedDownload gate={stale ? undefined : result.gate} data={result.pdf} name={result.fileName} type="application/pdf" label={`Download ${result.fileName}`} notes={notes} onFix={onFix} onBackToFix={onBackToFix} busy={busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} editSeconds={editSeconds} ctx={{ client: result.client, book: result.fileName }} />
-      {openCount > 0 && (
-        <details className="flow-fold">
-          <summary>Open issues summary ({openCount})</summary>
-          <ul className="open-issues-list">
-            {[...result.gate.fixes, ...result.gate.checks].map((issue, i) => {
-              const card = plainCard(issue.msg)
-              return (
-                <li key={i} className={i < result.gate.fixes.length ? 'err' : 'warn'}>
-                  <strong>{card.title}</strong>
-                  {card.body && <span> — {card.body}</span>}
-                </li>
-              )
-            })}
-          </ul>
-          <button type="button" onClick={onBackToFix}>Go back to Check &amp; fix</button>
-        </details>
-      )}
+      <GatedDownload list={list} gate={stale ? undefined : result.gate} data={result.pdf} name={result.fileName} type="application/pdf" label={`Download ${result.fileName}`} notes={notes} onFix={onFix} onBackToFix={onBackToFix} busy={busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} editSeconds={editSeconds} ctx={{ client: result.client, book: result.fileName }} />
       {summary}
       <p className="muted small">Open the downloaded PDF in your accessibility checker for a final sign-off.</p>
     </section>

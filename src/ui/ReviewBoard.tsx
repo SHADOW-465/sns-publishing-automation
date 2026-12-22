@@ -3,6 +3,7 @@ import type { Files } from '../engine/zip.ts'
 import type { PrintPage } from '../engine/pdf/pages.ts'
 import type { CheckReport } from '../engine/check/epub.ts'
 import type { ReviewItem } from '../engine/epub/package.ts'
+import type { ExportGate } from '../engine/check/exportgate.ts'
 import type { ValidatorResult } from '../engine/check/gate.ts'
 import type { DecisionNote } from '../engine/review/decisions.ts'
 import { buildQc, buildPdfQc, type QcItem, type Resolution } from '../engine/review/qc.ts'
@@ -59,7 +60,9 @@ function pdfSpot(i: QcItem, box: PdfBox | undefined, pdf: PdfQcProps): { page: n
   return { page, box: matched, banner: pageWide ? plainCard(i.msg, i.rule).title : undefined, tone: i.level === 'error' ? 'red' : 'amber' }
 }
 
-export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, left, pdf, sections, clientWritesAlt, ignoredIds, resolved, onUndoResolved, onFixAction, printPdf, printPages, onAddPrintPdf, extraTech, headerAction, jumpToId, onOpenDecide, onFilesChange }: {
+export function ReviewBoard({ gate, files, base = 'OEBPS/', report, review, ec, a11y, left, pdf, sections, clientWritesAlt, ignoredIds, resolved, onUndoResolved, onFixAction, printPdf, printPages, onAddPrintPdf, extraTech, headerAction, jumpToId, onOpenDecide, onFilesChange }: {
+  /** the download check of this file: what only it found joins the list */
+  gate?: Pick<ExportGate, 'fixes' | 'checks'>
   files?: Files
   base?: string
   report?: CheckReport
@@ -95,8 +98,8 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
   onFilesChange?: (files: Files) => void
 }) {
   const headings = useMemo(
-    () => (pdf ? buildPdfQc({ review: pdf.review, left: pdf.left ?? left }) : buildQc({ files: files!, base, report: report!, review, ec, a11y, left })),
-    [files, base, report, review, ec, a11y, left, pdf],
+    () => (pdf ? buildPdfQc({ review: pdf.review, left: pdf.left ?? left, gate }) : buildQc({ files: files!, base, report: report!, review, ec, a11y, left, gate })),
+    [files, base, report, review, ec, a11y, left, pdf, gate],
   )
   const [at, setAt] = useState<QcItem>()
   const [pdfAt, setPdfAt] = useState(0)
@@ -180,6 +183,7 @@ export function ReviewBoard({ files, base = 'OEBPS/', report, review, ec, a11y, 
         selectedId={at?.id}
         onSelect={pick}
         onFixAction={onFixAction}
+        onEditLayout={onFilesChange && ((item) => { pick(item); setView('book'); setEditing(true) })}
         extraTech={extraTech}
         headerAction={headerAction}
         jumpToId={jumpToId}

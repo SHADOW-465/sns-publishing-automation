@@ -247,7 +247,7 @@ export default function PageReaderCard({ pages, hardPages, onBoxes, onDone, onVl
       <h3>Page reader on this computer</h3>
       {st.s === 'idle' && (
         <>
-          <p>This looks at each page with a small model that runs here. It needs a one-time download of about {mb(EGRET.bytes)}–{mb(PPV3.bytes)} MB. Your book is not sent anywhere.</p>
+          <p>This looks at each page with a page reader that runs here. It needs a one-time download of about {mb(EGRET.bytes)}–{mb(PPV3.bytes)} MB. Your book is not sent anywhere.</p>
           <button type="button" disabled={!!vlmBusy} onClick={start}>Download and start</button>
         </>
       )}

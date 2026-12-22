@@ -31,7 +31,7 @@ export function highlightNeeds(needs: Need[]) {
 /** Neutral, amber status line next to Next: "Needs your choice: 1 style, publisher name". Never error red. */
 export function NeedsLine({ needs }: { needs: Need[] }) {
   if (!needs.length) return null
-  return h('span', { className: 'needs-line', role: 'status', 'data-testid': 'needs-line' }, h('span', { 'aria-hidden': true, className: 'needs-dot' }), `Needs your choice: ${needsSummary(needs)}`)
+  return h('span', { className: 'needs-line', role: 'status', 'data-testid': 'needs-line' }, h('span', { 'aria-hidden': true, className: 'needs-dot' }), `Still open: ${needs.length} (${needsSummary(needs)})`)
 }
 
 export interface NeedsDialogProps {
@@ -100,7 +100,7 @@ export function NeedsDialog({ needs, onClose, onAcceptAll, onFix, onContinueAnyw
   return h('div', { className: 'needs-backdrop', onMouseDown: (e: { target: unknown; currentTarget: unknown }) => e.target === e.currentTarget && onClose() },
     h('div', { ref: box, className: 'needs-dialog', role: 'dialog', 'aria-modal': true, 'aria-labelledby': 'needs-title', 'aria-describedby': 'needs-desc', onKeyDown: onKey, 'data-testid': 'needs-dialog' },
       h('h2', { id: 'needs-title' }, headline ?? needsHeadline(needs)),
-      h('p', { id: 'needs-desc', className: 'muted' }, intro ?? 'The tool is not sure about these. Nothing here stops you: pick how you want to go on.'),
+      h('p', { id: 'needs-desc', className: 'muted' }, intro ?? 'These are still open on the list. Nothing here stops you: pick how you want to go on.'),
       ok.length > 0 && h('div', { className: 'needs-group' },
         h('h3', null, `${ok.length} can be accepted as they are`),
         h('p', { className: 'muted small' }, `${needsSummary(ok)}: the tool's choice is usually right. You can still change any of them later.`),

@@ -146,7 +146,7 @@ export function SettingsFlow({ onSaved }: { onSaved?: () => void } = {}) {
             <label className="check">
               <input type="checkbox" checked={s.pageReader} onChange={(e) => update({ pageReader: e.target.checked })} />
               <span>Page reader on this computer (hybrid structure)</span>
-              <small>On (default) = a small model on this computer labels each block and the rules back it up; code extracts all text verbatim. Off = pages are read by the rules only. Nothing leaves this computer except a one-time model download.</small>
+              <small>On (default) = the page reader on this computer labels each block and the rules back it up; code extracts all text verbatim. Off = pages are read by the rules only. Nothing leaves this computer except a one-time model download.</small>
             </label>
             <label className="check">
               <input type="checkbox" checked={false} onChange={(e) => toggleCloudFix(e.target.checked)} />

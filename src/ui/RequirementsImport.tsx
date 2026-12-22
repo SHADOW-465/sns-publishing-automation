@@ -197,7 +197,7 @@ export function RequirementsImport({ levels, onApply, onPictures, onLabels, onLa
                         {waiver && <div className="warn-text small">Needs the accessibility waiver in the spec after applying.</div>}
                       </td>
                       <td className="why">
-                        {r.by === 'ai' ? 'AI: ' : r.by === 'template' ? '' : 'Keywords: '}
+                        {r.by === 'ai' ? 'Suggested: ' : r.by === 'template' ? '' : 'Keywords: '}
                         {r.reason}
                       </td>
                     </tr>
