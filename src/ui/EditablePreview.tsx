@@ -8,7 +8,7 @@ import { sessionFor } from '../engine/editor/state.ts'
 import { activeIrSession, applyIrEditToFiles, undoIrEditToFiles } from '../engine/ir/editor-state.ts'
 import { blocksOf } from '../engine/editor/blocks.ts'
 import { allowInputType, keyIntent } from '../engine/editor/lock.ts'
-import { ROLES, ROLE_LABEL, roleOf, textOffsetIn, type Align, type EditAction, type Role } from '../engine/editor/ops.ts'
+import { ROLES, ROLE_LABEL, nextSpace, roleOf, textOffsetIn, type Align, type EditAction, type Role, type Side } from '../engine/editor/ops.ts'
 import { fontsUsed, stackOfChoice } from '../engine/fonts/substitutes.ts'
 import { firstLineAction } from './fix-actions.ts'
 import { Icon, type IconName } from './icons.tsx'
@@ -103,6 +103,23 @@ export function EditablePreview({ files, file, base, anchor, highlight, onFiles 
     const el = doc ? blocksOf(doc)[at] : undefined
     const indented = !!(el && doc?.defaultView && parseFloat(doc.defaultView.getComputedStyle(el).textIndent) > 0)
     run(firstLineAction(live.current.files, indented ? 'flush' : 'indent'), indented ? 'Remove first-line indent' : 'Add first-line indent')
+  }
+  /** space above / below: one step from what the page shows now */
+  const space = (side: Side, dir: 1 | -1) => {
+    const at = selRef.current
+    const doc = frameRef.current?.contentDocument
+    const el = at === undefined || !doc ? undefined : blocksOf(doc)[at]
+    const view = doc?.defaultView
+    if (!el || !view) return setMsg('Click a block in the preview first, then choose what to change.')
+    const px = (e: Element | null, prop: 'marginTop' | 'marginBottom' | 'fontSize') => (e ? parseFloat(view.getComputedStyle(e)[prop]) || 0 : 0)
+    const now = side === 'above'
+      ? { own: px(el, 'marginTop'), neighbour: px(el.previousElementSibling, 'marginBottom'), font: px(el, 'fontSize') }
+      : { own: px(el, 'marginBottom'), neighbour: px(el.nextElementSibling, 'marginTop'), font: px(el, 'fontSize') }
+    try {
+      run({ type: 'space', side, em: nextSpace(side, dir, now) }, `${dir > 0 ? 'More' : 'Less'} space ${side}`)
+    } catch (e) {
+      setMsg((e as Error).message)
+    }
   }
   const joinPrevious = () => {
     const at = selRef.current
@@ -213,6 +230,14 @@ export function EditablePreview({ files, file, base, anchor, highlight, onFiles 
           </button>
           {btn('First-line indent on or off (only the first line moves)', firstLine, { text: 'First line' })}
         </span>
+        <span className="editor-sep" aria-hidden="true" />
+        {(['above', 'below'] as const).map((side) => (
+          <span className="editor-group" role="group" aria-label={`Space ${side}`} key={side}>
+            <span className="editor-label" aria-hidden="true">Space {side}</span>
+            {btn(`Less space ${side}`, () => space(side, -1), { text: '−' })}
+            {btn(`More space ${side}`, () => space(side, 1), { text: '+' })}
+          </span>
+        ))}
         <span className="editor-sep" aria-hidden="true" />
         <label className="editor-select">
           <span>Font</span>

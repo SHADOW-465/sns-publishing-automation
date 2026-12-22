@@ -28,6 +28,25 @@ export type EditAction =
    * (`indent` → `noindent`), the way a person fixes it by hand in the XHTML; without it, the block's own text-indent is set.
    */
   | { type: 'firstLine'; value: 'indent' | 'flush'; swap?: { from: string; to: string } }
+  /** the space above or below a block, as the value it should have (in em of the block), so a replay gives the same result */
+  | { type: 'space'; side: Side; em: number }
+
+export type Side = 'above' | 'below'
+const SPACE_STEP = 0.5
+/** What the page shows, in px: the block's own margin on that side, the margin of the block it meets there, and the block's font size. */
+export interface SpaceNow { own: number; neighbour: number; font: number }
+
+/**
+ * The value for one click on more / less space. It starts from the space on screen, not from the block's own style: most space comes
+ * from the stylesheet, and where two blocks meet only the larger margin shows. Throws a plain sentence when this block cannot do it.
+ */
+export function nextSpace(side: Side, dir: 1 | -1, now: SpaceNow): number {
+  const em = (px: number) => px / (now.font || 16)
+  if (dir < 0 && now.own <= 0 && now.neighbour <= 0) throw new Error(`There is no space ${side} this block to take away.`)
+  if (dir < 0 && now.neighbour >= now.own) throw new Error(side === 'above' ? 'This space belongs to the block before. Click that block and use Less space below.' : 'This space belongs to the block after. Click that block and use Less space above.')
+  const from = dir > 0 ? Math.max(now.own, now.neighbour, 0) : now.own
+  return Math.max(0, Math.round((em(from) + dir * SPACE_STEP) * 100) / 100)
+}
 
 const EPUB_NS = 'http://www.idpf.org/2007/ops'
 /** classes the editor manages: a role change drops these and sets the new one's */
@@ -215,6 +234,10 @@ export function applyAction(doc: Document, index: number, action: EditAction): n
       } else setStyle(el, 'text-indent', action.value === 'flush' ? '0' : `${INDENT_STEP}em`)
       return index
     }
+    case 'space':
+      if (/^t[dh]$/i.test(el.localName)) throw new Error('The space around a table cell cannot be changed here.')
+      setStyle(el, action.side === 'above' ? 'margin-top' : 'margin-bottom', action.em ? `${action.em}em` : '0')
+      return index
     case 'font':
       setStyle(el, 'font-family', action.value || null)
       return index

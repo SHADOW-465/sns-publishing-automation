@@ -88,7 +88,7 @@ export function resetIrEditing(): void {
   renderOpts = undefined
 }
 
-/** Map a DOM editor `EditAction` to an `IrEditAction`, or `undefined` for non-IR actions (`font`, `format`). */
+/** Map a DOM editor `EditAction` to an `IrEditAction`, or `undefined` for non-IR actions (`font`, `format`, `firstLine`, `space`). */
 export function mapEditActionToIr(action: EditAction): IrEditAction | undefined {
   switch (action.type) {
     case 'align':
@@ -102,6 +102,7 @@ export function mapEditActionToIr(action: EditAction): IrEditAction | undefined 
     case 'font':
     case 'format':
     case 'firstLine':
+    case 'space':
       return undefined
   }
 }

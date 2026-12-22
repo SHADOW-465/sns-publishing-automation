@@ -718,4 +718,5 @@ button.fix-open strong { font-size: 15px; color: var(--ink); }
 .layout-editor .editor-group { display: inline-flex; align-items: center; gap: 4px; }
 .layout-editor .editor-sep { width: 1px; height: 20px; background: var(--rule-2); margin: 0 2px; flex: none; }
 .layout-editor .editor-bar button { min-width: 30px; padding: 5px 8px; font-size: 13px; }
+.layout-editor .editor-label { font-size: 13px; }
 .layout-editor .editor-select { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
