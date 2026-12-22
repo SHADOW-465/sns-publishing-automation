@@ -25,6 +25,7 @@ export const SUBSTITUTES: { match: RegExp; family?: string; category: FontCatego
   { match: /zeitung/i, family: 'Cabin', category: 'sans', why: 'a clean humanist sans close to Zeitung Micro Pro' },
   { match: /optima/i, family: 'Alegreya Sans', category: 'sans', why: 'a flared humanist sans close to Optima' },
   { match: /helvetica|arial|univers|frutiger|myriad/i, category: 'sans', why: 'the reader’s own sans-serif is a close grotesque' },
+  { match: /halis/i, category: 'sans', why: 'a rounded geometric sans whose name and PDF flags do not say so; the reader’s own sans-serif is closer than a serif' },
   { match: /times/i, category: 'serif', why: 'the reader’s own serif is Times-like' },
   { match: /courier/i, category: 'mono', why: 'the reader’s own monospace' },
 ]

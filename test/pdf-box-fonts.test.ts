@@ -27,3 +27,9 @@ test('with nothing measured (no boxes, no tables in the print) the generic famil
   const css = pdfBookCss('#333', { panel: '#eee' })
   for (const sel of ['h2.box-head ', 'p.box-noindent ', 'table.tbl ', 'span.dropcap ']) assert.match(rule(css, sel), /font-family: sans-serif;/, sel)
 })
+
+test('Halis GR is a sans: its fallback is never a serif (Proteinrezepte tables)', async () => {
+  const { fontStack } = await import('../src/engine/fonts/substitutes.ts')
+  assert.match(fontStack('ABCDEF+HalisGR-Regular'), /"Halis GR".*sans-serif$/)
+  assert.doesNotMatch(fontStack('ABCDEF+HalisGR-Regular'), /Garamond/)
+})
