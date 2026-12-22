@@ -171,6 +171,9 @@ function indexLinks(d: Doc, pageHome: Map<string, { file: string; id: string }>,
 }
 
 // ------------------------------------------------------------------ Hyphens kept vs unsure (TXT-010)
+/** Could this hyphen be left from a printed line end? Not before a capital ("Online-Poker"), and not after an abbreviation ("IFN-γ"): those were typed. */
+export const couldBeLineBreak = (a: string, b: string) => b[0] === b[0].toLowerCase() && !(a.length > 1 && a === a.toUpperCase() && b !== b.toUpperCase())
+
 function hyphens(docs: Doc[], add: Add) {
   const words = new Set<string>()
   const hy = new Map<string, { d: Doc; at: number; n: number; shown: string }>()
@@ -184,13 +187,15 @@ function hyphens(docs: Doc[], add: Add) {
       for (const w of s.replace(/­/g, '').matchAll(/\p{L}+(?:-\p{L}+)?/gu)) {
         const k = w[0].toLowerCase()
         if (!k.includes('-')) { words.add(k); continue }
+        if (!couldBeLineBreak(...(w[0].split('-') as [string, string]))) continue // the book writes it so on purpose
+        if (/-$/.test(w.input.slice(0, w.index)) || /^-\p{Ll}/u.test(w.input.slice(w.index! + w[0].length))) continue // part of a longer chain ("neuro-endocrine-immune")
         const cur = hy.get(k)
         if (cur) cur.n++
         else hy.set(k, { d, at: at + (w.index ?? 0), n: 1, shown: w[0] })
       }
       // a line-end hyphen the build left in the middle of a paragraph: "recon- figura"
       // a suspended compound ("pro- and anti-", "pre- and post-", "up- or downstream", "Vor- und Nachteile") keeps its hyphen: never offer to join it
-      const left = [...s.matchAll(/\p{Ll}{2,}-\s+(\p{Ll}{2,})/gu)].find((m) => !SUSPENDED_JOINERS.has(m[1].toLowerCase()))
+      const left = [...s.matchAll(/\p{L}*\p{Ll}{2}-\s+(\p{Ll}{2,})/gu)].find((m) => !SUSPENDED_JOINERS.has(m[1].toLowerCase()))
       if (left) add({ level: 'warn', heading: 'text', kind: 'Line-end hyphens left in the text', rule: 'TXT-010', msg: `A line-end hyphen is still in the text: “${left[0].replace(/\s+/g, ' ')}”.`, file: d.file, ...pageAt(d, at), source: 'Hyphen check', snippet: left[0] })
     }
     if (soft) add({ level: 'warn', heading: 'text', kind: 'Soft hyphens', rule: 'TXT-010', msg: `${soft} soft hyphen${soft === 1 ? '' : 's'} (invisible, from InDesign) in this file. The rule says there are none.`, file: d.file, ...pageAt(d, firstSoft), source: 'Hyphen check' })
@@ -198,12 +203,12 @@ function hyphens(docs: Doc[], add: Add) {
   for (const [k, v] of hy) {
     const joined = k.replace('-', '')
     if (!words.has(joined)) continue // hyphen kept, and only ever written that way: fine
-    add({ level: 'warn', heading: 'text', kind: 'Hyphens: kept in one place, joined in another', rule: 'TXT-010', msg: `“${v.shown}” is hyphenated ${v.n} time${v.n === 1 ? '' : 's'} but also written “${joined}”. Which does the book use?`, file: v.d.file, ...pageAt(v.d, v.at), source: 'Hyphen check', snippet: v.shown })
+    add({ level: 'warn', heading: 'text', kind: 'Hyphens: kept in one place, joined in another', rule: 'TXT-010', msg: `“${v.shown}” is hyphenated ${v.n} time${v.n === 1 ? '' : 's'} but also written “${joined}”. Join it only if the printed page broke the word at the end of a line.`, file: v.d.file, ...pageAt(v.d, v.at), source: 'Hyphen check', snippet: v.shown })
   }
 }
 
 /** Words that follow the hyphen of a suspended compound ("pro- and anti-"); a line-end split before one of these is not a split word. */
-export const SUSPENDED_JOINERS = new Set(['and', 'or', 'nor', 'to', 'than', 'versus', 'vs', 'und', 'oder', 'bis', 'sowie', 'noch', 'et', 'ou', 'ni'])
+export const SUSPENDED_JOINERS = new Set(['and', 'or', 'nor', 'to', 'than', 'versus', 'vs', 'but', 'und', 'oder', 'bis', 'sowie', 'noch', 'bzw', 'beziehungsweise', 'als', 'wie', 'statt', 'et', 'ou', 'ni'])
 
 // ------------------------------------------------------------------ Footnote links (SEM-005)
 function noteLinks(docs: Doc[], add: Add) {

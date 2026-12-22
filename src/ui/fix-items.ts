@@ -78,7 +78,13 @@ function infer(item: QcItem): { fixKind: FixKind; payload?: Record<string, unkno
     const broken = quoted(msg)
     return broken ? { fixKind: 'join-word', payload: { broken } } : { fixKind: 'join-word' }
   }
+  if (item.kind === 'Hyphens: kept in one place, joined in another') {
+    const broken = quoted(msg)
+    if (broken) return { fixKind: 'join-word', payload: { broken, everywhere: true } }
+  }
   if (item.kind === 'Soft hyphens' || /soft hyphen/i.test(msg)) return { fixKind: 'strip-soft-hyphen' }
+  if (/pageBreakSource/.test(msg)) return { fixKind: 'book-detail', payload: { field: 'printIsbn' } }
+  if (/dc:publisher/.test(msg)) return { fixKind: 'book-detail', payload: { field: 'publisher' } }
   if (PICTURE.test(blob)) {
     const src = imageOf(msg)
     return src ? { fixKind: 'picture-words', payload: { src } } : { fixKind: 'picture-words' }
@@ -149,8 +155,11 @@ export function buildFixItems(input: {
   const place = (item: FixItem) => void (item.severity === 'amber' && FACT.test(item.tech?.raw ?? '') ? info : items).push(item)
   const decided: FixListResult['decided'] = []
   let hiddenAltCount = 0
+  // the same tables are reported once per chapter and once as a total: the ones that name the chapter are enough
+  const tablesNamed = input.sections.some((s) => s.items.some((i) => /: a table has no header cells$/.test(i.msg)))
   for (const section of input.sections) {
     for (const raw of section.items) {
+      if (tablesNamed && /^A table has no header cells \(th\)/.test(raw.msg)) continue
       const item = toItem(raw, input.bookSections)
       if (ignored?.has(item.keepKey)) {
         kept.push(item)

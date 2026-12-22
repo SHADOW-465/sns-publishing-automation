@@ -27,6 +27,7 @@ test('the preview keeps its highlight and scroll, and tells the editor when a pa
   assert.match(p, /data-sns-hl/)
   assert.match(p, /onFrameLoad\?\.\(e\.currentTarget\)/)
   assert.match(p, /sandbox="allow-same-origin"/, 'still no scripts in the book page')
+  assert.match(p, /woff2\?\|ttf\|otf/, 'the page is drawn with the fonts of the book')
 })
 
 test('the review board offers the editor only when a caller takes the edited files; both flows do, and export is gated on the word check', () => {

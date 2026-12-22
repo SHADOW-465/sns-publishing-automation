@@ -5,10 +5,11 @@ import { zipFiles } from '../engine/indesign/package.ts'
 import { bytes, text, type Files } from '../engine/zip.ts'
 import type { FixItem } from './fix-items.ts'
 import { blocksOf, parseXhtml } from '../engine/editor/blocks.ts'
+import { couldBeLineBreak } from '../engine/review/qc-detect.ts'
 import type { Align, EditAction } from '../engine/editor/ops.ts'
 
 export type FixAction =
-  | { type: 'join-word'; item: FixItem; broken: string }
+  | { type: 'join-word'; item: FixItem; broken: string; everywhere?: boolean }
   | { type: 'strip-soft-hyphen'; item: FixItem }
   | { type: 'set-heading'; item: FixItem; role: string }
   | { type: 'set-section-type'; item: FixItem; sectionType: string }
@@ -44,6 +45,8 @@ const FIELD_LABEL: Record<string, string> = {
   authors: 'Author',
   language: 'Language',
   lang: 'Language',
+  publisher: 'Publisher',
+  printIsbn: 'Print ISBN',
 }
 
 export const bookFieldLabel = (field: string) => FIELD_LABEL[field] ?? 'Book title'
@@ -103,16 +106,22 @@ function mapText(html: string, fn: (text: string) => string): string {
   return out
 }
 
-/** Join one flagged line-end split (`posses- sion` → `possession`). Real compounds (`well-known`) stay. */
+/**
+ * Join one flagged line-end split: `posses- sion` → `possession`, or `Lebens-qualität` → `Lebensqualität` when a person says so.
+ * Only that word; other compounds stay. A hyphen before a capital is never a line break, so it stays, and no letter changes case.
+ */
 export function joinSplitWordInHtml(html: string, broken: string): { html: string; joined: string; count: number } {
-  const m = broken.normalize('NFC').trim().match(/^(\p{L}+)-\s+(\p{L}+)$/u)
-  const joined = m ? m[1] + m[2] : broken.replace(/-\s+/u, '')
+  const m = broken.normalize('NFC').trim().match(/^(\p{L}+)-(\s*)(\p{L}+)$/u)
+  const joined = m ? m[1] + m[3] : broken.replace(/-\s+/u, '')
   if (!m) return { html, joined, count: 0 }
-  const re = new RegExp(`${escRe(m[1])}-\\s+${escRe(m[2])}`, 'gu')
+  const re = m[2]
+    ? new RegExp(`(${escRe(m[1])})-\\s+(${escRe(m[3])})`, 'gu')
+    : new RegExp(`(?<![\\p{L}-])([${m[1][0].toLowerCase()}${m[1][0].toUpperCase()}]${escRe(m[1].slice(1))})-(${escRe(m[3])})(?!\\p{L}|-\\p{Ll})`, 'gu') // a sentence start counts too; a longer chain does not
   let count = 0
-  const next = mapText(html, (chunk) => chunk.replace(re, () => {
+  const next = mapText(html, (chunk) => chunk.replace(re, (whole, a: string, b: string) => {
+    if (!m[2] && !couldBeLineBreak(a, b)) return whole
     count++
-    return joined
+    return a + b
   }))
   return { html: next, joined, count }
 }
@@ -197,24 +206,6 @@ export function findBlock(files: Files, base: string, file: string, snippet: str
   return block < 0 ? undefined : { path, block }
 }
 
-export function applyHtmlFix(files: Files, base: string, file: string, action: Extract<FixAction, { type: 'join-word' | 'strip-soft-hyphen' }>): { files: Files; changed: boolean; note: string } {
-  let note = ''
-  let changed = false
-  const next = patchEpubFiles(files, base, file, (html) => {
-    if (action.type === 'join-word') {
-      const r = joinSplitWordInHtml(html, action.broken)
-      changed = r.count > 0
-      note = r.count ? `Joined to “${r.joined}”.` : 'That split word is not on this page.'
-      return r.html
-    }
-    const r = stripSoftHyphensInHtml(html)
-    changed = r.removed > 0
-    note = r.removed ? `Removed ${r.removed} hidden dash${r.removed === 1 ? '' : 'es'}.` : 'No hidden dashes on this page.'
-    return r.html
-  })
-  return { files: next, changed, note: note || 'That page is not in this book.' }
-}
-
 /** Write a chosen section type onto the built page (`epub:type` only; the words stay). */
 export function stampSectionTypes(files: Files, base: string, sections: { file: string }[], types: Record<number, string>): Files {
   let next = files
@@ -244,6 +235,7 @@ export function bookMetaPatch(field: string, value: string): { ok: true; patch: 
     return { ok: true, patch: { eisbn: value.trim() } }
   }
   const typed = value.trim()
+  if (field === 'printIsbn') return isbn13Valid(typed) ? { ok: true, patch: { printIsbn: typed } } : { ok: false, message: 'Enter the 13-digit ISBN of the printed book.' }
   if (!typed) return { ok: false, message: 'Type the new text, then press Save.' }
   if (field === 'author' || field === 'authors') return { ok: true, patch: { authors: typed } }
   if (field === 'language' || field === 'lang') return { ok: true, patch: { language: typed } }

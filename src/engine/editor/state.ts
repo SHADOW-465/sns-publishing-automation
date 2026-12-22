@@ -2,7 +2,7 @@
 // new build, and get a new session (and a new text baseline) taken from them.
 import { zipEpub, type Files } from '../zip.ts'
 import { EditorSession, replayOps, type EditOp } from './session.ts'
-import { takeBaseline, verifyText, type TextLockResult, type TextProblem } from './lock.ts'
+import { rebase, takeBaseline, verifyText, type TextLockResult, type TextProblem } from './lock.ts'
 import { stripDataB, verifyAiLock, type BlockLock } from '../ai/lock.ts'
 
 let session: EditorSession | undefined
@@ -47,8 +47,9 @@ export function reapplyEdits<T extends { files: Files; epub: Uint8Array; aiLock?
     session = undefined
     return { result: built, applied: 0, skipped: [] }
   }
-  const baseline = takeBaseline(built.files)
   const r = replayOps(built.files, ops)
+  let baseline = takeBaseline(built.files)
+  for (const path of r.hyphenPages) baseline = rebase(baseline, r.files, path)
   session = new EditorSession(r.files, baseline)
   session.ops = ops.filter((o) => !r.skipped.includes(o))
   return { result: { ...built, files: r.files, epub: zipEpub(stripDataB(r.files)) }, applied: r.applied, skipped: r.skipped }

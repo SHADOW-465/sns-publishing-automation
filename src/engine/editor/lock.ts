@@ -48,6 +48,16 @@ export function takeBaseline(files: Files): TextBaseline {
   return { pages }
 }
 
+const noHyphens = (s: string) => s.replace(/[\u00AD\u2010-]/gu, '')
+
+/** The baseline after a person's hyphen fix on one page. Refuses when anything but hyphens differs, so no other letter can slip through. */
+export function rebase(baseline: TextBaseline, files: Files, path: string): TextBaseline {
+  const was = baseline.pages.get(path)
+  const now = bodyText(parseXhtml(files.get(path)!))
+  if (!was || noHyphens(now) !== noHyphens(was.text)) throw new Error('That fix would change more than a hyphen, so nothing was changed.')
+  return { pages: new Map(baseline.pages).set(path, { hash: hashText(now), text: now }) }
+}
+
 export interface TextProblem {
   file: string
   /** 1-based block on that page where the letters first differ */

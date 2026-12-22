@@ -21,7 +21,7 @@ import { PublisherRules, SpecStep } from './SpecStep.tsx'
 import { ReviewBoard } from './ReviewBoard.tsx'
 import { buildQc } from '../engine/review/qc.ts'
 import { buildFixItems } from './fix-items.ts'
-import { applyHtmlFix, bookMetaPatch, findBlock, layoutFix, headingRoleFor, matchStyleKey, repackEpub, sectionIndexFor, samePicture, type FixAction } from './fix-actions.ts'
+import { bookMetaPatch, findBlock, layoutFix, headingRoleFor, matchStyleKey, sectionIndexFor, samePicture, type FixAction } from './fix-actions.ts'
 import { GatedDownload } from './GatedDownload.tsx'
 import { openSpec, applySpec, setRule, saveStyleRule, migrateProfile, applyBookDetailsToSpec, type Spec } from '../engine/spec/session.ts'
 import { readRequirements } from '../engine/spec/requirements.ts'
@@ -576,26 +576,26 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
       return
     }
     if (action.type === 'join-word' || action.type === 'strip-soft-hyphen') {
+      // kept in the editing session with the layout edits: a rebuild replays both, and Undo in Edit layout takes it back
       const file = action.item.preview?.file
-      if (!result || !file) {
+      const everywhere = action.type === 'join-word' && action.everywhere
+      if (!result || (!file && !everywhere)) {
         setNotice('This problem does not name a page, so nothing was changed.')
         return
       }
-      const fixed = applyHtmlFix(result.files, 'OEBPS/', file, action)
-      if (!fixed.changed) {
-        setNotice(fixed.note)
-        return
+      try {
+        const s = sessionFor(result.files)
+        const join = action.type === 'join-word'
+        const n = s.fixText(join ? { type: 'joinWord', broken: action.broken } : { type: 'stripSoft' }, join ? 'Join split word' : 'Remove hidden dashes', everywhere ? undefined : `OEBPS/${file}`)
+        if (!n) {
+          setNotice(join ? 'That split word could not be found, so nothing was changed.' : 'No hidden dashes on this page.')
+          return
+        }
+        onLayoutEdit(s.files)
+        setNotice(`${join ? `Joined in ${n} place${n === 1 ? '' : 's'}.` : `Removed ${n} hidden dash${n === 1 ? '' : 'es'}.`} To take it back, use Undo in Edit layout.`)
+      } catch (e) {
+        setNotice((e as Error).message)
       }
-      pushUndo(action.type === 'join-word' ? 'Joined split word' : 'Removed hidden dash')
-      const built = result
-      void run('Checking the e-book…', async () => {
-        const epub = repackEpub(fixed.files)
-        setResult({ ...built, files: fixed.files, epub })
-        const rep = checkEpub(fixed.files, built.source)
-        setReport(rep)
-        setGate(collectGate({ report: rep, review: built.review, stages: uiStages(fixed.files, settings(), ec, a11y) }))
-        setNotice(fixed.note)
-      })
       return
     }
     if (action.type === 'set-first-line' || action.type === 'set-align') {

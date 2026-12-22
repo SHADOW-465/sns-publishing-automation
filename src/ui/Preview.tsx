@@ -16,8 +16,9 @@ function scrollPreview(frame: HTMLIFrameElement | null, anchor?: string) {
 /** Renders one XHTML file of an EPUB with its own stylesheets and images (sandboxed, no scripts).
  *  `file` is relative to `base` (our EPUBs keep everything in OEBPS/; others may not). */
 export function Preview({ files, file, base = 'OEBPS/', anchor, highlight, onFrameLoad }: { files: Files; file?: string; base?: string; anchor?: string; highlight?: PreviewHighlight; /** the page (re)loaded: the editor attaches its listeners here */ onFrameLoad?: (frame: HTMLIFrameElement) => void }) {
-  const images = useMemo(() => [...files].filter(([p]) => /\.(jpe?g|png|gif|svg|webp)$/i.test(p)), [files])
-  const urls = useObjectUrls(images)
+  // pictures and the book's own fonts: without the fonts the page is drawn in the browser's Arial and Times and cannot be judged against print
+  const assets = useMemo(() => [...files].filter(([p]) => /\.(jpe?g|png|gif|svg|webp|woff2?|ttf|otf)$/i.test(p)), [files])
+  const urls = useObjectUrls(assets)
 
   const frame = useRef<HTMLIFrameElement>(null)
 

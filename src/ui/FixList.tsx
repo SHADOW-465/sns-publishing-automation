@@ -217,11 +217,11 @@ function FixControls({ item, onFix, onEditLayout }: { item: FixItem; onFix: (act
   }
   if (item.fixKind === 'info-only' || item.fixKind === 'accept-guess') return skip || null
   const broken = String(item.payload?.broken ?? item.preview?.snippet ?? '')
-  const joined = broken.replace(/-\s+/u, '')
+  const joined = broken.replace(/-\s*/u, '')
   return (
     <>
       {item.fixKind === 'join-word' && broken && joined !== broken && (
-        <button type="button" onClick={() => onFix({ type: 'join-word', item, broken })}>Join to "{joined}"</button>
+        <button type="button" onClick={() => onFix({ type: 'join-word', item, broken, everywhere: item.payload?.everywhere === true })}>Join to "{joined}"</button>
       )}
       {item.fixKind === 'strip-soft-hyphen' && (
         <button type="button" onClick={() => onFix({ type: 'strip-soft-hyphen', item })}>Remove hidden dashes</button>
