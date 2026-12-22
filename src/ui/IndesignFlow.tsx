@@ -914,7 +914,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
         <section className="card">
           <h2>2. Check and fix</h2>
           {result && report ? (
-            <ReviewBoard gate={gate} onFilesChange={onLayoutEdit} files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow(true)} sections={liveSections} printPdf={pdf?.data} printPages={printPages} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} onFixAction={onFixAction} jumpToId={jumpToId} onOpenDecide={() => setDecideReq((n) => n + 1)} />
+            <ReviewBoard onFilesChange={onLayoutEdit} gate={gate} files={result.files} report={report} review={result.review} ec={ec} a11y={a11y} left={leftNow(true)} sections={liveSections} printPdf={pdf?.data} printPages={printPages} onAddPrintPdf={() => onBackToAdd?.()} ignoredIds={ignoredIds} onFixAction={onFixAction} jumpToId={jumpToId} onOpenDecide={() => setDecideReq((n) => n + 1)} />
           ) : busy ? (
             <ProgressCard title={jobCtrl.job.title} detail={jobCtrl.job.detail} step={jobCtrl.job.step} totalSteps={jobCtrl.job.totalSteps} done={jobCtrl.job.done} total={jobCtrl.job.total} onCancel={jobCtrl.job.canCancel ? onCancelJob : undefined} />
           ) : (
@@ -1117,7 +1117,7 @@ export function IndesignFlow({ launch, onBackToAdd, restore }: { launch?: FlowLa
             </p>
           )}
           <div className="row">
-            <GatedDownload list={fixList} textLock={() => lockFor(result.files)} gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} onBackToFix={() => setStep(1)} busy={!!busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} editSeconds={timer.elapsedSec} ctx={{ client: chosenClient(), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
+            <GatedDownload textLock={() => lockFor(result.files)} list={fixList} gate={stale ? undefined : gate} data={result.epub} name={epubFileName(meta)} type="application/epub+zip" label="Download EPUB" notes={notesText} onFix={fixAll} onBackToFix={() => setStep(1)} busy={!!busy} clientWritesAlt={jobChoice()?.clientWritesAlt ?? settings().clientWritesAlt} editSeconds={timer.elapsedSec} ctx={{ client: chosenClient(), book: meta.eisbn || meta.title, specHash: spec ? specHash(spec.resolved.settings) : undefined }} />
             <button onClick={() => rebuild()} disabled={!!busy}>Build and check again</button>
           </div>
           {decision && spec && (
