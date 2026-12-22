@@ -74,7 +74,12 @@ export function detectQc(files: Files, base = 'OEBPS/'): QcItem[] {
   const docs = docsOf(files, base)
   const out: QcItem[] = []
   const n = new Map<string, number>()
-  const add = (i: Omit<QcItem, 'id'>) => out.push({ ...i, id: `${i.rule ?? i.kind}|${i.file ?? ''}|${n.set(i.kind, (n.get(i.kind) ?? 0) + 1).get(i.kind)}` })
+  // numbered by the same name the id starts with: two kinds can share a rule (TXT-010), and a shared id made a click act on the other card
+  const add = (i: Omit<QcItem, 'id'>) => {
+    const name = i.rule ?? i.kind
+    n.set(name, (n.get(name) ?? 0) + 1)
+    out.push({ ...i, id: `${name}|${i.file ?? ''}|${n.get(name)}` })
+  }
   const pageHome = new Map<string, { file: string; id: string }>() // printed page → the first marker that carries it
   for (const d of docs) for (const m of d.marks) if (m.page && m.id && !pageHome.has(m.page)) pageHome.set(m.page, { file: d.file, id: m.id })
 

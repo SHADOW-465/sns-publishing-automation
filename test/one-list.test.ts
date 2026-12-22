@@ -77,3 +77,40 @@ test('no screen says "AI", and keeping something has one name', () => {
     assert.doesNotMatch(code, /Skip \/ Keep|[Kk]eep as it is|[Aa]ccept(?:ed)? as it is/, f)
   }
 })
+
+test('Step 3 on screen: every quick check kept gives the final book and says how many were kept; a must-fix stays a draft', async () => {
+  const { JSDOM } = await import('jsdom')
+  const { createServer } = await import('vite')
+  const react = (await import('@vitejs/plugin-react')).default
+  const dom = new JSDOM('<!doctype html><html><body></body></html>', { pretendToBeVisual: true, url: 'http://localhost/' })
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, Node: dom.window.Node, IS_REACT_ACT_ENVIRONMENT: true })
+  const { createElement: h, act } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const stub = { name: 'stub-clients', enforce: 'pre' as const, load: (id: string) => (id.replace(/\\/g, '/').endsWith('/src/clients/index.ts') ? 'export const CLIENT_FILES = []' : undefined) }
+  const server = await createServer({ configFile: false, plugins: [stub, react()], server: { middlewareMode: true }, appType: 'custom', optimizeDeps: { noDiscovery: true }, logLevel: 'error' })
+  try {
+    const { GatedDownload } = (await server.ssrLoadModule('/src/ui/GatedDownload.tsx')) as typeof import('../src/ui/GatedDownload.tsx')
+    const screen = async (gate: ExportGate, keep: boolean) => {
+      const sections = buildPdfQc({ review, gate })
+      const all = buildFixItems({ sections })
+      const list = keep ? buildFixItems({ sections, ignoredIds: new Set(all.items.map((i) => i.keepKey)) }) : all
+      const host = document.createElement('div')
+      const root = createRoot(host)
+      await act(async () => root.render(h(GatedDownload, { list, gate, data: new Uint8Array(), name: 'b.pdf', type: 'application/pdf', label: '', ctx: { client: '', book: '' } } as never)))
+      const text = host.textContent ?? ''
+      await act(async () => root.unmount())
+      return text
+    }
+    const open = await screen(gateOf([], []), false)
+    assert.match(open, /Download draft copy/)
+    const kept = await screen(gateOf([], []), true)
+    assert.match(kept, /Download final book/)
+    assert.match(kept, /1 item was kept as is/)
+    assert.doesNotMatch(kept, /Download draft copy/)
+    const broken = await screen(gateOf(['Clause 7.1 failed.'], []), true)
+    assert.match(broken, /Download draft copy/)
+    assert.doesNotMatch(broken, /Download final book/)
+  } finally {
+    await server.close()
+  }
+})

@@ -103,3 +103,9 @@ test('buildPdfQc returns all 7 QC headings in order and routes PDF/UA findings',
   assert.ok(byKey.order.items.some((i) => /unmatched text/i.test(i.msg)), 'unmatched text routes to order')
   assert.ok(sections.every((s) => !s.items.some((i) => /Added 20 bookmarks/.test(i.msg))), 'info items are omitted from open QC items')
 })
+
+test('two kinds of finding under one rule in one file never share an id (a click would act on the other card)', () => {
+  const items = detectQc(files({ 'a.xhtml': doc('<p>The recon- figura stood.</p><p>An e-book is an ebook.</p><p>so\u00adft</p>') }))
+  assert.ok(new Set(items.filter((i) => i.rule === 'TXT-010').map((i) => i.kind)).size >= 3)
+  assert.equal(new Set(items.map((i) => i.id)).size, items.length)
+})
